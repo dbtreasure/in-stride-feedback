@@ -8,6 +8,7 @@ import {
   submitRating,
 } from "@/lib/reports/client";
 import type { ReportView } from "@/lib/reports/handler";
+import { CommentBox, keepFocus } from "./CommentBox";
 
 const RATINGS: { value: ReportRating; label: string }[] = [
   { value: "terrible", label: "Terrible" },
@@ -20,7 +21,12 @@ type State =
   | { name: "loading" }
   | { name: "ready" }
   | { name: "saving"; rating: ReportRating }
-  | { name: "saved"; report: ReportView }
+  /**
+   * `comment`: whether the comment box is on offer (`open`), was sent, or is
+   * not offered: the form was dismissed, or the report was saved before this
+   * page loaded and may already have its comment.
+   */
+  | { name: "saved"; report: ReportView; comment: "open" | "sent" | "closed" }
   | { name: "error"; message: string; rating: ReportRating | null };
 
 /** Session storage key holding the submission key of the rating in progress. */
@@ -44,7 +50,9 @@ function submissionKeyFor(conversationId: string): string {
 
 /**
  * The always-available feedback form: one click saves a rating as a report.
- * It never moves focus into or out of the chat and does not touch its draft.
+ * The optional comment box opens under the saved rating, with a question
+ * for that rating and no suggestion. It never moves focus into or out of the
+ * chat and does not touch its draft.
  */
 export function FeedbackForm({ conversationId }: { conversationId: string }) {
   const [open, setOpen] = useState(false);
@@ -69,7 +77,9 @@ export function FeedbackForm({ conversationId }: { conversationId: string }) {
     fetchSavedReport(conversationId)
       .then((report) => {
         if (cancelled) return;
-        setState(report ? { name: "saved", report } : { name: "ready" });
+        setState(
+          report ? { name: "saved", report, comment: "closed" } : { name: "ready" },
+        );
         if (report) setOpen(true);
       })
       .catch(() => {
@@ -91,7 +101,7 @@ export function FeedbackForm({ conversationId }: { conversationId: string }) {
         rating,
         conversationId,
       });
-      if (live.current) setState({ name: "saved", report });
+      if (live.current) setState({ name: "saved", report, comment: "open" });
     } catch (error) {
       if (!live.current) return;
       setState({
@@ -105,6 +115,16 @@ export function FeedbackForm({ conversationId }: { conversationId: string }) {
     } finally {
       inFlight.current = false;
     }
+  }
+
+  /** The x: closes the form, discards any unsent comment, keeps the rating. */
+  function dismiss() {
+    setOpen(false);
+    setState((current) =>
+      current.name === "saved" && current.comment === "open"
+        ? { ...current, comment: "closed" }
+        : current,
+    );
   }
 
   function startAnother() {
@@ -123,78 +143,110 @@ export function FeedbackForm({ conversationId }: { conversationId: string }) {
         className="button feedback-toggle"
         aria-expanded={open}
         aria-controls={panelId}
+        onMouseDown={keepFocus}
         onClick={() => setOpen((value) => !value)}
       >
         Feedback
       </button>
 
-      {open && (
-        <section id={panelId} className="feedback-panel" aria-labelledby={headingId}>
+      {/* Kept mounted while collapsed, so collapsing the form with the
+          Feedback button does not lose a comment being written. */}
+      <section
+        id={panelId}
+        className="feedback-panel"
+        aria-labelledby={headingId}
+        hidden={!open}
+      >
+        <div className="feedback-panel-head">
           <h2 id={headingId}>How is Esquire working for you?</h2>
+          <button
+            type="button"
+            className="prompt-card-close"
+            aria-label="Dismiss feedback form"
+            onMouseDown={keepFocus}
+            onClick={dismiss}
+          >
+            ×
+          </button>
+        </div>
 
-          {state.name === "loading" && <p className="hint">Loading…</p>}
+        {state.name === "loading" && <p className="hint">Loading…</p>}
 
-          {choosing && (
-            <div className="ratings" role="group" aria-label="Rating">
-              {RATINGS.map(({ value, label }) => (
-                <button
-                  key={value}
-                  type="button"
-                  className="button"
-                  onClick={() => void rate(value)}
-                  disabled={saving}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+        {choosing && (
+          <div className="ratings" role="group" aria-label="Rating">
+            {RATINGS.map(({ value, label }) => (
+              <button
+                key={value}
+                type="button"
+                className="button"
+                onMouseDown={keepFocus}
+                onClick={() => void rate(value)}
+                disabled={saving}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div role="status" aria-live="polite">
+          {saving && <p className="hint">Saving your rating…</p>}
+          {state.name === "saved" && (
+            <>
+              <p>
+                <strong>
+                  {state.comment === "sent"
+                    ? "Thanks, we added your comment."
+                    : "Thanks, your rating is saved."}
+                </strong>
+              </p>
+              <p className="hint">
+                You rated this{" "}
+                <span data-testid="saved-rating">
+                  {RATINGS.find((r) => r.value === state.report.rating)?.label}
+                </span>
+                . Reference{" "}
+                <span className="reference" data-testid="report-reference">
+                  {state.report.reference}
+                </span>
+              </p>
+            </>
           )}
+        </div>
 
-          <div role="status" aria-live="polite">
-            {saving && <p className="hint">Saving your rating…</p>}
-            {state.name === "saved" && (
-              <>
-                <p>
-                  <strong>Thanks, your rating is saved.</strong>
-                </p>
-                <p className="hint">
-                  You rated this{" "}
-                  <span data-testid="saved-rating">
-                    {RATINGS.find((r) => r.value === state.report.rating)?.label}
-                  </span>
-                  . Reference{" "}
-                  <span className="reference" data-testid="report-reference">
-                    {state.report.reference}
-                  </span>
-                </p>
-              </>
+        {state.name === "saved" && state.comment === "open" && (
+          <CommentBox
+            key={state.report.reference}
+            reference={state.report.reference}
+            conversationId={conversationId}
+            rating={state.report.rating}
+            onSent={() => setState({ ...state, comment: "sent" })}
+          />
+        )}
+
+        {state.name === "error" && (
+          <div className="notice notice-error" role="alert">
+            <p>
+              <strong>Not saved.</strong> {state.message}
+            </p>
+            {state.rating && (
+              <button
+                type="button"
+                className="button"
+                onClick={() => state.rating && void rate(state.rating)}
+              >
+                Try again
+              </button>
             )}
           </div>
+        )}
 
-          {state.name === "error" && (
-            <div className="notice notice-error" role="alert">
-              <p>
-                <strong>Not saved.</strong> {state.message}
-              </p>
-              {state.rating && (
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() => state.rating && void rate(state.rating)}
-                >
-                  Try again
-                </button>
-              )}
-            </div>
-          )}
-
-          {state.name === "saved" && (
-            <button type="button" className="button button-quiet" onClick={startAnother}>
-              Send other feedback
-            </button>
-          )}
-        </section>
-      )}
+        {state.name === "saved" && (
+          <button type="button" className="button button-quiet" onClick={startAnother}>
+            Send other feedback
+          </button>
+        )}
+      </section>
     </div>
   );
 }
