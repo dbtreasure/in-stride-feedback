@@ -1,0 +1,65 @@
+import { expect, type Page } from "@playwright/test";
+import pg from "pg";
+import { E2E_ACCESS_CODE, e2eDatabaseUrl } from "./env.mjs";
+
+/** Opens Esquire and passes the demo access gate the way a visitor does. */
+export async function enterEsquire(page: Page): Promise<void> {
+  await page.goto("/");
+  await page.getByLabel("Access code").fill(E2E_ACCESS_CODE);
+  await page.getByRole("button", { name: /continue|enter|unlock/i }).click();
+  await expect(
+    page.getByRole("heading", { name: "What would you like to research?" }),
+  ).toBeVisible();
+}
+
+/** Runs one query against the browser-check database. */
+export async function queryDatabase<Row extends pg.QueryResultRow>(
+  text: string,
+  values: unknown[] = [],
+): Promise<Row[]> {
+  const client = new pg.Client({ connectionString: e2eDatabaseUrl() });
+  await client.connect();
+  try {
+    return (await client.query<Row>(text, values)).rows;
+  } finally {
+    await client.end();
+  }
+}
+
+/** A scripted answer for the fake classifier; see lib/ai/fake-classifier.ts. */
+export interface ClassifierStep {
+  outcome: "none" | "incomplete_work" | "complete_work" | "correction_begun" | "complaint";
+  task?: "new" | "latest";
+  title?: string;
+  fail?: boolean;
+}
+
+/** Scripts what the fake classifier answers for the next Esquire turns. */
+export async function scriptClassifier(page: Page, steps: ClassifierStep[]): Promise<void> {
+  const response = await page.request.post("/api/test/providers", {
+    data: { classifier: steps },
+  });
+  expect(response.status()).toBe(200);
+}
+
+export async function currentConversationId(page: Page): Promise<string> {
+  const id = await page.evaluate(() =>
+    window.sessionStorage.getItem("esquire:conversation"),
+  );
+  expect(id).toBeTruthy();
+  return id as string;
+}
+
+/**
+ * Does something that makes Esquire reply, and waits until the server has
+ * answered whether that reply earned a feedback prompt.
+ */
+export async function untilClassified(page: Page, action: () => Promise<void>): Promise<void> {
+  const classified = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/api/prompts") &&
+      response.request().method() === "POST",
+  );
+  await action();
+  await classified;
+}

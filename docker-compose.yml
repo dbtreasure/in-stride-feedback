@@ -1,0 +1,25 @@
+# Local development database only. Start with `npm run db:up`, which reads
+# DEV_POSTGRES_PASSWORD from the git-ignored .env.local.
+name: in-stride-feedback
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: in-stride-feedback-db
+    environment:
+      POSTGRES_USER: in_stride
+      POSTGRES_PASSWORD: ${DEV_POSTGRES_PASSWORD:?Set DEV_POSTGRES_PASSWORD in .env.local}
+      POSTGRES_DB: in_stride_feedback_dev
+    ports:
+      # Loopback only: the database is never reachable from the network.
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U in_stride -d in_stride_feedback_dev"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  db-data:

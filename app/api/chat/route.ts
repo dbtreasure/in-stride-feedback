@@ -6,7 +6,10 @@ import {
   getAccessConfig,
   readCookie,
 } from "@/lib/access/gate";
+import { randomUUID } from "node:crypto";
 import { createChatHandler } from "@/lib/chat/handler";
+import { appendMessage } from "@/lib/conversations/store";
+import { getDb } from "@/lib/db/client";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,4 +26,17 @@ export const POST = createChatHandler({
     ),
   getApiKey: () => process.env.OPENAI_API_KEY,
   runAgent: runLegalResearchAgent,
+  // getDb throws when DATABASE_URL is missing; the handler logs that and
+  // still answers, so the chat keeps working without a database.
+  transcript: {
+    saveAttorneyMessage: (conversationId, message) =>
+      appendMessage(getDb(), { ...message, conversationId, role: "user" }),
+    saveEsquireMessage: (conversationId, content) =>
+      appendMessage(getDb(), {
+        id: randomUUID(),
+        conversationId,
+        role: "assistant",
+        content,
+      }),
+  },
 });

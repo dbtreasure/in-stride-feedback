@@ -1,5 +1,10 @@
 import type { AccessDecision } from "@/lib/access/gate";
-import { parseChatRequest } from "./request";
+import { SCENARIOS } from "@/lib/scenarios/transcripts";
+import {
+  isScenarioRequest,
+  parseChatRequest,
+  parseScenarioRequest,
+} from "./request";
 import type { ChatErrorBody, ChatErrorCode, ChatMessage } from "./types";
 
 /** Runs the assistant over a conversation and yields its reply as text chunks. */
@@ -8,7 +13,28 @@ export type ChatRunner = (
   signal: AbortSignal,
 ) => Promise<AsyncIterable<string>>;
 
+/** Where turns are kept. The server's copy is the record of a conversation. */
+export interface Transcript {
+  saveAttorneyMessage(
+    conversationId: string,
+    message: { id: string; content: string },
+  ): Promise<void>;
+  saveEsquireMessage(conversationId: string, content: string): Promise<void>;
+}
+
+/** Scripted replies are sent in pieces so they read like a live reply. */
+async function* inPieces(text: string, pauseMs: number): AsyncGenerator<string> {
+  for (const piece of text.match(/\S+\s*/g) ?? [text]) {
+    yield piece;
+    if (pauseMs > 0) await new Promise((resolve) => setTimeout(resolve, pauseMs));
+  }
+}
+
 export interface ChatHandlerDeps {
+  /** Omit to run without storing anything. */
+  transcript?: Transcript;
+  /** Pause between pieces of a scripted reply. Defaults to a short one. */
+  scenarioPauseMs?: number;
   /** Decides whether this request may use the assistant at all. */
   checkAccess: (request: Request) => AccessDecision;
   getApiKey: () => string | undefined;
@@ -68,14 +94,6 @@ export function createChatHandler(deps: ChatHandlerDeps) {
       );
     }
 
-    if (!deps.getApiKey()?.trim()) {
-      return errorResponse(
-        503,
-        "missing_config",
-        "The assistant is not configured: OPENAI_API_KEY is not set on the server. Add it to .env.local (or the Vercel project settings) and restart.",
-      );
-    }
-
     let body: unknown;
     try {
       body = await request.json();
@@ -83,15 +101,65 @@ export function createChatHandler(deps: ChatHandlerDeps) {
       return errorResponse(400, "invalid_request", "Request body must be JSON.");
     }
 
-    const parsed = parseChatRequest(body);
-    if (!parsed.ok) {
-      return errorResponse(400, "invalid_request", parsed.message);
+    // Storing a turn must never cost the attorney the reply itself.
+    const store = async (label: string, work: () => Promise<void> | undefined) => {
+      try {
+        await work();
+      } catch (error) {
+        logError(`[chat] could not store ${label}`, error);
+      }
+    };
+
+    let conversationId: string | undefined;
+    let run: () => Promise<AsyncIterable<string>>;
+
+    if (isScenarioRequest(body)) {
+      // A scripted turn: fixed text on both sides, no model and no key.
+      const parsed = parseScenarioRequest(body);
+      if (!parsed.ok) {
+        return errorResponse(400, "invalid_request", parsed.message);
+      }
+      const turn = SCENARIOS[parsed.scenario.id].turns[parsed.scenario.step];
+      if (!turn) {
+        return errorResponse(400, "invalid_request", "That scenario has no such step.");
+      }
+      conversationId = parsed.conversationId;
+      const id = conversationId;
+      await store("the attorney's scripted message", () =>
+        deps.transcript?.saveAttorneyMessage(id, {
+          id: parsed.scenario.messageId,
+          content: turn.attorney,
+        }),
+      );
+      run = async () => inPieces(turn.esquire, deps.scenarioPauseMs ?? 12);
+    } else {
+      if (!deps.getApiKey()?.trim()) {
+        return errorResponse(
+          503,
+          "missing_config",
+          "The assistant is not configured: OPENAI_API_KEY is not set on the server. Add it to .env.local (or the Vercel project settings) and restart.",
+        );
+      }
+      const parsed = parseChatRequest(body);
+      if (!parsed.ok) {
+        return errorResponse(400, "invalid_request", parsed.message);
+      }
+      conversationId = parsed.conversationId;
+      const last = parsed.messages.at(-1);
+      if (conversationId && parsed.lastMessageId && last) {
+        const id = conversationId;
+        const message = { id: parsed.lastMessageId, content: last.content };
+        await store("the attorney's message", () =>
+          deps.transcript?.saveAttorneyMessage(id, message),
+        );
+      }
+      run = () => deps.runAgent(parsed.messages, request.signal);
     }
 
     let chunks: AsyncIterator<string>;
     let first: IteratorResult<string>;
     try {
-      const stream = await deps.runAgent(parsed.messages, request.signal);
+      const stream = await run();
       chunks = stream[Symbol.asyncIterator]();
       // Wait for the first chunk so that early failures (most commonly a
       // rejected key) surface as a proper error response, not a broken stream.
@@ -117,9 +185,19 @@ export function createChatHandler(deps: ChatHandlerDeps) {
       async start(controller) {
         try {
           let next = first;
+          let reply = "";
           while (!next.done) {
+            reply += next.value;
             controller.enqueue(encoder.encode(next.value));
             next = await chunks.next();
+          }
+          // Stored before the stream closes, so the reply is on record by
+          // the time the browser asks whether it earned a feedback prompt.
+          if (conversationId && reply.trim()) {
+            const id = conversationId;
+            await store("Esquire's reply", () =>
+              deps.transcript?.saveEsquireMessage(id, reply),
+            );
           }
           controller.close();
         } catch (error) {

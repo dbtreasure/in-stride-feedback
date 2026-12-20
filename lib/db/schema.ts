@@ -1,0 +1,197 @@
+import { sql } from "drizzle-orm";
+import {
+  bigint,
+  check,
+  index,
+  jsonb,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+export const REPORT_RATINGS = ["terrible", "not_good", "fine", "great"] as const;
+export type ReportRating = (typeof REPORT_RATINGS)[number];
+
+/** Who supplied the comment's wording: a suggestion sent as-is, an edited suggestion, or the attorney's own text. */
+export const COMMENT_SOURCES = ["accepted", "edited", "written"] as const;
+export type CommentSource = (typeof COMMENT_SOURCES)[number];
+
+export const MAX_COMMENT_CHARS = 4000;
+
+/** How the report reached us. Reports from the feedback prompt and by email arrive in later work. */
+export const REPORT_SOURCES = ["prompt", "form", "email"] as const;
+export type ReportSource = (typeof REPORT_SOURCES)[number];
+
+export const reportRating = pgEnum("report_rating", REPORT_RATINGS);
+export const commentSource = pgEnum("comment_source", COMMENT_SOURCES);
+export const reportSource = pgEnum("report_source", REPORT_SOURCES);
+
+export const MESSAGE_ROLES = ["user", "assistant"] as const;
+export type MessageRole = (typeof MESSAGE_ROLES)[number];
+export const messageRole = pgEnum("message_role", MESSAGE_ROLES);
+
+/**
+ * What the classifier concluded about one Esquire turn. Only the last three
+ * can lead to a feedback prompt.
+ */
+export const TRIGGER_OUTCOMES = [
+  "none",
+  "incomplete_work",
+  "complete_work",
+  "correction_begun",
+  "complaint",
+] as const;
+export type TriggerOutcome = (typeof TRIGGER_OUTCOMES)[number];
+export const triggerOutcome = pgEnum("trigger_outcome", TRIGGER_OUTCOMES);
+
+/** One suggested comment per rating, written by the classifier. */
+export type CommentSuggestions = Record<ReportRating, string>;
+
+/** An Esquire conversation. The browser chooses the id when it starts one. */
+export const conversations = pgTable("conversations", {
+  id: uuid("id").primaryKey(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export const messages = pgTable(
+  "messages",
+  {
+    id: uuid("id").primaryKey(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    /** Order of arrival across the whole table; only compared within a conversation. */
+    position: bigint("position", { mode: "number" })
+      .notNull()
+      .generatedAlwaysAsIdentity(),
+    role: messageRole("role").notNull(),
+    content: text("content").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("messages_conversation_idx").on(table.conversationId, table.position),
+  ],
+);
+
+/**
+ * A task: one piece of work Esquire delivers in a conversation. A correction
+ * of that work belongs to the same task (see GLOSSARY.md).
+ */
+export const tasks = pgTable(
+  "tasks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("tasks_conversation_idx").on(table.conversationId)],
+);
+
+/**
+ * The trigger record: what the classifier concluded about one Esquire turn
+ * and why. Written before any feedback prompt exists, one per message.
+ */
+export const triggers = pgTable("triggers", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  conversationId: uuid("conversation_id")
+    .notNull()
+    .references(() => conversations.id, { onDelete: "cascade" }),
+  messageId: uuid("message_id")
+    .notNull()
+    .unique()
+    .references(() => messages.id, { onDelete: "cascade" }),
+  taskId: uuid("task_id").references(() => tasks.id, { onDelete: "cascade" }),
+  outcome: triggerOutcome("outcome").notNull(),
+  reason: text("reason").notNull(),
+  suggestions: jsonb("suggestions").$type<CommentSuggestions>(),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+/**
+ * A feedback prompt: Esquire's unrequested invitation to rate a task. The
+ * unique task makes "at most one per task" a rule of the database.
+ */
+export const feedbackPrompts = pgTable("feedback_prompts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  taskId: uuid("task_id")
+    .notNull()
+    .unique()
+    .references(() => tasks.id, { onDelete: "cascade" }),
+  triggerId: uuid("trigger_id")
+    .notNull()
+    .unique()
+    .references(() => triggers.id, { onDelete: "cascade" }),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+/**
+ * A report: one customer submission from Esquire, made of a rating and an
+ * optional follow-up comment on that same submission (see GLOSSARY.md).
+ */
+export const reports = pgTable(
+  "reports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    /** Stable, human-readable reference shown to the attorney and staff. */
+    reference: text("reference").notNull().unique(),
+    /**
+     * Chosen by the client once per rating action. A retried request carries
+     * the same key, so it finds the existing report instead of creating one.
+     */
+    submissionKey: text("submission_key").notNull().unique(),
+    source: reportSource("source").notNull(),
+    /**
+     * The Esquire conversation the report was made in. Chosen by the browser
+     * and unguessable; it is what lets a reload find the saved report.
+     */
+    conversationId: uuid("conversation_id"),
+    /** The task a prompt report is about. Form reports have none. */
+    taskId: uuid("task_id").references(() => tasks.id, { onDelete: "set null" }),
+    /** The feedback prompt answered. A prompt is answered by at most one report. */
+    promptId: uuid("prompt_id")
+      .unique()
+      .references(() => feedbackPrompts.id, { onDelete: "set null" }),
+    rating: reportRating("rating").notNull(),
+    comment: text("comment"),
+    commentSource: commentSource("comment_source"),
+    commentedAt: timestamp("commented_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("reports_conversation_idx").on(table.conversationId, table.createdAt),
+    check(
+      "reports_comment_complete",
+      sql`(${table.comment} is null) = (${table.commentSource} is null) and (${table.comment} is null) = (${table.commentedAt} is null)`,
+    ),
+    check(
+      "reports_comment_length",
+      sql`${table.comment} is null or char_length(${table.comment}) between 1 and 4000`,
+    ),
+  ],
+);
+
+export type Report = typeof reports.$inferSelect;
+export type Message = typeof messages.$inferSelect;
+export type Task = typeof tasks.$inferSelect;
+export type Trigger = typeof triggers.$inferSelect;
+export type FeedbackPrompt = typeof feedbackPrompts.$inferSelect;

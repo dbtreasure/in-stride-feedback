@@ -25,3 +25,8 @@ next-env.d.ts
 npm-debug.log*
 *.log
 .DS_Store
+
+# automated browser checks
+e2e/.results/
+playwright-report/
+test-results/

@@ -1,0 +1,32 @@
+// Server only. Chooses the adapter for each provider from the provider mode.
+import type { Classifier } from "./classifier";
+import { getProviderMode } from "./provider-mode";
+
+export class ProvidersRefusedError extends Error {
+  constructor(reason: string) {
+    super(
+      `PROVIDER_MODE is set to something this server must not run (${reason}). Remove it to use the real providers.`,
+    );
+    this.name = "ProvidersRefusedError";
+  }
+}
+
+export class MissingProviderConfigError extends Error {
+  constructor() {
+    super("OPENAI_API_KEY is not set on the server.");
+    this.name = "MissingProviderConfigError";
+  }
+}
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+/** Throws when providers are refused or the real one is not configured. */
+export async function getClassifier(env: Env): Promise<Classifier> {
+  const mode = getProviderMode(env);
+  if (mode.mode === "refused") throw new ProvidersRefusedError(mode.reason);
+  if (mode.mode === "fake") {
+    return (await import("./fake-classifier")).fakeClassifier;
+  }
+  if (!env.OPENAI_API_KEY?.trim()) throw new MissingProviderConfigError();
+  return (await import("./openai-classifier")).openAiClassifier;
+}

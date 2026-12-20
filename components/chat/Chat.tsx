@@ -10,7 +10,15 @@ import {
   type KeyboardEvent,
 } from "react";
 import { track } from "@/lib/analytics/events";
-import { ChatRequestError, streamChatReply } from "@/lib/chat/client";
+import { PromptCard } from "@/components/feedback/PromptCard";
+import {
+  ChatRequestError,
+  fetchFeedbackPrompt,
+  streamChatReply,
+  type ChatPayload,
+} from "@/lib/chat/client";
+import type { PromptView } from "@/lib/conversations/store";
+import { SCENARIOS, type ScenarioId } from "@/lib/scenarios/transcripts";
 import { CHAT_LIMITS, type ChatMessage } from "@/lib/chat/types";
 
 interface UiMessage extends ChatMessage {
@@ -18,6 +26,14 @@ interface UiMessage extends ChatMessage {
   id: string;
   /** True when the user stopped the reply before it finished. */
   stopped?: boolean;
+  /** The feedback prompt this Esquire reply earned, if any. */
+  prompt?: PromptView;
+}
+
+/** A scripted turn to play instead of asking the live assistant. */
+interface ScenarioStep {
+  id: ScenarioId;
+  step: number;
 }
 
 type Phase =
@@ -36,10 +52,24 @@ function newId(): string {
   return crypto.randomUUID();
 }
 
-export function Chat({ configured }: { configured: boolean }) {
+export function Chat({
+  configured,
+  conversationId,
+  onReset,
+  focusOnMount = false,
+}: {
+  configured: boolean;
+  /** Turns are stored on the server under this conversation. */
+  conversationId: string;
+  /** Called when the attorney starts a new conversation. */
+  onReset?: () => void;
+  focusOnMount?: boolean;
+}) {
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [phase, setPhase] = useState<Phase>({ name: "idle" });
   const [input, setInput] = useState("");
+  /** The scenario being played and the index of its next scripted turn. */
+  const [scenario, setScenario] = useState<ScenarioStep | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -57,8 +87,12 @@ export function Chat({ configured }: { configured: boolean }) {
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
+  useEffect(() => {
+    if (focusOnMount) inputRef.current?.focus();
+  }, [focusOnMount]);
+
   /** Asks the assistant to answer `history`, whose last message is the user's. */
-  const requestReply = useCallback(async (history: UiMessage[]) => {
+  const requestReply = useCallback(async (history: UiMessage[], scripted?: ScenarioStep) => {
     const controller = new AbortController();
     abortRef.current = controller;
     setPhase({ name: "waiting" });
@@ -70,8 +104,16 @@ export function Chat({ configured }: { configured: boolean }) {
 
     let received = "";
     try {
+      const last = history.at(-1);
+      const payload: ChatPayload =
+        scripted && last
+          ? { conversationId, scenario: { ...scripted, messageId: last.id } }
+          : {
+              conversationId,
+              messages: history.map(({ id, role, content }) => ({ id, role, content })),
+            };
       const reply = await streamChatReply(
-        history.map(({ role, content }) => ({ role, content })),
+        payload,
         {
           signal: controller.signal,
           onText: (text) => {
@@ -80,8 +122,20 @@ export function Chat({ configured }: { configured: boolean }) {
           },
         },
       );
-      setMessages([...history, { id: newId(), role: "assistant", content: reply }]);
+      const replyId = newId();
+      setMessages([...history, { id: replyId, role: "assistant", content: reply }]);
       setPhase({ name: "idle" });
+      if (scripted) setScenario({ id: scripted.id, step: scripted.step + 1 });
+      // Ask, without holding anything up, whether this reply earned a
+      // feedback prompt. The card appears under the reply if it did.
+      void fetchFeedbackPrompt(conversationId).then((prompt) => {
+        if (!prompt || controller.signal.aborted) return;
+        setMessages((current) =>
+          current.map((message) =>
+            message.id === replyId ? { ...message, prompt } : message,
+          ),
+        );
+      });
       track({
         name: "chat_reply_completed",
         properties: { turn, duration_ms: elapsed(), stopped: false },
@@ -127,7 +181,20 @@ export function Chat({ configured }: { configured: boolean }) {
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
     }
-  }, []);
+  }, [conversationId]);
+
+  /** Plays one scripted turn of a scenario. */
+  function play(step: ScenarioStep) {
+    const turn = SCENARIOS[step.id].turns[step.step];
+    if (!turn || busy) return;
+    const history: UiMessage[] = [
+      ...messages,
+      { id: newId(), role: "user", content: turn.attorney },
+    ];
+    setMessages(history);
+    setScenario(step);
+    void requestReply(history, step);
+  }
 
   function send(text: string, source: "typed" | "example" = "typed") {
     const content = text.trim();
@@ -166,16 +233,35 @@ export function Chat({ configured }: { configured: boolean }) {
   }
 
   function retry() {
-    if (!busy && messages.at(-1)?.role === "user") void requestReply(messages);
+    if (busy || messages.at(-1)?.role !== "user") return;
+    // A scripted turn that failed is retried as the same scripted turn.
+    const scripted =
+      scenario &&
+      SCENARIOS[scenario.id].turns[scenario.step]?.attorney ===
+        messages.at(-1)?.content
+        ? scenario
+        : undefined;
+    void requestReply(messages, scripted);
   }
 
   function reset() {
     abortRef.current?.abort();
+    if (onReset) {
+      // The workspace gives the new conversation a fresh chat.
+      onReset();
+      return;
+    }
     setMessages([]);
     setPhase({ name: "idle" });
     setInput("");
+    setScenario(null);
     inputRef.current?.focus();
   }
+
+  const nextScripted =
+    scenario && phase.name === "idle"
+      ? SCENARIOS[scenario.id].turns[scenario.step]
+      : undefined;
 
   const empty = messages.length === 0;
   const atLimit = messages.length >= CHAT_LIMITS.maxMessages - 1;
@@ -209,6 +295,15 @@ export function Chat({ configured }: { configured: boolean }) {
                 </li>
               ))}
             </ul>
+            <ul className="examples scenarios" aria-label="Rehearsal scenarios">
+              {Object.values(SCENARIOS).map(({ id, label }) => (
+                <li key={id}>
+                  <button type="button" onClick={() => play({ id, step: 0 })} disabled={busy}>
+                    {label}
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
         )}
 
@@ -220,6 +315,9 @@ export function Chat({ configured }: { configured: boolean }) {
               </span>
               <div className="bubble">{message.content}</div>
               {message.stopped && <span className="meta">Stopped early</span>}
+              {message.prompt && (
+                <PromptCard prompt={message.prompt} conversationId={conversationId} />
+              )}
             </li>
           ))}
         </ol>
@@ -243,6 +341,15 @@ export function Chat({ configured }: { configured: boolean }) {
         <p className="visually-hidden" role="status">
           {busy ? "The assistant is writing a reply." : ""}
         </p>
+
+        {nextScripted && scenario && (
+          <div className="scenario-next">
+            <button type="button" className="button" onClick={() => play(scenario)}>
+              Continue scenario
+            </button>
+            <p className="hint">Next: “{nextScripted.attorney}”</p>
+          </div>
+        )}
 
         {phase.name === "error" && (
           <div className="notice notice-error" role="alert">

@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1797804799373,
+      "tag": "0000_create_reports",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797809487000,
+      "tag": "0001_report_source_and_conversation",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797809900439,
+      "tag": "0002_conversations_tasks_triggers_prompts",
+      "breakpoints": true
+    }
+  ]
+}

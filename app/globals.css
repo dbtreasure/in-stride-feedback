@@ -390,3 +390,110 @@ main {
   align-self: flex-start;
   margin-top: 0.5rem;
 }
+
+/* Feedback form: floats over the page corner so it never displaces the chat. */
+.feedback {
+  position: fixed;
+  top: 0.75rem;
+  right: 0.75rem;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.5rem;
+  max-width: calc(100vw - 1.5rem);
+}
+
+.feedback-toggle {
+  background: var(--surface);
+}
+
+.feedback-panel {
+  width: 22rem;
+  max-width: 100%;
+  padding: 1rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.15);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.feedback-panel h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.feedback-panel p {
+  margin: 0;
+}
+
+.ratings {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 0.5rem;
+}
+
+.reference {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* Rehearsal scenarios and the feedback prompt under an Esquire reply. */
+.scenarios button {
+  border-style: dashed;
+}
+
+.scenario-next {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+}
+
+.prompt-card {
+  align-self: stretch;
+  margin-top: 0.25rem;
+  padding: 0.75rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.prompt-card p {
+  margin: 0;
+}
+
+.prompt-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.prompt-card-close {
+  min-width: 2rem;
+  min-height: 2rem;
+  font: inherit;
+  font-size: 1.25rem;
+  line-height: 1;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.ratings-row {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.scenarios {
+  margin-top: 0.5rem;
+}

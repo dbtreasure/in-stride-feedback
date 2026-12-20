@@ -1,6 +1,6 @@
 import { cookies } from "next/headers";
 import { AccessForm } from "@/components/access/AccessForm";
-import { Chat } from "@/components/chat/Chat";
+import { EsquireWorkspace } from "@/components/chat/EsquireWorkspace";
 import { ACCESS_COOKIE, decideAccess, getAccessConfig } from "@/lib/access/gate";
 
 // Rendered per request so access and the setup notice reflect the server's
@@ -22,7 +22,9 @@ export default async function HomePage() {
       </header>
       <main>
         {access === "granted" && (
-          <Chat configured={Boolean(process.env.OPENAI_API_KEY?.trim())} />
+          <EsquireWorkspace
+            configured={Boolean(process.env.OPENAI_API_KEY?.trim())}
+          />
         )}
         {access === "denied" && <AccessForm />}
         {access === "locked" && (

@@ -1,3 +1,5 @@
+import type { PromptView } from "@/lib/conversations/store";
+import type { ScenarioId } from "@/lib/scenarios/transcripts";
 import type { ChatErrorBody, ChatErrorCode, ChatMessage } from "./types";
 
 export class ChatRequestError extends Error {
@@ -25,13 +27,44 @@ function isErrorBody(value: unknown): value is ChatErrorBody {
   );
 }
 
+/** A free turn sends the history; a scenario turn names its scripted step. */
+export type ChatPayload =
+  | {
+      conversationId: string;
+      messages: (ChatMessage & { id: string })[];
+    }
+  | {
+      conversationId: string;
+      scenario: { id: ScenarioId; step: number; messageId: string };
+    };
+
+/**
+ * Asks whether the latest Esquire reply earned a feedback prompt. Any failure
+ * means "no prompt": feedback must never get in the way of the chat.
+ */
+export async function fetchFeedbackPrompt(
+  conversationId: string,
+): Promise<PromptView | null> {
+  try {
+    const response = await fetch("/api/prompts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conversationId }),
+    });
+    if (!response.ok) return null;
+    return ((await response.json()) as { prompt: PromptView | null }).prompt;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Sends the conversation and reports the reply as it streams in.
  * Rejects with ChatRequestError on failure, or with the browser's AbortError
  * when `signal` is aborted.
  */
 export async function streamChatReply(
-  messages: ChatMessage[],
+  payload: ChatPayload,
   options: { signal: AbortSignal; onText: (textSoFar: string) => void },
 ): Promise<string> {
   let response: Response;
@@ -39,7 +72,7 @@ export async function streamChatReply(
     response = await fetch("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ messages }),
+      body: JSON.stringify(payload),
       signal: options.signal,
     });
   } catch (error) {
