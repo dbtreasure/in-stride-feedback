@@ -1,0 +1,50 @@
+// Optional PostHog analytics. Does nothing unless NEXT_PUBLIC_POSTHOG_KEY is
+// set, and the library is only downloaded in that case.
+import { scrubEvent, setAnalyticsCapture } from "@/lib/analytics/events";
+
+const key = process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim();
+const host =
+  process.env.NEXT_PUBLIC_POSTHOG_HOST?.trim() || "https://us.i.posthog.com";
+const replay = process.env.NEXT_PUBLIC_POSTHOG_SESSION_REPLAY === "true";
+
+if (key) {
+  import("posthog-js")
+    .then(({ default: posthog }) => {
+      posthog.init(key, {
+        api_host: host,
+        person_profiles: "identified_only",
+
+        // Explicit events only: nothing is inferred from clicks, typing,
+        // page text or errors.
+        autocapture: false,
+        capture_pageview: true,
+        capture_pageleave: false,
+        capture_exceptions: false,
+        capture_dead_clicks: false,
+        capture_heatmaps: false,
+        capture_performance: false,
+        disable_surveys: true,
+        mask_all_text: true,
+        mask_all_element_attributes: true,
+
+        // Session replay is off unless explicitly enabled, and when enabled
+        // every piece of text and every input is masked in the browser before
+        // anything is sent. Network payloads are never recorded.
+        disable_session_recording: !replay,
+        session_recording: {
+          maskAllInputs: true,
+          maskTextSelector: "*",
+          recordHeaders: false,
+          recordBody: false,
+        },
+
+        before_send: scrubEvent,
+      });
+      setAnalyticsCapture((name, properties) =>
+        posthog.capture(name, properties),
+      );
+    })
+    .catch(() => {
+      // Blocked or offline: the app works without analytics.
+    });
+}

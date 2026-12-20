@@ -1,0 +1,27 @@
+# dependencies
+node_modules/
+
+# next.js / build output
+.next/
+out/
+build/
+coverage/
+*.tsbuildinfo
+next-env.d.ts
+
+# environment and secrets (only the placeholder example is tracked)
+.env
+.env.*
+!.env.example
+
+# vercel
+.vercel/
+
+# local agent tooling and scratch material
+.claude/
+.scratch/
+
+# logs and OS noise
+npm-debug.log*
+*.log
+.DS_Store

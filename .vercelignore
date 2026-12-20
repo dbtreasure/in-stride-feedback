@@ -1,0 +1,20 @@
+# Allowlist: nothing is uploaded to Vercel unless it is named below.
+# This keeps private notes, agent tooling, env files and tests out of
+# deployments made from a local checkout (CLI or API).
+/*
+
+!/app
+!/components
+!/lib
+!/public
+!/instrumentation-client.ts
+!/next.config.ts
+!/package.json
+!/package-lock.json
+!/tsconfig.json
+
+# Never upload, even inside allowed folders.
+.env
+.env.*
+**/*.test.ts
+**/*.test.tsx
