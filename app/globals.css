@@ -615,3 +615,57 @@ main {
   overflow-wrap: anywhere;
 }
 /* --- End triage card --- */
+
+/* The optional comment that follows a rating. */
+.feedback-panel[hidden] {
+  display: none;
+}
+
+.feedback-panel-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.comment-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.comment-box label {
+  font-weight: 600;
+}
+
+.comment-box small {
+  display: block;
+}
+
+.comment-box textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 4rem;
+  max-height: 12rem;
+  padding: 0.5rem 0.625rem;
+  font: inherit;
+  line-height: 1.4;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.comment-box textarea::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.comment-error {
+  color: var(--error-border);
+}
+
+.comment-actions {
+  display: flex;
+  justify-content: flex-end;
+}

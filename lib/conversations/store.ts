@@ -11,6 +11,7 @@ import {
   reports,
   tasks,
   triggers,
+  type CommentSuggestions,
   type Message,
   type MessageRole,
   type ReportRating,
@@ -29,6 +30,11 @@ export interface PromptView {
   taskTitle: string;
   /** Whether the prompt follows finished work or the start of a correction. */
   about: "work" | "original_work";
+  /**
+   * The suggested comment for each rating, offered in the comment box once
+   * the attorney has rated. The classifier's reason is never included.
+   */
+  suggestions: CommentSuggestions | null;
   /** The report already made from this prompt, if any. */
   report: { reference: string; rating: ReportRating } | null;
 }
@@ -70,6 +76,7 @@ async function promptViewForTrigger(
       messageId: triggers.messageId,
       taskTitle: tasks.title,
       outcome: triggers.outcome,
+      suggestions: triggers.suggestions,
       reference: reports.reference,
       rating: reports.rating,
     })
@@ -84,6 +91,7 @@ async function promptViewForTrigger(
     messageId: row.messageId,
     taskTitle: row.taskTitle,
     about: row.outcome === "correction_begun" ? "original_work" : "work",
+    suggestions: row.suggestions,
     report:
       row.reference && row.rating
         ? { reference: row.reference, rating: row.rating }
