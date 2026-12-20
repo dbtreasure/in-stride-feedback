@@ -3,6 +3,7 @@ import {
   bigint,
   check,
   index,
+  integer,
   jsonb,
   pgEnum,
   pgTable,
@@ -48,6 +49,68 @@ export const triggerOutcome = pgEnum("trigger_outcome", TRIGGER_OUTCOMES);
 
 /** One suggested comment per rating, written by the classifier. */
 export type CommentSuggestions = Record<ReportRating, string>;
+
+/** What a demo persona may do. See docs/adr/0001. */
+export const PERSONA_ROLES = ["attorney", "triager", "product_owner"] as const;
+export type PersonaRole = (typeof PERSONA_ROLES)[number];
+export const personaRole = pgEnum("persona_role", PERSONA_ROLES);
+
+/** A fictional customer firm. Seeded; see lib/demo/data.mjs. */
+export const firms = pgTable(
+  "firms",
+  {
+    id: uuid("id").primaryKey(),
+    name: text("name").notNull().unique(),
+    /** Current monthly recurring revenue, in US cents. Zero for a trial. */
+    monthlyRecurringRevenueCents: integer("monthly_recurring_revenue_cents").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      "firms_revenue_not_negative",
+      sql`${table.monthlyRecurringRevenueCents} >= 0`,
+    ),
+  ],
+);
+
+/** A fictional attorney at a firm. The address is stored in lower case. */
+export const attorneys = pgTable(
+  "attorneys",
+  {
+    id: uuid("id").primaryKey(),
+    firmId: uuid("firm_id")
+      .notNull()
+      .references(() => firms.id),
+    name: text("name").notNull(),
+    email: text("email").notNull().unique(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("attorneys_firm_idx").on(table.firmId)],
+);
+
+/**
+ * A demo persona: the seeded attorney, triager or product owner a visitor
+ * acts as (see GLOSSARY.md). Only the attorney persona is an attorney.
+ */
+export const personas = pgTable(
+  "personas",
+  {
+    id: text("id").primaryKey(),
+    role: personaRole("role").notNull(),
+    name: text("name").notNull(),
+    attorneyId: uuid("attorney_id").references(() => attorneys.id),
+  },
+  (table) => [
+    check(
+      "personas_attorney_matches_role",
+      sql`(${table.role} = 'attorney') = (${table.attorneyId} is not null)`,
+    ),
+  ],
+);
 
 /** An Esquire conversation. The browser chooses the id when it starts one. */
 export const conversations = pgTable("conversations", {
@@ -160,6 +223,9 @@ export const reports = pgTable(
      * and unguessable; it is what lets a reload find the saved report.
      */
     conversationId: uuid("conversation_id"),
+    /** Who sent the report, and their firm at that moment. */
+    attorneyId: uuid("attorney_id").references(() => attorneys.id),
+    firmId: uuid("firm_id").references(() => firms.id),
     /** The task a prompt report is about. Form reports have none. */
     taskId: uuid("task_id").references(() => tasks.id, { onDelete: "set null" }),
     /** The feedback prompt answered. A prompt is answered by at most one report. */
@@ -179,6 +245,7 @@ export const reports = pgTable(
   },
   (table) => [
     index("reports_conversation_idx").on(table.conversationId, table.createdAt),
+    index("reports_firm_idx").on(table.firmId),
     check(
       "reports_comment_complete",
       sql`(${table.comment} is null) = (${table.commentSource} is null) and (${table.comment} is null) = (${table.commentedAt} is null)`,
@@ -191,6 +258,8 @@ export const reports = pgTable(
 );
 
 export type Report = typeof reports.$inferSelect;
+export type Firm = typeof firms.$inferSelect;
+export type Attorney = typeof attorneys.$inferSelect;
 export type Message = typeof messages.$inferSelect;
 export type Task = typeof tasks.$inferSelect;
 export type Trigger = typeof triggers.$inferSelect;

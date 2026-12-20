@@ -18,6 +18,7 @@
     "db:down": "docker compose --env-file .env.local stop",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
+    "db:seed": "node scripts/seed-db.mjs",
     "db:test:prepare": "node scripts/prepare-db.mjs --test"
   },
   "dependencies": {

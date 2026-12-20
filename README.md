@@ -1,8 +1,9 @@
 # in-stride-feedback
 
 A demo chat for attorneys: a legal research assistant that works only with
-fictional cases, statutes and parties. Feedback and triage features (see
-[GLOSSARY.md](GLOSSARY.md)) are not built yet.
+fictional cases, statutes and parties. Attorneys rate it from the chat; staff
+read the reports in In Stride. See [GLOSSARY.md](GLOSSARY.md) for the terms
+and [Demo personas](#demo-personas) for who may do what.
 
 Next.js App Router · Node.js · TypeScript · [OpenAI Agents SDK](https://openai.github.io/openai-agents-js/) (`@openai/agents`) on the server.
 
@@ -24,6 +25,7 @@ Then edit `.env.local`:
 | `DATABASE_URL` | server | for reports | PostgreSQL connection string. See [Database](#database). |
 | `DEV_POSTGRES_PASSWORD` | local Docker only | for `npm run db:up` | Password for the local development database. Must match the one in `DATABASE_URL`. |
 | `DEMO_ACCESS_CODE` | server | on deployments | Shared access code, at least 16 characters. See [Access gate](#access-gate). |
+| `TEST_INBOX_EMAIL` | `npm run db:seed` only | no | Address given to the seeded attorney the attorney persona acts as. Use a test inbox you own. Unset uses a placeholder that cannot receive mail. |
 | `NEXT_PUBLIC_POSTHOG_KEY` | browser | no | PostHog project token. Unset disables analytics and the library is never downloaded. |
 | `NEXT_PUBLIC_POSTHOG_HOST` | browser | no | PostHog ingestion host. Defaults to `https://us.i.posthog.com`. |
 | `NEXT_PUBLIC_POSTHOG_SESSION_REPLAY` | browser | no | Session replay is off unless this is exactly `true`. |
@@ -54,6 +56,10 @@ npm run db:migrate
 ```
 
 ```bash
+npm run db:seed
+```
+
+```bash
 npm run test:db
 ```
 
@@ -62,8 +68,9 @@ npm run test:db
 | `npm run db:up` | Starts the local database and waits until it is healthy. Safe to repeat. |
 | `npm run db:down` | Stops the container. Data stays in the volume. |
 | `npm run db:migrate` | Applies any migrations in `drizzle/` that have not run yet. Safe to repeat. |
+| `npm run db:seed` | Writes the demo data: fictional firms with monthly recurring revenue, attorneys and the three demo personas (`lib/demo/data.mjs`). Safe to repeat; rows keep their ids. Reports cannot be attributed until this has run. |
 | `npm run db:generate` | After editing `lib/db/schema.ts`, writes a new SQL migration into `drizzle/`. Commit it. |
-| `npm run test:db` | Runs the persistence tests against the real database in `DATABASE_URL`. They remove only the rows they create. |
+| `npm run test:db` | Runs the persistence tests against the real database in `DATABASE_URL`, which must be migrated and seeded. They remove only the rows they create. |
 
 To run the database tests against a throwaway database instead of the development one (for example from a second checkout), name it and prepare it first; the name must end in `_test`:
 
@@ -75,11 +82,13 @@ TEST_DATABASE_NAME=in_stride_feedback_scratch_test npm run db:test:prepare
 TEST_DATABASE_NAME=in_stride_feedback_scratch_test npm run test:db
 ```
 
-Migrations are plain SQL files checked in under `drizzle/`. Nothing runs them automatically; a deployed database needs `npm run db:migrate` run against it deliberately.
+`npm run db:test:prepare` and the browser checks migrate and seed their throwaway databases themselves.
+
+Migrations are plain SQL files checked in under `drizzle/`. Nothing runs them or the seed automatically; a deployed database needs `npm run db:migrate` and then `npm run db:seed` run against it deliberately.
 
 What is persisted so far (`lib/reports/store.ts`, table `reports`): an Esquire rating becomes one report with a stable reference such as `ESQ-7K2M9QXD`. The client sends a submission key with the rating; retrying with the same key returns the same report and creates nothing. An optional comment added later is stored on that same report.
 
-The feedback form in Esquire (the Feedback button, top right) uses this: one click on a rating saves a report through `POST /api/reports`, and a reload reads it back through `GET /api/reports`. Both sit behind the access gate. The comment has no page yet.
+The feedback form in Esquire (the Feedback button, top right) uses this: one click on a rating saves a report through `POST /api/reports`, and a reload reads it back through `GET /api/reports`. Both sit behind the access gate and answer only the attorney persona. Each new report is attributed to the acting attorney and the firm they are at. The comment has no page yet.
 
 ### Automated browser checks
 
@@ -106,6 +115,20 @@ The assistant spends a private key, so nothing reaches it without passing the ga
 | No code, or a code shorter than 16 characters, on Vercel or any production build (`npm run start`) | Locked for everyone: the page shows a locked notice and the API answers `503 access_locked`. |
 
 The chat endpoint checks access before it looks at the key or the request, so an anonymous caller gets `401 unauthorized` and can never trigger a model call. The cookie holds an HMAC of the code, not the code; changing the code signs everyone out.
+
+## Demo personas
+
+There is no sign-in. Past the access gate, a visitor acts as one of three seeded, fictional [demo personas](GLOSSARY.md) through the switcher in the top bar ([ADR 0001](docs/adr/0001-demo-personas-behind-one-access-code.md)). This shows what each role may do; it does not identify anyone, and anyone holding the access code can take any role.
+
+| Persona | Lands on | May use |
+| --- | --- | --- |
+| Attorney (Maya Chen, Northline Legal) | `/`, Esquire | The chat, ratings and the feedback form. Refused every In Stride page and route. |
+| Triager (Tomas Reyes) | `/inbox` | The In Stride Inbox (every report as it arrived) and the Kanban. |
+| Product owner (Ingrid Solberg) | `/kanban` | The same. The Kanban is a placeholder page for now. |
+
+Entering the access code makes the visitor the attorney. Staff personas, and a visitor with no persona, cannot use the Esquire chat page or send a report.
+
+The persona lives in an HTTP-only cookie signed with an HMAC keyed by the access code (`lib/access/persona.ts`), so no further secret is needed and changing the code ends every persona. A cookie that is missing, edited or signed under another code is no persona. The switcher (`POST /api/persona`) only sets that cookie and redirects; it grants nothing by itself. Every In Stride page and route makes its own check on the server (`hasRole` for pages, `refusalFor` for routes): `401` without the access code, `403 forbidden` for the wrong persona or none, `503 access_locked` when no code is configured.
 
 ## Analytics
 
@@ -140,7 +163,7 @@ Observed on 2026-12-20, three runs, same result each time: the complete review w
 | `npm run build` | Production build |
 | `npm run start` | Serve the production build |
 | `npm run typecheck` | `tsc --noEmit` |
-| `npm test` | Vitest: access gate, chat and report endpoints, analytics privacy guards (no network, no key, no database) |
+| `npm test` | Vitest: access gate, persona cookie and role checks, chat, report and Inbox endpoints, analytics privacy guards (no network, no key, no database) |
 | `npm run test:db` | Vitest against the real local Postgres. See [Database](#database). |
 | `npm run test:e2e` | Playwright browser checks against the built app and an isolated database. See [Automated browser checks](#automated-browser-checks). |
 | `npm run test:live` | Opt-in live checks against real providers. See [Live checks](#live-checks). |

@@ -1,4 +1,5 @@
 import type { AccessDecision } from "@/lib/access/gate";
+import type { Persona } from "@/lib/access/persona";
 import type { Db } from "@/lib/db/client";
 import { REPORT_RATINGS, type Report, type ReportRating } from "@/lib/db/schema";
 import {
@@ -11,6 +12,7 @@ import {
 export type ReportErrorCode =
   | "access_locked"
   | "unauthorized"
+  | "forbidden"
   | "missing_config"
   | "invalid_request"
   | "unavailable";
@@ -24,6 +26,12 @@ export interface ReportView {
 export interface ReportHandlerDeps {
   /** Decides whether this request may use Esquire at all. */
   checkAccess: (request: Request) => AccessDecision;
+  /**
+   * The demo persona the request acts as, or null. When given, only the
+   * attorney persona may use these handlers and new reports are attributed
+   * to that attorney and firm. The app's route always gives it.
+   */
+  getPersona?: (request: Request) => Persona | null;
   /** Throws when the database is not configured. */
   getDb: () => Db;
   logError?: (message: string, error: unknown) => void;
@@ -75,6 +83,15 @@ export function createReportHandlers(deps: ReportHandlerDeps) {
         401,
         "unauthorized",
         "Enter the demo access code to send feedback. Reload the page to sign in again.",
+      );
+    }
+    // Reports are an attorney's to send and read back; staff read them in
+    // In Stride instead.
+    if (deps.getPersona && deps.getPersona(request)?.role !== "attorney") {
+      return errorResponse(
+        403,
+        "forbidden",
+        "Only an attorney can send feedback. Switch to the attorney in the top bar.",
       );
     }
     return null;
@@ -147,6 +164,7 @@ export function createReportHandlers(deps: ReportHandlerDeps) {
         source: promptId ? "prompt" : "form",
         conversationId,
         promptId,
+        attorneyId: deps.getPersona?.(request)?.attorneyId ?? undefined,
       });
       return json(created ? 201 : 200, { report: view(report) });
     });

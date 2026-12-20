@@ -5,6 +5,7 @@ import {
   getAccessConfig,
   isCorrectCode,
 } from "@/lib/access/gate";
+import { personaCookie } from "@/lib/access/persona-handler";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -47,11 +48,13 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const secure = process.env.NODE_ENV === "production" ? "; Secure" : "";
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Cache-Control": "no-store",
-      "Set-Cookie": `${ACCESS_COOKIE}=${accessToken(config.code)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${ACCESS_COOKIE_MAX_AGE_SECONDS}${secure}`,
-    },
-  });
+  const headers = new Headers({ "Cache-Control": "no-store" });
+  headers.append(
+    "Set-Cookie",
+    `${ACCESS_COOKIE}=${accessToken(config.code)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${ACCESS_COOKIE_MAX_AGE_SECONDS}${secure}`,
+  );
+  // A visitor starts as the attorney, in Esquire, and switches from there.
+  const persona = personaCookie(config, "attorney", process.env);
+  if (persona) headers.append("Set-Cookie", persona);
+  return new Response(null, { status: 204, headers });
 }

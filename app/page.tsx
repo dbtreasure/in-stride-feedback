@@ -1,18 +1,15 @@
-import { cookies } from "next/headers";
 import { AccessForm } from "@/components/access/AccessForm";
 import { EsquireWorkspace } from "@/components/chat/EsquireWorkspace";
-import { ACCESS_COOKIE, decideAccess, getAccessConfig } from "@/lib/access/gate";
+import { ROLE_LABEL } from "@/lib/access/persona";
+import { currentVisitor } from "@/lib/access/server";
 
 // Rendered per request so access and the setup notice reflect the server's
 // current environment. Only booleans reach the browser, never a secret.
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const cookieStore = await cookies();
-  const access = decideAccess(
-    getAccessConfig(process.env),
-    cookieStore.get(ACCESS_COOKIE)?.value,
-  );
+  const { access, persona } = await currentVisitor();
+  const attorney = persona?.role === "attorney";
 
   return (
     <div className="page">
@@ -21,7 +18,19 @@ export default async function HomePage() {
         <p>Legal research assistant · demo with fictional examples</p>
       </header>
       <main>
-        {access === "granted" && (
+        {access === "granted" && !attorney && (
+          <div className="notice notice-setup" role="status">
+            <p>
+              <strong>Esquire is the attorney&rsquo;s workspace.</strong>{" "}
+              {persona
+                ? `You are acting as the ${ROLE_LABEL[persona.role].toLowerCase()}.`
+                : "You are not acting as a demo persona yet."}{" "}
+              Choose the attorney in the top bar to use the chat and send
+              feedback.
+            </p>
+          </div>
+        )}
+        {access === "granted" && attorney && (
           <EsquireWorkspace
             configured={Boolean(process.env.OPENAI_API_KEY?.trim())}
           />

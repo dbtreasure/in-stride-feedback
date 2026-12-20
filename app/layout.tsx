@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
+import { TopBar } from "@/components/personas/TopBar";
+import { currentVisitor } from "@/lib/access/server";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -13,10 +15,16 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  // The switcher is offered only past the access gate. It grants nothing by
+  // being visible: every page and route checks the role itself.
+  const visitor = await currentVisitor();
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        {visitor.access === "granted" && <TopBar persona={visitor.persona} />}
+        {children}
+      </body>
     </html>
   );
 }

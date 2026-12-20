@@ -22,6 +22,13 @@
       "when": 1797809900439,
       "tag": "0002_conversations_tasks_triggers_prompts",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797810846296,
+      "tag": "0003_firms_attorneys_personas",
+      "breakpoints": true
     }
   ]
 }

@@ -63,3 +63,17 @@ export async function untilClassified(page: Page, action: () => Promise<void>): 
   await action();
   await classified;
 }
+
+/** Switches demo persona with the top bar, the way a visitor does. */
+export async function actAs(
+  page: Page,
+  persona: "Attorney" | "Triager" | "Product owner",
+): Promise<void> {
+  await page
+    .getByRole("group", { name: "Demo persona" })
+    .getByRole("button", { name: persona })
+    .click();
+  await expect(
+    page.getByRole("group", { name: "Demo persona" }).getByRole("button", { name: persona }),
+  ).toHaveAttribute("aria-pressed", "true");
+}
