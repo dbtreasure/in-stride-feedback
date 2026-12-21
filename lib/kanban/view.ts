@@ -1,4 +1,4 @@
-import type { PlacementLane, RankingProfile } from "@/lib/db/schema";
+import type { RankingProfile } from "@/lib/db/schema";
 import type { GroupCounts } from "@/lib/groups/view";
 import { REFERENCE_PATTERN } from "@/lib/reports/reference";
 import { sourceTitle, summaryTitle } from "@/lib/reports/title";

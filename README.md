@@ -9,7 +9,7 @@ Next.js App Router · Node.js · TypeScript · [OpenAI Agents SDK](https://opena
 
 ## Setup
 
-Requires Node.js 20.12 or newer, and Docker for the local database.
+Use Node.js 24 (the version used in CI) and Docker for the local database.
 
 ```bash
 npm install
@@ -78,21 +78,27 @@ npm run test:db
 | `npm run db:seed:word-reports` | Inserts eleven fictional Word export reports raw, each with its pending assessment jobs (`lib/demo/word-reports.mjs`). Nothing is tagged or grouped by the script: the jobs run when the Inbox is next used, through the real providers or the fake, and a triager approves what was proposed at `/inbox/groups`. Run after `db:seed`. Safe to repeat. |
 | `npm run db:seed:rehearsal-groups` | **Rehearsal only.** Writes those eleven reports already sorted into two approved feedback groups (`lib/demo/rehearsal-groups.mjs`), with no AI run and no staff decision behind them. The groups are marked `rehearsal` and labelled as rehearsal data on screen. They prove nothing about grouping and no check uses them. |
 | `npm run db:generate` | After editing `lib/db/schema.ts`, writes a new SQL migration into `drizzle/`. Commit it. |
-| `npm run test:db` | Runs the persistence tests against the real database in `DATABASE_URL`, which must be migrated and seeded. They remove only the rows they create. |
+| `npm run test:db` | Recreates a throwaway database, migrates and seeds it, then runs the persistence tests. |
+| `npm run db:test:prepare` | Recreates, migrates and seeds the same throwaway database without running tests. |
 
-To run the database tests against a throwaway database instead of the development one (for example from a second checkout), name it and prepare it first; the name must end in `_test`:
-
-```bash
-TEST_DATABASE_NAME=in_stride_feedback_scratch_test npm run db:test:prepare
-```
+The database suite uses `in_stride_feedback_<checkout hash>_test` by default.
+Each checkout gets a separate name. Both commands print the name and
+**drop and recreate that database** every time. To choose a disposable
+database for one run, set the name in the shell. No separate preparation
+step is needed.
 
 ```bash
 TEST_DATABASE_NAME=in_stride_feedback_scratch_test npm run test:db
 ```
 
-`npm run db:test:prepare` and the browser checks migrate and seed their throwaway databases themselves.
+Names may contain lowercase ASCII letters, digits and underscores, must
+start with a letter or underscore, fit in 63 characters and end in `_test`
+(`_e2e` for browser checks). Use a plain loopback Postgres `DATABASE_URL`
+like the one in `.env.example`, without query parameters or a test suffix.
+The scripts use the server and login from that URL, connect to `postgres`
+for administration, and leave development data alone.
 
-Migrations are plain SQL files checked in under `drizzle/`. Nothing runs them or the seed automatically; a deployed database needs `npm run db:migrate` and then `npm run db:seed` run against it deliberately.
+Migrations are plain SQL files checked in under `drizzle/`. Outside the test databases, apply them and seed explicitly. A deployed database needs `npm run db:migrate` and then `npm run db:seed` run against it deliberately.
 
 An attorney can rate Esquire from a prompt or the Feedback form. Both use
 `POST /api/reports` to save a report with a stable reference such as
@@ -206,12 +212,20 @@ The live checks assert one prompt when a complete review arrives, none for a neu
 
 ## Scripts
 
+Run `npm run check` with local Postgres running. For a release, also run
+`npm run test:e2e` on the same merged commit, including the walkthrough
+that starts with raw reports. [GitHub Actions](.github/workflows/check.yml)
+runs both commands on pushes, pull requests and merge queue revisions.
+Neither command needs live provider credentials.
+
 | Command | What it does |
 | --- | --- |
 | `npm run dev` | Local development server |
 | `npm run build` | Production build |
 | `npm run start` | Serve the production build |
-| `npm run typecheck` | `tsc --noEmit` |
+| `npm run check` | ESLint, type checking, unit tests and isolated database tests, in order. |
+| `npm run lint` | ESLint recommended JavaScript and TypeScript rules. Warnings fail the check. |
+| `npm run typecheck` | `tsc --noEmit` with TypeScript 7. The `typescript` package alias supplies the TypeScript 6 API required by ESLint. |
 | `npm test` | Vitest: access gate, demo bookmark, persona cookie and role checks, chat, report and Inbox endpoints, analytics privacy guards (no network, no key, no database) |
 | `npm run test:db` | Vitest against the real local Postgres. See [Database](#database). |
 | `npm run test:e2e` | Playwright browser checks against the built app and an isolated database. See [Automated browser checks](#automated-browser-checks). |

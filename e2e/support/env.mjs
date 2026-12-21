@@ -1,12 +1,12 @@
 // Settings for the automated browser checks. The app under test runs on its
 // own port with its own database; nothing here is a real credential.
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
 
-// Both can be overridden so two checkouts can run their checks at once.
+// Override the browser port and database for concurrent checkouts.
 export const E2E_PORT = Number(process.env.E2E_PORT ?? 3100);
 export const E2E_BASE_URL = `http://localhost:${E2E_PORT}`;
-export const E2E_DATABASE_NAME =
-  process.env.E2E_DATABASE_NAME ?? "in_stride_feedback_e2e";
 
 /** Used only by the local test server. Not a secret. */
 export const E2E_ACCESS_CODE = "e2e-only-access-code-not-a-secret";
@@ -19,50 +19,52 @@ export const E2E_TEST_INBOX = "test-inbox@in-stride.example";
 export const E2E_INBOUND_ADDRESS = "feedback@in-stride.example";
 export const E2E_WEBHOOK_SECRET = `whsec_${Buffer.from("e2e-only-webhook-secret-not-a-secret").toString("base64")}`;
 
-const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
-function developmentUrl() {
-  if (!process.env.DATABASE_URL && existsSync(".env.local")) {
-    process.loadEnvFile(".env.local");
-  }
-  // The server under test has DATABASE_URL pointed at the browser-check
-  // database, so the development one is handed down under its own name.
-  const raw = (
-    process.env.E2E_DEVELOPMENT_DATABASE_URL ?? process.env.DATABASE_URL
-  )?.trim();
-  if (!raw) {
+/** One target for creation, migration, seeding and every test connection. */
+export function databaseTarget(kind, env = process.env, checkout = process.cwd()) {
+  const checkoutId = createHash("sha256").update(checkout).digest("hex").slice(0, 16);
+  const name = kind === "test"
+    ? env.TEST_DATABASE_NAME ?? `in_stride_feedback_${checkoutId}_test`
+    : env.E2E_DATABASE_NAME ?? "in_stride_feedback_e2e";
+  // The name is interpolated into DDL. Postgres silently truncates long
+  // identifiers to 63 bytes, which can drop the suffix or collide with dev.
+  if (!/^[a-z_][a-z0-9_]*$/.test(name) || name.length > 63 || !name.endsWith(`_${kind}`)) {
     throw new Error(
-      "DATABASE_URL is not set. The browser checks reuse the local development Postgres server; see the Database section of the README.",
+      `${kind.toUpperCase()}_DATABASE_NAME must be a lowercase SQL identifier of at most 63 characters ending in _${kind}.`,
     );
   }
+
+  // Playwright passes a separate maintenance URL to its web server because
+  // that process already points DATABASE_URL at the isolated database.
+  const raw = (kind === "e2e" ? env.E2E_DEVELOPMENT_DATABASE_URL : undefined)
+    ?? env.DATABASE_URL
+    ?? (existsSync(".env.local") ? parseEnv(readFileSync(".env.local", "utf8")).DATABASE_URL : undefined);
+  if (!raw?.trim()) throw new Error("DATABASE_URL is not set.");
+  if (!URL.canParse(raw)) throw new Error("Invalid DATABASE_URL.");
   const url = new URL(raw);
-  if (!LOOPBACK.has(url.hostname)) {
-    throw new Error(
-      "Refusing to run browser checks: DATABASE_URL does not point at a local Postgres server.",
-    );
-  }
-  return url;
-}
 
-/** A database of the given name on the local development server. */
-export function localDatabaseUrl(name) {
-  const url = developmentUrl();
+  // pg can override the URL host via query parameters. Require a plain,
+  // unambiguous development path, including when DATABASE_URL is encoded.
+  if (
+    !["postgres:", "postgresql:"].includes(url.protocol) ||
+    !LOOPBACK.has(url.hostname) ||
+    url.search || url.hash ||
+    !/^\/[a-z0-9_.-]{1,63}$/i.test(url.pathname) ||
+    /_(test|e2e)$/i.test(url.pathname)
+  ) {
+    throw new Error("DATABASE_URL must name a local Postgres development database without query parameters or a test suffix.");
+  }
+  url.pathname = "/postgres";
+  const maintenanceUrl = url.toString();
   url.pathname = `/${name}`;
-  return url.toString();
+  return { name, url: url.toString(), maintenanceUrl };
 }
 
-/** Same local server and login as development, different database. */
 export function e2eDatabaseUrl() {
-  return localDatabaseUrl(E2E_DATABASE_NAME);
+  return databaseTarget("e2e").url;
 }
 
-/** Where to connect to create and drop the browser-check database. */
 export function maintenanceDatabaseUrl() {
-  const url = developmentUrl();
-  if (/_(e2e|test)$/.test(url.pathname)) {
-    throw new Error(
-      "DATABASE_URL already names a throwaway database; point it at the development database.",
-    );
-  }
-  return url.toString();
+  return databaseTarget("e2e").maintenanceUrl;
 }

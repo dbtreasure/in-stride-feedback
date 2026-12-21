@@ -1,5 +1,4 @@
-import type { ReportRating, ReportSource } from "@/lib/db/schema";
-import { ratingLabel } from "@/lib/triage/card-view";
+import type { ReportSource } from "@/lib/db/schema";
 
 /**
  * What the Inbox says about a report beyond the submission itself: its title,
