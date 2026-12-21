@@ -793,10 +793,6 @@ main {
   }
 }
 
-.scenarios {
-  margin-top: 0.5rem;
-}
-
 
 /* The optional comment that follows a rating. */
 .feedback-panel[hidden] {
@@ -949,14 +945,36 @@ main {
   }
 }
 
-/* Esquire's Feedback button and form sit under the persona switcher, never
-   over it, however many lines the switcher takes. */
-.page-esquire {
-  position: relative;
+/* Esquire's Feedback button has a row of its own between the persona
+   switcher and the chat, so it never covers a control. The form opens below
+   the button, over the conversation, and is closed again by the attorney. */
+.page-esquire main {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.page-esquire main > .esquire {
+  flex: 0 1 auto;
+  min-height: 0;
 }
 
 .page-esquire .feedback {
+  position: relative;
+  top: auto;
+  right: auto;
+  order: -1;
+  flex: none;
+  align-self: flex-end;
+  max-width: 100%;
+}
+
+.page-esquire .feedback-panel {
   position: absolute;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  width: min(22rem, calc(100vw - 1.5rem));
+  max-width: none;
 }
 
 /* Pages that turn a visitor away from In Stride. */
