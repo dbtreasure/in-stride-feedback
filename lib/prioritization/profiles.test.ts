@@ -199,10 +199,9 @@ describe("the board's order", () => {
 });
 
 describe("pending changes", () => {
-  it("are the owner's draft placements and the previewed placements, each with where it goes and why", () => {
+  it("only include profile proposals, even with legacy manual drafts", () => {
     const board = seeded({ [SKIPPED]: { lane: "to_do", draft: true } });
     expect(pendingChanges(board, previewProfile(board, "revenue"))).toEqual([
-      expect.objectContaining({ key: SKIPPED, from: "needs_decision", to: "to_do", by: "hand", reason: null }),
       expect.objectContaining({
         key: BLOCKED,
         from: "needs_decision",

@@ -123,12 +123,9 @@ export type WorkItem = {
   newestAt?: string;
   /** The lane this viewer sees the item in. */
   lane: BoardLane;
-  /**
-   * True when `lane` is a placement the product owner has not confirmed.
-   * Always false for a triager, who is shown the confirmed lane instead.
-   */
+  /** A legacy draft placement. Both staff roles use its displayed lane. */
   draft: boolean;
-  /** The confirmed lane every staff member sees. */
+  /** The stored lane underneath any legacy draft. */
   savedLane: BoardLane;
   /** True once delivery status owns the lane: the board cannot move the item. */
   locked: boolean;

@@ -39,20 +39,26 @@ export type ChatPayload =
     };
 
 /**
- * Asks whether the latest Esquire reply earned a feedback prompt. Any failure
+ * Asks whether a specific Esquire reply earned a feedback prompt. Any failure
  * means "no prompt": feedback must never get in the way of the chat.
  */
 export async function fetchFeedbackPrompt(
   conversationId: string,
+  replyId: string,
 ): Promise<PromptView | null> {
   try {
     const response = await fetch("/api/prompts", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ conversationId }),
+      body: JSON.stringify({ conversationId, replyId }),
+      signal: AbortSignal.timeout(60_000),
     });
     if (!response.ok) return null;
-    return ((await response.json()) as { prompt: PromptView | null }).prompt;
+    const { prompt, existingPrompt } = (await response.json()) as {
+      prompt: PromptView | null;
+      existingPrompt?: PromptView;
+    };
+    return prompt ?? existingPrompt ?? null;
   } catch {
     return null;
   }
@@ -66,7 +72,7 @@ export async function fetchFeedbackPrompt(
 export async function streamChatReply(
   payload: ChatPayload,
   options: { signal: AbortSignal; onText: (textSoFar: string) => void },
-): Promise<string> {
+): Promise<{ content: string; replyId: string }> {
   let response: Response;
   try {
     response = await fetch("/api/chat", {
@@ -117,5 +123,5 @@ export async function streamChatReply(
       "The assistant returned an empty reply. Please try again.",
     );
   }
-  return text;
+  return { content: text, replyId: response.headers.get("X-Reply-Id") ?? crypto.randomUUID() };
 }

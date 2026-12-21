@@ -71,6 +71,11 @@ export function CommentBox({
     box.current?.scrollIntoView({ block: "nearest" });
     actions.current?.scrollIntoView({ block: "nearest" });
   }
+  // The newly expanded form can extend below the transcript on phones.
+  // Expose the field and its action without moving focus or opening a keyboard.
+  useEffect(() => {
+    showWhole();
+  }, []);
   // While the attorney is in the field, a window that shrinks (a phone's
   // keyboard opening) must not leave "Send comment" under the chat composer.
   useEffect(() => {

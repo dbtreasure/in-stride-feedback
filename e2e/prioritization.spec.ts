@@ -347,11 +347,11 @@ test("staff preview Reach and Revenue, override by hand, and save through Review
 
   // The owner moves the skipped-files investigation to first place by hand.
   await move(page, missed, "To do");
-  await expect(item(page, missed)).toHaveAttribute("data-draft", "true");
+  await expect(item(page, missed).getByTestId("create-issue")).toBeVisible();
   expect(await cardsIn(page, "To do")).toEqual(set(missed, blocked));
   await expect(item(page, missed).getByTestId("work-item-fixed")).toHaveText("Placed by hand · Profiles leave it here");
   await expect(item(page, missed).getByTestId("work-item-reason")).toHaveCount(0);
-  await expect(item(page, missed).getByTestId("work-item-origin")).toHaveText("Draft · To do · Not confirmed");
+  await expect(item(page, missed).getByTestId("work-item-origin")).toHaveCount(0);
   // The other two are ranked without it.
   await expect(item(page, headings).getByTestId("work-item-reason")).toContainText("2nd by revenue");
 
@@ -366,10 +366,10 @@ test("staff preview Reach and Revenue, override by hand, and save through Review
   expect(await cardsIn(page, "To do")).toEqual(set(missed, blocked));
   expect(await keysIn(page, "Backlog")).toEqual([headings]);
   expect(await keysIn(page, "In progress")).toEqual([delivering]);
-  await expect(page.getByTestId("review-button")).toHaveText("Review changes (3)");
+  await expect(page.getByTestId("review-button")).toHaveText("Review changes (2)");
   await capture(page, "revenue-override");
 
-  // Meanwhile a triager sees the draft placed by hand, and nothing of the preview: a preview is saved nowhere.
+  // Meanwhile a triager sees the item placed by hand, and nothing of the preview: a preview is saved nowhere.
   const other = await browser.newContext();
   const triager = await other.newPage();
   await enterEsquire(triager);
@@ -377,40 +377,36 @@ test("staff preview Reach and Revenue, override by hand, and save through Review
   await triager.goto("/kanban");
   await expect(lane(triager, "Needs decision").getByTestId("work-item")).toHaveCount(2);
   expect(await keysIn(triager, "To do")).toEqual([missed]);
-  await expect(item(triager, missed)).toHaveAttribute("data-draft", "true");
+  await expect(item(triager, missed).getByTestId("create-issue")).toBeVisible();
   await expect(triager.locator("[data-preview]")).toHaveCount(0);
   await expect(triager.getByTestId("kanban")).not.toContainText("Preview");
   for (const entry of await apiBoard(triager)) {
     if (entry.key === delivering) continue;
     expect(entry).toMatchObject(
       entry.key === missed
-        ? { lane: "to_do", draft: true, ranking: null }
+        ? { lane: "to_do", draft: false, ranking: null }
         : { lane: "needs_decision", draft: false, ranking: null },
     );
   }
 
-  // Review changes lists every pending change, by hand or by profile, with the reason.
+  // Only the proposed changes require review.
   await page.getByTestId("review-button").click();
   await expect(review(page)).toBeVisible();
   await expect(review(page).getByRole("heading", { name: "Review changes" })).toBeVisible();
-  await expect(review(page).getByTestId("review-intro")).toContainText("2 feedback groups and 1 single report staged.");
+  await expect(review(page).getByTestId("review-intro")).toContainText("This preview changes 2 feedback groups.");
   const changes = review(page).getByTestId("pending-change");
-  await expect(changes).toHaveCount(3);
-  await expect(changes.nth(0)).toContainText(MISSED_TITLE);
-  await expect(changes.nth(0)).toContainText("Single report · 1 report · 1 firm");
-  await expect(changes.nth(0)).toContainText("Needs decision → To do · Placed by hand");
-  await expect(review(page).getByTestId("review-scope")).toHaveText("3 items change");
+  await expect(changes).toHaveCount(2);
+  await expect(review(page)).not.toContainText(MISSED_TITLE);
+  await expect(review(page).getByTestId("review-scope")).toHaveText("2 items change");
   await expect(review(page).getByTestId("pending-change-outside")).toHaveCount(0);
-  await expect(changes.nth(1)).toContainText(BLOCKED);
-  await expect(changes.nth(1)).toContainText("Needs decision → To do · Revenue represented");
-  await expect(changes.nth(1)).toContainText("1st by revenue: 2 firms represent $30,000 in monthly recurring revenue.");
-  await expect(changes.nth(2)).toContainText(HEADINGS);
-  await expect(changes.nth(2)).toContainText("Feedback group · 9 reports · 8 firms");
-  await expect(changes.nth(2)).toContainText("Needs decision → Backlog · Revenue represented");
-  // The Linear handoff (ticket 12) offers only the one placed by hand: a preview is not a placement.
-  // Nothing has been saved by looking.
-  await expect(review(page).getByTestId("handoff-start")).toHaveText("Create Linear issues (1) →");
-  await expect(review(page).getByTestId("review-actions").getByRole("button")).toHaveCount(2);
+  await expect(changes.nth(0)).toContainText(BLOCKED);
+  await expect(changes.nth(0)).toContainText("Needs decision → To do · Revenue represented");
+  await expect(changes.nth(0)).toContainText("1st by revenue: 2 firms represent $30,000 in monthly recurring revenue.");
+  await expect(changes.nth(1)).toContainText(HEADINGS);
+  await expect(changes.nth(1)).toContainText("Feedback group · 9 reports · 8 firms");
+  await expect(changes.nth(1)).toContainText("Needs decision → Backlog · Revenue represented");
+  await expect(review(page).getByRole("button", { name: "Back to board" })).toHaveCount(0);
+  await expect(review(page).getByTestId("review-actions").getByRole("button")).toHaveCount(1);
   expect(await saved()).toEqual([{ placements: 2, rankings: 0 }]);
   await capture(page, "review");
 
@@ -424,27 +420,32 @@ test("staff preview Reach and Revenue, override by hand, and save through Review
     await page.setViewportSize({ width, height });
     await review(page).evaluate((element) => element.scrollTo(0, 0));
     await expect(review(page).getByTestId("review-scope")).toBeInViewport({ ratio: 1 });
-    await changes.nth(2).scrollIntoViewIfNeeded();
+    await changes.last().scrollIntoViewIfNeeded();
     await review(page).evaluate((element) => element.scrollTo(0, element.scrollHeight));
-    const last = await changes.nth(2).boundingBox();
+    const last = await changes.last().boundingBox();
     const bar = await review(page).locator(".kb-editbar").boundingBox();
     expect(last && bar && last.y + last.height <= bar.y + 1).toBe(true);
   }
   await page.setViewportSize({ width: 1280, height: 800 });
 
-  // Back to the board keeps everything staged.
-  await review(page).getByRole("button", { name: "Back to board" }).click();
-  await expect(review(page)).toBeHidden();
+  // Close and Escape each return directly to the board, with no profile applied.
+  await review(page).getByRole("button", { name: "Close" }).click();
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  await page.getByTestId("review-button").click();
+  await expect(review(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("dialog[open]")).toHaveCount(0);
+  expect(await saved()).toEqual([{ placements: 2, rankings: 0 }]);
   expect(await cardsIn(page, "To do")).toEqual(set(missed, blocked));
 
   // Saved from a phone: the action says what it does and the confirmation is on screen.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByTestId("review-button").click();
-  const save = review(page).getByRole("button", { name: "Save 3 changes internally" });
+  const save = review(page).getByRole("button", { name: "Apply 2 changes" });
   await expect(save).toBeInViewport();
   await save.click();
   await expect(review(page)).toBeHidden();
-  await expect(page.getByTestId("board-notice")).toHaveText("3 changes saved in In Stride. Nothing was sent on.");
+  await expect(page.getByTestId("board-notice")).toHaveText("2 changes applied to the board.");
   await expect(page.getByTestId("board-notice")).toBeInViewport();
   await expect(profiles).toHaveText("Manual ⌄");
   await expect(page.getByTestId("review-button")).toBeDisabled();
@@ -484,9 +485,9 @@ test("staff preview Reach and Revenue, override by hand, and save through Review
   await expect(page.getByTestId("review-button")).toHaveText("Review changes (2)");
   // Discarding from Review changes drops the preview and saves nothing.
   await page.getByTestId("review-button").click();
-  await review(page).getByRole("button", { name: "Discard changes" }).click();
+  await review(page).getByRole("button", { name: "Discard preview" }).click();
   await expect(review(page)).toBeHidden();
-  await expect(page.getByTestId("board-notice")).toHaveText("Changes discarded. Nothing was saved.");
+  await expect(page.getByTestId("board-notice")).toHaveText("Preview discarded.");
   expect(await cardsIn(page, "To do")).toEqual(set(missed, blocked));
   expect(await keysIn(page, "Backlog")).toEqual([headings]);
   // The confirmation goes as soon as something else is staged: a preview, or a move by hand.
@@ -499,8 +500,8 @@ test("staff preview Reach and Revenue, override by hand, and save through Review
     await reach.click();
     await expect(page.getByTestId("board-notice")).toHaveCount(0);
     await page.getByTestId("review-button").click();
-    await review(page).getByRole("button", { name: "Discard changes" }).click();
-    await expect(page.getByTestId("board-notice")).toHaveText("Changes discarded. Nothing was saved.");
+    await review(page).getByRole("button", { name: "Discard preview" }).click();
+    await expect(page.getByTestId("board-notice")).toHaveText("Preview discarded.");
     // A move by hand clears it too. The item moved is the one already placed by hand.
     if (width === 390) {
       // Only one lane fits on a phone. Set the stage from the open report.
@@ -510,13 +511,12 @@ test("staff preview Reach and Revenue, override by hand, and save through Review
       await expect(stage).toHaveValue("backlog");
       await page.getByRole("link", { name: "Back to Kanban" }).click();
     } else {
-      await move(page, missed, "Backlog");
+      await move(page, missed, "To do");
     }
-    await expect(item(page, missed)).toHaveAttribute("data-draft", "true");
+    const destination = width === 390 ? "Backlog" : "To do";
+    await expect(lane(page, destination).locator(`[data-key="${missed}"]`).getByTestId("create-issue")).toBeVisible();
     await expect(page.getByTestId("board-notice")).toHaveCount(0);
-    await page.getByRole("button", { name: "Discard drafts" }).click();
-    await expect(page.locator("[data-draft]")).toHaveCount(0);
-    await expect(page.getByTestId("board-notice")).toHaveText("Changes discarded. Nothing was saved.");
+    await expect(page.getByTestId("review-button")).toBeHidden();
   }
   await page.setViewportSize({ width: 1280, height: 800 });
   expect(await cardsIn(page, "To do")).toEqual(set(missed, blocked));
@@ -619,8 +619,8 @@ test("a preview on a filtered board says what it changes outside the filter, lis
     [blocked, "backlog"],
     [missed, "backlog"],
   ]);
-  await review(page).getByRole("button", { name: "Save 3 changes internally" }).click();
-  await expect(page.getByTestId("board-notice")).toHaveText("3 changes saved in In Stride. Nothing was sent on.");
+  await review(page).getByRole("button", { name: "Apply 3 changes" }).click();
+  await expect(page.getByTestId("board-notice")).toHaveText("3 changes applied to the board.");
   const stored = (await apiBoard(page))
     .filter((entry) => entry.ranking !== null)
     .sort((a, b) => (a.ranking?.position ?? 0) - (b.ranking?.position ?? 0))
@@ -634,7 +634,7 @@ test("a preview on a filtered board says what it changes outside the filter, lis
   });
 });
 
-test("a manual move staged over a saved Reach plan and then discarded leaves the plan as it was, for both staff roles", async ({
+test("a manual move over an applied Reach plan persists for both staff roles and survives discarding another preview", async ({
   page,
   browser,
 }) => {
@@ -659,15 +659,15 @@ test("a manual move staged over a saved Reach plan and then discarded leaves the
   /** Moves the skipped-files report to To do by hand, with the destination on its card. */
   const stageToDo = async () => {
     await move(page, missed, "To do");
-    await expect(item(page, missed)).toHaveAttribute("data-draft", "true");
+    await expect(item(page, missed).getByTestId("create-issue")).toBeVisible();
   };
 
   // The owner saves a Reach plan.
   await profiles.click();
   await menu.getByRole("button", { name: /Customer reach/ }).click();
   await page.getByTestId("review-button").click();
-  await review(page).getByRole("button", { name: /^Save \d+ changes internally$/ }).click();
-  await expect(page.getByTestId("board-notice")).toContainText("saved in In Stride");
+  await review(page).getByRole("button", { name: /^Apply \d+ changes$/ }).click();
+  await expect(page.getByTestId("board-notice")).toContainText("applied to the board");
   const plan = await rankings();
   expect(plan.slice(0, 3)).toEqual([
     { item: HEADINGS, profile: "reach", position: 1, saved_lane: "to_do", draft_lane: null },
@@ -694,62 +694,22 @@ test("a manual move staged over a saved Reach plan and then discarded leaves the
   };
   await savedBoard();
 
-  // The owner stages moving the skipped-files report to To do by hand: a draft over the saved lane.
+  // The move immediately supersedes the profile, even if a later preview is discarded.
   await stageToDo();
-  expect(await cardsIn(page, "To do")).toEqual(set(missed, headings));
-  await expect(page.getByTestId("review-button")).toHaveText("Review changes (1)");
-  // Its ranking is still stored, and while the draft stands a preview leaves it alone.
-  expect((await rankings()).map((row) => [row.item, row.position, row.saved_lane, row.draft_lane])).toContainEqual([
-    MISSED.reference,
-    3,
-    "backlog",
-    "to_do",
-  ]);
+  await expect(lane(page, "To do").locator(`[data-key="${missed}"]`)).toBeVisible();
+  await expect(page.getByTestId("review-button")).toBeHidden();
   await profiles.click();
   await menu.getByRole("button", { name: /Revenue represented/ }).click();
   await expect(item(page, missed).getByTestId("work-item-fixed")).toHaveText("Placed by hand · Profiles leave it here");
   await expect(item(page, missed).getByTestId("work-item-reason")).toHaveCount(0);
-  await profiles.click();
-  await menu.getByRole("button", { name: /Revenue represented/ }).click();
-  await expect(page.locator("[data-preview]")).toHaveCount(0);
-  // During the draft the triager sees it as a draft too, over the saved plan, and nothing of the preview.
-  await triager.reload();
-  expect(await cardsIn(triager, "To do")).toEqual(set(missed, headings));
-  await expect(item(triager, missed)).toHaveAttribute("data-draft", "true");
-  await expect(item(triager, missed).getByTestId("work-item-origin")).toHaveText("Draft · To do · Not confirmed");
-  await expect(triager.locator("[data-preview]")).toHaveCount(0);
-  expect((await apiBoard(triager)).find((entry) => entry.key === missed)).toMatchObject({
-    lane: "to_do",
-    draft: true,
-    ranking: { profile: "reach", position: 3 },
-  });
-
-  // The owner discards the draft and reloads.
-  await page.getByRole("button", { name: "Discard drafts" }).click();
-  await expect(page.locator("[data-draft]")).toHaveCount(0);
-  await page.reload();
-  expect(await keysIn(page, "To do")).toEqual([headings]);
-  expect((await keysIn(page, "Backlog")).slice(0, 2)).toEqual([blocked, missed]);
-  await expect(page.getByTestId("review-button")).toBeDisabled();
-  // The stored plan is exactly the one saved: lanes, profile and positions.
-  expect(await rankings()).toEqual(plan);
-  await savedBoard();
-
-  // The report is eligible for a Revenue preview again, with its own reason.
-  await profiles.click();
-  await menu.getByRole("button", { name: /Revenue represented/ }).click();
-  await expect(item(page, missed)).toHaveAttribute("data-preview", "revenue");
-  await expect(item(page, missed).getByTestId("work-item-reason")).toContainText("by revenue: 1 firm represents $0");
-  await expect(item(page, missed).getByTestId("work-item-fixed")).toHaveCount(0);
-  expect(await keysIn(page, "To do")).toEqual([blocked]);
   await page.getByRole("button", { name: "Stop previewing" }).click();
-
-  // A manual move that is confirmed still sticks: saved by hand, unranked, skipped by later previews.
-  await stageToDo();
-  await page.getByTestId("review-button").click();
-  await review(page).getByRole("button", { name: "Save 1 change internally" }).click();
-  await expect(page.getByTestId("board-notice")).toHaveText("1 change saved in In Stride. Nothing was sent on.");
   await page.reload();
+  expect(await cardsIn(page, "To do")).toEqual(set(missed, headings));
+  await triager.reload();
+  await expect(item(triager, missed).getByTestId("create-issue")).toBeVisible();
+  expect((await apiBoard(triager)).find((entry) => entry.key === missed)).toMatchObject({
+    lane: "to_do", savedLane: "to_do", draft: false, ranking: null,
+  });
   expect((await rankings()).map((row) => row.item)).not.toContain(MISSED.reference);
   await profiles.click();
   await menu.getByRole("button", { name: /Revenue represented/ }).click();

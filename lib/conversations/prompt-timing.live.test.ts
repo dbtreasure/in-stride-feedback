@@ -33,11 +33,11 @@ afterAll(async () => {
 });
 
 /** Plays a scenario through storage and the real classifier, turn by turn. */
-async function play(id: ScenarioId) {
+async function play(id: ScenarioId, turns = SCENARIOS[id].turns) {
   const conversationId = randomUUID();
   made.push(conversationId);
   const prompted: boolean[] = [];
-  for (const turn of SCENARIOS[id].turns) {
+  for (const turn of turns) {
     await appendMessage(handle.db, { id: randomUUID(), conversationId, role: "user", content: turn.attorney });
     await appendMessage(handle.db, { id: randomUUID(), conversationId, role: "assistant", content: turn.esquire });
     const { prompt } = await classifyLatestTurn(handle.db, openAiClassifier, conversationId);
@@ -73,6 +73,16 @@ describe.skipIf(!enabled)("LIVE: real classifier on the scripted scenarios", () 
     const result = await play("missed_files");
     expect(result.prompted).toEqual([false, true, false]);
     expect(result.outcomes.slice(0, 2)).toEqual(["incomplete_work", "correction_begun"]);
+    expect(result.taskCount).toBe(1);
+  });
+
+  it.each(["complete_review", "missed_files"] as const)("ties a direct complaint after %s to the original task", async (id) => {
+    const result = await play(id, [
+      SCENARIOS[id].turns[0]!,
+      { attorney: "this is totally wrong", esquire: "Which part of the matrix do you disagree with?" },
+    ]);
+    expect(result.outcomes[1]).toBe("complaint");
+    expect(result.prompted).toEqual(id === "complete_review" ? [true, false] : [false, true]);
     expect(result.taskCount).toBe(1);
   });
 });

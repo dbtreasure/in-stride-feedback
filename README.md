@@ -28,7 +28,7 @@ Then edit `.env.local`:
 | `TEST_INBOX_EMAIL` | server, and `npm run db:seed` | for receipts | The one address the app may ever email. Every receipt goes here, whatever address an attorney has; it is also given to the seeded attorney the attorney persona acts as. Use a test inbox you own. Unset, no receipt is sent and the seeded attorney gets a placeholder that cannot receive mail. |
 | `INBOUND_EMAIL_ADDRESS` | server | for receipts and inbound email | The address attorneys write to. A receipt's follow-up link starts an email to it, and only email sent to it becomes a report. Unset, no receipt is sent and every received-email event is refused (answered 500, so the provider sends it again). |
 | `RESEND_API_KEY` | server | for receipts and inbound email | Key for the email provider (Resend). Use a personal development key. Unset, sending a receipt fails and is retried, and a received email cannot be fetched. |
-| `LINEAR_API_KEY`, `LINEAR_TEAM_ID`, `LINEAR_PROJECT_ID` | server | to create Linear issues | The Linear credential and the ids (UUIDs) of the one team and project issues are created in. Use a personal development key. With any of the three missing or malformed, nothing is created: the drafts dialog says Linear is not set up and the board opens at the last status it knew. |
+| `LINEAR_API_KEY`, `LINEAR_TEAM_ID`, `LINEAR_PROJECT_ID` | server | to create Linear issues | The Linear credential and the ids (UUIDs) of the one team and project issues are created in. Use a personal key restricted to the demo team with explicit Read and Write permissions. Issue relations require Write. With any of the three missing or malformed, nothing is created: the drafts dialog says Linear is not set up and the board opens at the last status it knew. |
 | `LINEAR_TEAM_NAME`, `LINEAR_PROJECT_NAME` | server | no | How the app words that destination. Defaults: `Core`, `in-stride-feedback`. |
 | `RESEND_WEBHOOK_SECRET` | server | for delivery status | Signing secret of the Resend webhook (`whsec_...`). Unset, the webhook route refuses every request. |
 | `NEXT_PUBLIC_POSTHOG_KEY` | browser | no | PostHog project token. Unset disables analytics and the library is never downloaded. |
@@ -172,9 +172,9 @@ Analytics is optional and off unless `NEXT_PUBLIC_POSTHOG_KEY` is set. When on (
 npm run test:live
 ```
 
-Opt-in, and never part of the other runs: this calls the real providers with the keys in `.env.local`. So far it covers the classifier only. It plays both scenarios through storage and the real classifier, prints each outcome and reason, and removes the conversations it created.
+Opt-in, and never part of the other runs: this calls the real providers with the keys in `.env.local`. So far it covers the classifier only. It plays both scenarios and direct complaints through storage and the real classifier, prints each outcome and reason, and removes the conversations it created.
 
-Observed on 2026-12-20, three runs, same result each time: the complete review was classified complete work on its first turn (one prompt) and `none` on the follow-up; the missed-files review was classified incomplete work (no prompt), then correction begun (the prompt), then complete work on the same task (no second prompt). Three runs are not a benchmark, and free conversation has not been checked.
+The live checks assert one prompt when a complete review arrives, none for a neutral follow-up, and one when a correction begins after an incomplete review. A direct complaint should refer to the existing task. The model may classify a final corrected answer as finished work or a further correction. Neither should produce a duplicate invitation.
 
 ## Scripts
 
@@ -219,10 +219,10 @@ Observed on 2026-12-20, three runs, same result each time: the complete review w
   card. Two runners never start the same job (`FOR UPDATE SKIP LOCKED`); an
   attempt left claimed for five minutes is taken over. To add a kind of work,
   name it in `kinds.ts` and list its handler in `registry.ts`.
-- `lib/linear/` — the Linear handoff. The product owner selects staged work
-  items on the Kanban, reviews one draft each (title, description, priority,
+- `lib/linear/` — the Linear handoff. Staff select saved Backlog or To do work
+  items on the Kanban, review a draft for each item (status, priority, assignment, labels, project, scheduling, estimates, subscribers and issue links, with the title and description
   worded from the item's customer evidence only: report references, the
-  attorneys' comments, counts of reports and distinct firms) and confirms.
+  attorneys' comments, counts of reports and distinct firms) and confirm.
   Nothing is sent before "Confirm & create". A draft's id is fixed when the
   draft is made and sent as the issue's id; after any attempt that returned no
   issue the app looks that id up before creating again, so a retry never makes
@@ -238,9 +238,7 @@ Observed on 2026-12-20, three runs, same result each time: the complete review w
   completed: Completed; cancelled and duplicate move nothing). Internal
   comments, internal upvotes and escalation reasons never enter a draft or an
   issue. The port (`port.ts`) has a real adapter (`linear-api.ts`, plain
-  `fetch` against Linear's GraphQL API) and a controllable fake. **The real
-  adapter has never been run, against Linear or a stub; only the fake has
-  been exercised.** See [Provider mode](#provider-mode).
+  `fetch` against Linear's GraphQL API) and a controllable fake. Automated tests use a stubbed GraphQL transport and the fake provider. The live check used disposable issues in the personal demo project. See [Provider mode](#provider-mode).
 - `lib/tags/` — a report's tags. Each new report gets a job that asks AI
   which tags from a small seeded list (`lib/tags/catalog.mjs`, written by
   `npm run db:seed`) fit it, with a reason each. Proposals are stored apart

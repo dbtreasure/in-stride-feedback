@@ -83,22 +83,22 @@ describe("Kanban routes (real Postgres)", () => {
     expect((await as("triager").board()).get(fresh)).toMatchObject({ lane: "not_now", draft: false });
   });
 
-  it("show a placement nobody has confirmed as a draft to both staff roles, and let either discard it", async () => {
+  it("save Backlog for both staff roles and keep it when legacy drafts are discarded", async () => {
     const key = await workItem();
     const staged = await as("product_owner").place(key, "backlog");
     expect(staged.status).toBe(200);
-    expect((await as("product_owner").items(staged)).get(key)).toMatchObject({ lane: "backlog", draft: true });
+    expect((await as("product_owner").items(staged)).get(key)).toMatchObject({ lane: "backlog", draft: false });
     expect((await as("triager").board()).get(key)).toMatchObject({
       lane: "backlog",
-      draft: true,
-      savedLane: "needs_decision",
+      draft: false,
+      savedLane: "backlog",
     });
 
-    // The attorney cannot discard it; a staff member of either role can.
+    // The legacy discard route is staff-only and cannot undo a saved placement.
     expect((await as("attorney").discard()).status).toBe(403);
-    expect((await as("product_owner").board()).get(key)?.draft).toBe(true);
+    expect((await as("product_owner").board()).get(key)?.draft).toBe(false);
     expect((await as("triager").discard()).status).toBe(200);
-    expect((await as("product_owner").board()).get(key)).toMatchObject({ lane: "needs_decision", draft: false });
+    expect((await as("product_owner").board()).get(key)).toMatchObject({ lane: "backlog", draft: false });
   });
 
   it("answer 404 for something that is no work item and refuse the attorney the board", async () => {

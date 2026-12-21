@@ -8,7 +8,7 @@ import { connect, type DbHandle } from "@/lib/db/client";
 import { feedbackGroups, linearDrafts, reports, workItemPlacements, workItemRankings, type Report } from "@/lib/db/schema";
 import { demoAttorneys } from "@/lib/demo/data.mjs";
 import { placeReport } from "@/lib/groups/store";
-import { confirmDraftPlacements, listWorkItems, placeWorkItem } from "@/lib/kanban/store";
+import { listWorkItems, placeWorkItem } from "@/lib/kanban/store";
 import type { WorkItem } from "@/lib/kanban/view";
 import { saveRating, setComment } from "@/lib/reports/store";
 import { addInternalComment, addInternalUpvote, escalate } from "@/lib/triage/internal";
@@ -170,8 +170,8 @@ describe("Linear handoff (real Postgres, fake Linear)", () => {
   it("creates one issue from the confirmed, edited draft and links the work item only once Linear returns it", async () => {
     const { key } = await stagedReport("Exports stall at 90 percent.", "to_do");
     const [draft] = await prepared(key);
-    // Both staff roles can see the draft placement. Linear has not confirmed a link.
-    expect(await item(key)).toMatchObject({ lane: "to_do", draft: true, linear: null });
+    // Both staff roles can see the saved placement. Linear has not confirmed a link.
+    expect(await item(key)).toMatchObject({ lane: "to_do", draft: false, linear: null });
 
     const [result] = await confirm(edit(draft!, { title: "Investigate stalled Word exports", priority: 2 }));
 
@@ -217,8 +217,8 @@ describe("Linear handoff (real Postgres, fake Linear)", () => {
     expect(failed?.error).toMatch(/^Not created\./);
     expect(failed?.error).not.toMatch(/confirm/i);
     expect(fakeLinearControl.issues()).toEqual([]);
-    expect(await item(key)).toMatchObject({ lane: "backlog", draft: true, linear: null, locked: false });
-    expect(await item(key, "product_owner")).toMatchObject({ lane: "backlog", draft: true, linear: null });
+    expect(await item(key)).toMatchObject({ lane: "backlog", draft: false, linear: null, locked: false });
+    expect(await item(key, "product_owner")).toMatchObject({ lane: "backlog", draft: false, linear: null });
 
     // Still editable; the retry looks the issue up by the same identifier first, finds none, and creates one.
     const [edited] = await saveDraftEdits(handle.db, { edits: [edit(failed!, { title: "Keep citation links in exports" })], personaId: OWNER });
@@ -333,7 +333,7 @@ describe("Linear handoff (real Postgres, fake Linear)", () => {
     expect(fakeLinearControl.issues()[0]).toMatchObject({ title: "Preserve Word headings", description: draft!.description, priority: 4 });
     expect(fakeLinearControl.received()).toHaveLength(1);
     expect(fakeLinearControl.calls()).toEqual(["createIssue", "findIssues"]);
-    expect(Object.keys(fakeLinear).sort()).toEqual(["createIssue", "ensureReportComment", "findIssues"]);
+    expect(Object.keys(fakeLinear).sort()).toEqual(["createIssue", "ensureReportComment", "findIssues", "getOptions"]);
   });
 
   it("stores a linked issue's title, priority, identifier and address from Linear when the board refreshes, never from the draft", async () => {
@@ -358,7 +358,6 @@ describe("Linear handoff (real Postgres, fake Linear)", () => {
 
   it("creates an issue for a work item already saved in To do without writing its placement or ranking, and never a second one", async () => {
     const { key, report: made } = await stagedReport("Footnotes are renumbered on export.", "to_do");
-    expect(await confirmDraftPlacements(handle.db, [key])).toBe(1);
     await handle.db.insert(workItemRankings).values({ reportId: made.id, profile: "reach", position: 1, appliedBy: OWNER });
     expect(await item(key, "product_owner")).toMatchObject({ lane: "to_do", savedLane: "to_do", draft: false, linear: null });
     const rows = async () => ({
@@ -402,7 +401,6 @@ describe("Linear handoff (real Postgres, fake Linear)", () => {
 
   it("resumes the one draft, with its fixed id, for a saved item whose attempt is unconfirmed", async () => {
     const { key } = await stagedReport("Margins shift on the last page.", "backlog");
-    expect(await confirmDraftPlacements(handle.db, [key])).toBe(1);
     const [draft] = await prepared(key);
     fakeLinearControl.setScript([{ timeoutAfterSuccess: true }]);
     expect((await confirm(edit(draft!)))[0]).toMatchObject({ status: "unconfirmed" });
@@ -457,7 +455,7 @@ describe("Linear handoff (real Postgres, fake Linear)", () => {
     // The draft that was not confirmed: unsent, unlinked, still editable.
     const [kept] = await saveDraftEdits(handle.db, { edits: [edit(other!, { priority: 4 })], personaId: OWNER });
     expect(kept).toMatchObject({ id: other!.id, status: "draft", priority: 4, issue: null });
-    expect(await item(skipped.key, "product_owner")).toMatchObject({ lane: "backlog", draft: true, linear: null });
+    expect(await item(skipped.key, "product_owner")).toMatchObject({ lane: "backlog", draft: false, linear: null });
   });
 
   it("moves a linked work item through planned, in progress and completed as its Linear status changes", async () => {

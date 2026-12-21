@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef } from "react";
 import { LANE_LABEL, demandLabel } from "@/lib/kanban/view";
 import { PROFILE_LABEL, scopeLabel, type PendingChange } from "@/lib/prioritization/profiles";
 
@@ -22,34 +22,7 @@ export function UrgentCue({ testId }: { testId: string }) {
   );
 }
 
-/** What a further step on the reviewed changes is given. */
-export type ReviewedChanges = {
-  /** The keys of the work items listed in Review changes: exactly what the owner has been shown. */
-  keys: readonly string[];
-  /** The same changes in full, in the order listed. */
-  changes: readonly PendingChange[];
-  /** Closes Review changes. */
-  close: () => void;
-};
-
-/**
- * Review changes: the product owner's pending changes in one place, before
- * anything is saved. Each row is one work item, where it goes, and whether a
- * prioritization profile proposed that (with its reason) or the owner placed
- * it by hand. Saving here saves inside In Stride only.
- *
- * Every pending change is listed, including one to a work item the board's
- * filter or search is hiding: that row says so, and the line above the list
- * counts them, so nothing is saved that was not shown here.
- *
- * `handoff` is the slot for a further step on the same changes (the Linear
- * handoff mounts its "Create N Linear issues" action here). It is called with
- * the keys of the work items listed, which is exactly what the owner has seen,
- * and what it returns is drawn in the dialog's action bar before the save
- * action. A step mounted here must act on those keys only. This component has
- * no Linear behaviour of its own and shows nothing there when the slot is
- * empty.
- */
+/** Review all proposed profile changes, including cards outside the current filter. */
 export function ReviewChanges({
   open,
   changes,
@@ -58,7 +31,6 @@ export function ReviewChanges({
   onSave,
   onDiscard,
   onClose,
-  handoff,
 }: {
   open: boolean;
   /** The pending changes, as `pendingChanges` lists them. */
@@ -68,11 +40,9 @@ export function ReviewChanges({
   error: string | null;
   /** Saves every change listed, inside In Stride. */
   onSave: () => void;
-  /** Drops every change listed: the preview and the drafts. */
+  /** Drops the profile preview. */
   onDiscard: () => void;
   onClose: () => void;
-  /** A further step on the changes listed, drawn in the action bar. */
-  handoff?: (reviewed: ReviewedChanges) => ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
 
@@ -88,7 +58,7 @@ export function ReviewChanges({
 
   const groups = changes.filter((change) => change.kind === "group").length;
   const reports = changes.length - groups;
-  const staged = [
+  const proposed = [
     groups > 0 ? plural(groups, "feedback group") : "",
     reports > 0 ? plural(reports, "single report") : "",
   ]
@@ -106,16 +76,15 @@ export function ReviewChanges({
       {open && (
         <div className="kb-modal">
           <div className="kb-line kb-top">
-            <small>In Stride · Not saved yet</small>
+            <small>Prioritization preview</small>
             <button type="button" className="kb-plain" onClick={onClose}>
               Close
             </button>
           </div>
           <h2 id="kb-review-heading">Review changes</h2>
           <p data-testid="review-intro">
-            {staged ? `${staged} staged. ` : "Nothing is staged. "}
-            Saving keeps these placements in In Stride, where triage and product staff see them.
-            Nothing is sent to customers or to any other service.
+            {proposed ? `This preview changes ${proposed}. ` : "No changes. "}
+            Applying it updates the board for everyone. It won’t create Linear issues.
           </p>
           {changes.length > 0 && (
             <p className="kb-scope" data-testid="review-scope">
@@ -145,9 +114,9 @@ export function ReviewChanges({
               </small>
               <span className="kb-noissue">
                 {LANE_LABEL[change.from]} → {LANE_LABEL[change.to]} ·{" "}
-                {change.by === "hand" ? "Placed by hand" : PROFILE_LABEL[change.by]}
+                {PROFILE_LABEL[change.by]}
               </span>
-              {change.reason !== null && <small>{change.reason}</small>}
+              <small>{change.reason}</small>
               {change.outsideFilter && (
                 <small className="kb-outside" data-testid="pending-change-outside">
                   Outside the current filter: its card is hidden on the board.
@@ -162,20 +131,16 @@ export function ReviewChanges({
           )}
           <div className="kb-foot kb-editbar">
             <span className="kb-line">
-              <button type="button" className="kb-control" onClick={onClose}>
-                Back to board
-              </button>
               <button
                 type="button"
                 className="kb-plain"
                 disabled={busy || changes.length === 0}
                 onClick={onDiscard}
               >
-                Discard changes
+                Discard preview
               </button>
             </span>
             <span className="kb-line" data-testid="review-actions">
-              {handoff?.({ keys: changes.map((change) => change.key), changes, close: onClose })}
               <button
                 type="button"
                 className="kb-control kb-primary"
@@ -183,8 +148,8 @@ export function ReviewChanges({
                 onClick={onSave}
               >
                 {changes.length === 0
-                  ? "Nothing to save"
-                  : `Save ${plural(changes.length, "change")} internally`}
+                  ? "Nothing to apply"
+                  : `Apply ${plural(changes.length, "change")}`}
               </button>
             </span>
           </div>

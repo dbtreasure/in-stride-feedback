@@ -316,9 +316,9 @@ test("on a 390 px wide screen the four ratings sit wholly inside the prompt card
   // Rated: the comment box and its one action stay inside the card too.
   await card.getByRole("button", { name: "Not good" }).click();
   await expect(card.getByText("Thanks, your rating is saved.")).toBeVisible();
-  await card.scrollIntoViewIfNeeded();
   await expectInside(card.getByLabel("What didn't work for you?"));
   await expectInside(card.getByRole("button", { name: "Send comment" }));
+  await expect(card.getByRole("button", { name: "Send comment" })).toBeInViewport({ ratio: 1 });
   await expectInside(card.getByTestId("report-reference"));
 });
 
@@ -363,4 +363,100 @@ test("prompts and the provider control channel are closed without the access cod
     data: { classifier: [{ outcome: "complete_work" }] },
   });
   expect(control.status()).toBe(401);
+});
+
+test("a late card survives a typed complaint while the next reply is pending", async ({ page }) => {
+  await enterEsquire(page);
+  await scriptClassifier(page, [{ outcome: "complete_work", title: "Evidence matrix" }]);
+  const conversationId = await currentConversationId(page);
+  const releaseCheck = Promise.withResolvers<void>();
+  const releaseReply = Promise.withResolvers<void>();
+  await page.route("**/api/prompts", async (route) => {
+    const response = await route.fetch();
+    await releaseCheck.promise;
+    await route.fulfill({ response });
+  }, { times: 1 });
+
+  await page.getByRole("button", { name: /^All five reviewed/ }).click();
+  const next = page.getByRole("button", { name: "Continue scenario" });
+  await expect(next).toBeDisabled();
+  await expect(page.getByText("Checking for feedback…")).toBeVisible();
+
+  // The test server has no live chat key. Hold the typed reply until the
+  // original prompt is on screen, reproducing a crossed pair of responses.
+  await page.route("**/api/chat", async (route) => {
+    await releaseReply.promise;
+    await route.fulfill({
+      contentType: "text/plain",
+      headers: { "X-Reply-Id": crypto.randomUUID() },
+      body: "Which part of the evidence matrix should I reconsider?",
+    });
+  });
+  await page.getByLabel("Your question").fill("this is totally wrong");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByText("The assistant is writing a reply.")).toBeAttached();
+  releaseCheck.resolve();
+  await expect(promptCards(page)).toHaveCount(1);
+  await untilClassified(page, async () => releaseReply.resolve());
+
+  await expect(page.getByText("Which part of the evidence matrix should I reconsider?")).toBeVisible();
+  await expect(next).toHaveCount(0);
+  await expect(page.getByText(/Which allegation looks weakest/)).toHaveCount(0);
+  await expect(promptCards(page)).toHaveCount(1);
+  await expect(page.locator(".message-assistant").first().getByTestId("feedback-prompt")).toHaveCount(1);
+  expect(await promptsIn(conversationId)).toHaveLength(1);
+});
+
+test("a complaint can recover a lost result card, and a replay starts a fresh task", async ({ page }) => {
+  await enterEsquire(page);
+  await scriptClassifier(page, [
+    { outcome: "complete_work" },
+    { outcome: "complaint", task: "latest" },
+    { outcome: "complete_work" },
+  ]);
+  const conversationId = await currentConversationId(page);
+  // The server issued the prompt but the client never received the answer.
+  await page.route("**/api/prompts", async (route) => {
+    await route.fetch();
+    await route.abort("failed");
+  }, { times: 1 });
+  await page.getByRole("button", { name: /^All five reviewed/ }).click();
+  const next = page.getByRole("button", { name: "Continue scenario" });
+  await expect(next).toBeEnabled();
+  await expect(promptCards(page)).toHaveCount(0);
+  await untilClassified(page, () => next.click());
+  await expect(promptCards(page)).toHaveCount(1);
+  await expect(page.locator(".message-assistant").first().getByTestId("feedback-prompt")).toHaveCount(1);
+  expect(await promptsIn(conversationId)).toHaveLength(1);
+
+  await page.reload();
+  await untilClassified(page, () => page.getByRole("button", { name: /^All five reviewed/ }).click());
+  await expect(promptCards(page)).toHaveCount(1);
+  const replay = await currentConversationId(page);
+  expect(replay).not.toBe(conversationId);
+  expect(await promptsIn(replay)).toHaveLength(1);
+});
+
+test("a typed complaint brings the same unanswered prompt to the latest reply", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 664 });
+  await enterEsquire(page);
+  await scriptClassifier(page, [{ outcome: "complete_work", title: "Evidence matrix" }]);
+  const first = page.waitForResponse((r) => r.url().endsWith("/api/prompts"));
+  await page.getByRole("button", { name: /^All five reviewed/ }).click();
+  const { prompt } = await (await first).json();
+  await expect(promptCards(page)).toHaveCount(1);
+  await page.route("**/api/chat", (route) => route.fulfill({
+    contentType: "text/plain",
+    headers: { "X-Reply-Id": crypto.randomUUID() },
+    body: "I will check the evidence against the file summaries. ".repeat(24),
+  }));
+  await page.route("**/api/prompts", (route) => route.fulfill({ json: { prompt: null, existingPrompt: prompt } }));
+  await page.getByLabel("Your question").fill("this is totally wrong");
+  await untilClassified(page, () => page.getByLabel("Your question").press("Enter"));
+  await expect(page.locator(".message-assistant").last().getByTestId("feedback-prompt")).toBeInViewport({ ratio: 0.99 });
+  await expect(reminder(page)).toHaveCount(0);
+  await expect(promptCards(page)).toHaveCount(1);
+  await promptCards(page).getByRole("button", { name: "Terrible" }).click();
+  await expect(promptCards(page).getByRole("button", { name: "Send comment" })).toBeInViewport({ ratio: 1 });
+  expect(await promptsIn(await currentConversationId(page))).toHaveLength(1);
 });

@@ -7,6 +7,8 @@ import { LANE_LABEL } from "@/lib/kanban/view";
 import { MAX_DRAFT_DESCRIPTION_CHARS, MAX_DRAFT_TITLE_CHARS } from "@/lib/linear/content";
 import type { DraftView, PlannedLane } from "@/lib/linear/handoff";
 import { LINEAR_PRIORITIES, PRIORITY_LABEL, isLinearPriority } from "@/lib/linear/port";
+import { LinearDraftFields } from "./LinearDraftFields";
+import styles from "./LinearDraftFields.module.css";
 import { LinearMark } from "./LinearMark";
 
 /** Whether issues can be created from this server, and where they would go. */
@@ -34,6 +36,8 @@ const edits = (drafts: readonly DraftView[]) =>
     title: draft.title,
     description: draft.description,
     priority: draft.priority,
+    // Picking a relation type alone does not create a relationship.
+    fields: { ...draft.fields, relation: draft.fields?.relatedId ? draft.fields.relation : undefined },
     ...(draft.plannedLane ? { plannedLane: draft.plannedLane } : {}),
   }));
 
@@ -57,9 +61,9 @@ export function HandoffDrafts({
   linear: HandoffLinear;
   /** The reference of a work item's first report, to open its original feedback. */
   reportOf: (itemKey: string) => string | null;
-  /** Back to the selection. */
+  /** Only the explicit Back to selection button returns to the previous step. */
   onBack: () => void;
-  /** The owner is finished: close the handoff. */
+  /** Close the entire handoff, including on Escape. */
   onDone: () => void;
 }) {
   const router = useRouter();
@@ -70,7 +74,7 @@ export function HandoffDrafts({
   const [error, setError] = useState<string | null>(null);
   const [attempted, setAttempted] = useState(false);
   /** How the dialog is being left, so closing it by Escape and by a button end the same way. */
-  const leaving = useRef<"back" | "done">("back");
+  const leaving = useRef<"back" | "done" | null>(null);
 
   useEffect(() => {
     const element = dialog.current;
@@ -89,7 +93,7 @@ export function HandoffDrafts({
     if (dialog.current) dialog.current.scrollTop = 0;
   }, [activeId, finished]);
 
-  function change(patch: Partial<Pick<DraftView, "title" | "description" | "priority" | "plannedLane">>) {
+  function change(patch: Partial<Pick<DraftView, "title" | "description" | "priority" | "plannedLane" | "fields">>) {
     if (!active) return;
     setDrafts((all) => all.map((draft) => (draft.id === active.id ? { ...draft, ...patch } : draft)));
   }
@@ -112,14 +116,13 @@ export function HandoffDrafts({
     }
   }
 
-  /** Keeps the owner's wording in In Stride when they leave without confirming. Sends nothing to Linear. */
-  async function keepWording() {
-    if (open.length > 0 && !untitled) await post("PUT", "/api/kanban/handoff/drafts");
-  }
-
   async function leave(how: "back" | "done") {
     leaving.current = how;
-    if (how === "back") await keepWording();
+    if (!busy && !finished && !untitled) {
+      setBusy(true);
+      await post("PUT", "/api/kanban/handoff/drafts");
+      router.refresh();
+    }
     dialog.current?.close();
   }
 
@@ -145,23 +148,30 @@ export function HandoffDrafts({
     if (result.some((draft) => draft.status === "linked")) router.refresh();
   }
 
-  const destination = `team ${linear.teamName}, project ${linear.projectName}`;
+  const destination = linked.some((draft) => draft.fields?.noProject)
+    ? `team ${linear.teamName}`
+    : `team ${linear.teamName}, project ${linear.projectName}`;
 
   return (
     <dialog
       ref={dialog}
-      className="kb-dialog kb-handoff"
+      className={`kb-dialog kb-handoff ${styles.drafts}`}
       aria-labelledby="kb-handoff-drafts-heading"
       data-testid="handoff-drafts"
-      onClose={() => {
-        if (finished || leaving.current === "done") onDone();
-        else onBack();
+      onCancel={(event) => {
+        event.preventDefault();
+        void leave("done");
+      }}
+      onClose={(event) => {
+        event.stopPropagation();
+        if (leaving.current === "back") onBack();
+        else onDone();
       }}
     >
       <div className="kb-modal">
         <div className="kb-line kb-top">
           <small>{finished ? `Linear · ${linear.teamName} team · Created` : `Step 2 of 2 · ${linear.teamName} team`}</small>
-          <button type="button" className="kb-plain" disabled={busy} onClick={() => void leave(finished ? "done" : "back")}>
+          <button type="button" className="kb-plain" disabled={busy} onClick={() => void leave("done")}>
             Close
           </button>
         </div>
@@ -183,6 +193,7 @@ export function HandoffDrafts({
                       {PRIORITY_LABEL[draft.priority]}
                     </small>
                   </div>
+                  {draft.error && <p className="kb-notice" role="alert">{draft.error}</p>}
                   {draft.unapplied && (
                     <div className="kb-notice" role="status" data-testid="handoff-unapplied">
                       {draft.unapplied.notice}
@@ -229,6 +240,11 @@ export function HandoffDrafts({
                   {linked.map((draft) => draft.issue && <LinearMark key={draft.id} link={draft.issue} />)}
                 </div>
               )}
+              {linked.map((draft) => draft.error && (
+                <p key={draft.id} className="kb-notice" role="alert">
+                  {draft.issue?.identifier ?? draft.title} · {draft.error}
+                </p>
+              ))}
               {!available && (
                 <p className="kb-notice" role="status" data-testid="handoff-unavailable">
                   Linear is not set up on this server, so issues cannot be created yet. Your drafts are saved in In
@@ -289,7 +305,12 @@ export function HandoffDrafts({
                     value={active.plannedLane ?? ""}
                     onChange={(event) => {
                       const lane = PLANNED.find((option) => option === event.target.value);
-                      if (lane) change({ plannedLane: lane });
+                      if (lane) change({
+                        plannedLane: lane,
+                        ...(lane === "backlog" && active.fields?.cycleId
+                          ? { fields: { ...active.fields, cycleId: undefined } }
+                          : {}),
+                      });
                     }}
                   >
                     {active.plannedLane === null && <option value="">Not staged</option>}
@@ -319,27 +340,21 @@ export function HandoffDrafts({
                 </label>
               </div>
               <label className="kb-decision">
-                <b>Description (optional)</b>
+                <b>Description and acceptance check (optional)</b>
                 <textarea
                   className="kb-editfield"
-                  rows={5}
+                  rows={4}
                   maxLength={MAX_DRAFT_DESCRIPTION_CHARS}
                   value={active.description}
                   onChange={(event) => change({ description: event.target.value })}
                 />
               </label>
-              <div className="kb-fieldgrid">
-                <p>
-                  <small>Team</small>
-                  <br />
-                  {linear.teamName}
-                </p>
-                <p>
-                  <small>Project</small>
-                  <br />
-                  {linear.projectName}
-                </p>
-              </div>
+              <LinearDraftFields
+                linear={linear}
+                draftId={active.id}
+                fields={active.fields ?? {}}
+                onChange={(fields) => change(fields.cycleId ? { fields, plannedLane: "to_do" } : { fields })}
+              />
               <small>
                 Linked source · {active.itemTitle} ·{" "}
                 {active.kind === "group"
@@ -370,18 +385,14 @@ export function HandoffDrafts({
                     onClick={() => void confirm()}
                   >
                     {busy
-                      ? "Creating in Linear…"
+                      ? leaving.current ? "Saving draft…" : "Creating in Linear…"
                       : attempted
                         ? `Retry ${issues(open.length)}`
                         : `Confirm & create ${issues(open.length)}`}
                   </button>
                 )}
               </div>
-              <small>
-                {attempted
-                  ? "Retry checks Linear first, so a second issue is never created."
-                  : `Creates ${issues(open.length)} in Linear · ${destination}. Until then drafts are saved in In Stride only.`}
-              </small>
+              {attempted && <small>Retry checks Linear first, so a second issue is never created.</small>}
             </>
           )
         )}

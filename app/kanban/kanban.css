@@ -1748,3 +1748,15 @@
   grid-auto-rows: minmax(max-content, 1fr);
 }
 #stride-review-ui .kb .kb-card-foot small {margin:0; font-size:11.5px}
+
+/* Keep the single exit reachable while reviewing long drafts. */
+.kb-dialog.kb-handoff {
+  scroll-padding-top: 60px;
+}
+.kb-dialog.kb-handoff .kb-modal > .kb-top {
+  position: sticky;
+  top: 0;
+  background: var(--kb-bg);
+  z-index: 5;
+  padding-block: 6px;
+}

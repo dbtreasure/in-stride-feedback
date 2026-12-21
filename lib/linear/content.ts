@@ -3,6 +3,7 @@ import { cutAtWord } from "@/lib/reports/title";
 
 export const MAX_DRAFT_TITLE_CHARS = 180;
 export const MAX_DRAFT_DESCRIPTION_CHARS = 8000;
+export const MAX_LINEAR_SELECTIONS = 50;
 /** A long comment is quoted up to here; the whole of it stays on its report. */
 const MAX_QUOTE_CHARS = 400;
 /** Room kept for the closing note when the list of reports has to be cut short. */

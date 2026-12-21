@@ -73,6 +73,7 @@ export function Chat({
   configured,
   conversationId,
   onReset,
+  onStartScenario,
   focusOnMount = false,
 }: {
   configured: boolean;
@@ -80,6 +81,8 @@ export function Chat({
   conversationId: string;
   /** Called when the attorney starts a new conversation. */
   onReset?: () => void;
+  /** Start a fresh rehearsal if this page inherited a previous session. */
+  onStartScenario?: () => string;
   focusOnMount?: boolean;
 }) {
   const [messages, setMessages] = useState<UiMessage[]>([]);
@@ -93,7 +96,14 @@ export function Chat({
   /** The prompt whose card was last seen scrolling out of sight, if any. */
   const [hiddenPromptId, setHiddenPromptId] = useState<string | null>(null);
 
+  // Classify in turn order so each check sees tasks recognised by the last
+  // one. The composer stays available while those checks are pending.
+  const checks = useRef(Promise.resolve());
+  const [checkingScenario, setCheckingScenario] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  // Reading or rating feedback takes precedence over following a stream.
+  const readingFeedback = useRef(false);
+  const engagedPrompts = useRef(new Set<string>());
   const openPromptRef = useRef<HTMLElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -106,16 +116,16 @@ export function Chat({
   useEffect(() => {
     const el = scrollRef.current;
     // An empty chat is read from its top; a conversation follows its end.
-    if (el && messages.length > 0) el.scrollTop = el.scrollHeight;
+    if (el && messages.length > 0 && !readingFeedback.current) el.scrollTop = el.scrollHeight;
   }, [messages, phase]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
   // The latest feedback prompt still waiting for an answer, if any.
-  const openPromptId =
-    messages.findLast(
-      ({ prompt }) => prompt && !prompt.report && !settledPrompts.includes(prompt.id),
-    )?.prompt?.id ?? null;
+  const openMessage = messages.findLast(
+    ({ prompt }) => prompt && !prompt.report && !settledPrompts.includes(prompt.id),
+  );
+  const openPromptId = openMessage?.prompt?.id ?? null;
 
   // Later replies can push that prompt's card out of sight. Watch for it, so
   // a way back can be offered by the composer (see `showOpenPrompt`).
@@ -123,19 +133,24 @@ export function Chat({
     const card = openPromptRef.current;
     if (openPromptId === null || !card) return;
     const observer = new IntersectionObserver(([entry]) => {
-      if (entry) setHiddenPromptId(entry.isIntersecting ? null : openPromptId);
-    });
+      if (entry) setHiddenPromptId(entry.intersectionRatio >= 0.99 ? null : openPromptId);
+    }, { threshold: 0.99 });
     observer.observe(card);
     return () => observer.disconnect();
-  }, [openPromptId]);
+  }, [openPromptId, openMessage?.id]);
 
   useEffect(() => {
     if (focusOnMount) inputRef.current?.focus();
   }, [focusOnMount]);
 
   /** Asks the assistant to answer `history`, whose last message is the user's. */
-  const requestReply = useCallback(async (history: UiMessage[], scripted?: ScenarioStep) => {
+  const requestReply = useCallback(async (
+    history: UiMessage[],
+    scripted?: ScenarioStep,
+    activeConversationId = conversationId,
+  ) => {
     const controller = new AbortController();
+    readingFeedback.current = false;
     abortRef.current = controller;
     setPhase({ name: "waiting" });
 
@@ -149,12 +164,12 @@ export function Chat({
       const last = history.at(-1);
       const payload: ChatPayload =
         scripted && last
-          ? { conversationId, scenario: { ...scripted, messageId: last.id } }
+          ? { conversationId: activeConversationId, scenario: { ...scripted, messageId: last.id } }
           : {
-              conversationId,
+              conversationId: activeConversationId,
               messages: history.map(({ id, role, content }) => ({ id, role, content })),
             };
-      const reply = await streamChatReply(
+      const { content, replyId } = await streamChatReply(
         payload,
         {
           signal: controller.signal,
@@ -164,22 +179,38 @@ export function Chat({
           },
         },
       );
-      const replyId = newId();
-      setMessages([
-        ...history,
-        { id: replyId, role: "assistant", content: reply, scripted },
+      // A check for an earlier reply may have finished during this stream.
+      // Append to the current transcript, including any card it just gained.
+      setMessages((current) => [
+        ...current,
+        { id: replyId, role: "assistant", content, scripted },
       ]);
       setPhase({ name: "idle" });
-      if (scripted) setScenario({ id: scripted.id, step: scripted.step + 1 });
-      // Ask, without holding anything up, whether this reply earned a
-      // feedback prompt. The card appears under the reply if it did.
-      void fetchFeedbackPrompt(conversationId).then((prompt) => {
+      if (scripted) {
+        setScenario({ id: scripted.id, step: scripted.step + 1 });
+        setCheckingScenario(true);
+      }
+      checks.current = checks.current.then(async () => {
+        const prompt = await fetchFeedbackPrompt(activeConversationId, replyId);
+        if (scripted) setCheckingScenario(false);
         if (!prompt || controller.signal.aborted) return;
-        setMessages((current) =>
-          current.map((message) =>
-            message.id === replyId ? { ...message, prompt } : message,
-          ),
-        );
+        if (sessionStorage.getItem(`esquire:prompt-settled:${prompt.id}`)) return;
+        // A typed complaint can bring an unanswered invitation back beside
+        // the current reply. Keep its original task, trigger and report ID.
+        // Never unmount a card while someone is interacting with it.
+        const resurface = !scripted && prompt.messageId !== replyId &&
+          !engagedPrompts.current.has(prompt.id) && !readingFeedback.current;
+        setMessages((current) => {
+          const existing = current.find((message) => message.prompt?.id === prompt.id);
+          if (existing && !resurface) return current;
+          const target = resurface || !current.some(({ id }) => id === prompt.messageId)
+            ? replyId
+            : prompt.messageId;
+          return current.map((message) => {
+            if (message.id === target) return { ...message, prompt };
+            return message === existing ? { ...message, prompt: undefined } : message;
+          });
+        });
       });
       track({
         name: "chat_reply_completed",
@@ -193,10 +224,10 @@ export function Chat({
           properties: { turn, duration_ms: elapsed(), stopped: true },
         });
         if (received.trim()) {
-          setMessages([
-            ...history,
-            { id: newId(), role: "assistant", content: received, stopped: true },
-          ]);
+          const partial: UiMessage = {
+            id: newId(), role: "assistant", content: received, stopped: true,
+          };
+          setMessages((current) => [...current, partial]);
           setPhase({ name: "idle" });
         } else {
           setPhase({
@@ -231,24 +262,23 @@ export function Chat({
   /** Plays one scripted turn of a scenario. */
   function play(step: ScenarioStep) {
     const turn = SCENARIOS[step.id].turns[step.step];
-    if (!turn || busy) return;
-    const history: UiMessage[] = [
-      ...messages,
-      { id: newId(), role: "user", content: turn.attorney },
-    ];
-    setMessages(history);
+    if (!turn || busy || checkingScenario) return;
+    const message: UiMessage = { id: newId(), role: "user", content: turn.attorney };
+    setMessages((current) => [...current, message]);
     setScenario(step);
-    void requestReply(history, step);
+    const id = step.step === 0 ? onStartScenario?.() : conversationId;
+    void requestReply([...messages, message], step, id);
   }
 
   function send(text: string, source: "typed" | "example" = "typed") {
     const content = text.trim();
     if (!content || busy) return;
-    const history: UiMessage[] = [
-      ...messages,
-      { id: newId(), role: "user", content },
-    ];
-    setMessages(history);
+    const message: UiMessage = { id: newId(), role: "user", content };
+    const history = [...messages, message];
+    setMessages((current) => [...current, message]);
+    // A typed follow-up takes over from the script. Keep its history and
+    // any pending feedback, but retire the canned next question.
+    setScenario(null);
     setInput("");
     track({
       name: "chat_message_sent",
@@ -270,6 +300,7 @@ export function Chat({
   function showOpenPrompt(event: MouseEvent<HTMLButtonElement>) {
     const card = openPromptRef.current;
     if (!card) return;
+    readingFeedback.current = true;
     const fromKeyboard = document.activeElement === event.currentTarget;
     card.scrollIntoView({ block: "nearest" });
     if (fromKeyboard) {
@@ -409,9 +440,16 @@ export function Chat({
                     prompt={message.prompt}
                     conversationId={conversationId}
                     cardRef={message.prompt.id === openPromptId ? openPromptRef : undefined}
+                    onRate={() => {
+                      readingFeedback.current = true;
+                      if (message.prompt) engagedPrompts.current.add(message.prompt.id);
+                    }}
                     onSettled={() => {
                       const settled = message.prompt?.id;
-                      if (settled) setSettledPrompts((current) => [...current, settled]);
+                      if (settled) {
+                        setSettledPrompts((current) => [...current, settled]);
+                        sessionStorage.setItem(`esquire:prompt-settled:${settled}`, "1");
+                      }
                     }}
                   />
                 )}
@@ -442,10 +480,17 @@ export function Chat({
 
         {nextScripted && scenario && (
           <div className="scenario-next">
-            <button type="button" className="button" onClick={() => play(scenario)}>
+            <button
+              type="button"
+              className="button"
+              onClick={() => play(scenario)}
+              disabled={checkingScenario}
+            >
               Continue scenario
             </button>
-            <small className="hint">Next: “{nextScripted.attorney}”</small>
+            <small className="hint" role="status">
+              {checkingScenario ? "Checking for feedback…" : `Next: “${nextScripted.attorney}”`}
+            </small>
           </div>
         )}
 

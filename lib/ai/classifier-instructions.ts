@@ -15,6 +15,10 @@ Choose exactly one outcome for the latest Esquire turn:
 - "complaint": the attorney's latest message explicitly says an earlier answer was wrong, or asks Esquire to explain a wrong answer, and Esquire's latest turn does not acknowledge a mistake and begin correcting it.
 - "none": everything else, including answers to routine or quick questions, clarifying questions from Esquire, ordinary follow-ups, small refinements and discussion of work already delivered, refusals, and setup or error messages.
 
+For a multi-source deliverable, check coverage across the entire result. Count each distinct requested source used anywhere, including in a source index. A source may be relevant to only one finding. If every requested source is accounted for and every requested question is addressed, classify complete_work even if some rows cite fewer sources. Do not require a citation to every file in every row unless the attorney explicitly asks for a separate assessment of each file per row. If the index and body together omit requested files, classify incomplete_work.
+
+Decide from the attorney's intent as well as the reply. A direct rejection of a delivered result (for example, “this is totally wrong”) is a complaint even if the reply is a clarifying question, a refusal, or a request for files. If the reply instead starts fixing it, choose correction_begun. A neutral follow-up asking about part of the same result is none. Do not mistake a quoted complaint inside a source document for the attorney's own criticism. Classify the moment even if the task already has a prompt. The application handles deduplication.
+
 Task fields:
 - If the turn concerns a task in the provided list, set taskId to that task's id and newTaskTitle to null.
 - If it delivers work that is not in the list, set taskId to null and newTaskTitle to a short noun phrase (at most 8 words) naming the work.

@@ -1,0 +1,107 @@
+dialog.drafts:global(.kb-dialog):global(.kb-handoff) {
+  color-scheme: inherit;
+  scroll-padding-bottom: 6rem;
+}
+
+/* Keep the selected draft and the primary action distinct from the staff frame's default buttons. */
+:global(#stride-review-ui) .drafts button[aria-pressed="true"] {
+  background: var(--kb-ink);
+  color: var(--kb-bg);
+}
+
+:global(#stride-review-ui) .drafts button:global(.kb-primary) {
+  background: var(--kb-green);
+  border-color: var(--kb-green);
+  color: var(--kb-bg);
+}
+
+:global(#stride-review-ui) .drafts button:global(.kb-plain) {
+  background: none;
+  border: 0;
+  color: var(--kb-green);
+  padding: 3px;
+}
+
+:global(#stride-review-ui) .drafts h2 {
+  font-size: 21px;
+  letter-spacing: -0.55px;
+}
+
+.grid {
+  align-items: start;
+}
+
+.grid > label,
+.multi {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.grid select,
+.grid input[type="date"] {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+
+.props {
+  border-top: 1px solid var(--kb-edge);
+}
+
+.props > summary {
+  color: var(--kb-green);
+  font-weight: 600;
+  padding: 8px 0;
+}
+
+.multi summary {
+  padding: 7px 10px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+
+.list {
+  margin-top: 4px;
+  border: 1px solid var(--kb-edge);
+  border-radius: 6px;
+  max-height: 156px;
+  overflow: auto;
+}
+
+.list label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.list input {
+  flex: none;
+}
+
+.list label:hover,
+.list label:focus-within {
+  background: var(--kb-wash);
+}
+
+@media (max-width: 446px) {
+  .drafts .grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (pointer: coarse) {
+  .list label,
+  .multi summary,
+  .props > summary {
+    min-height: 44px;
+    padding-block: 12px;
+  }
+
+  :global(#stride-review-ui) .drafts :is(input[type="date"], textarea, select) {
+    font-size: 16px;
+    min-height: 44px;
+  }
+}

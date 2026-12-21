@@ -1,8 +1,10 @@
 // The controllable stand-in for Linear. It is only ever used in fake provider
 // mode (see lib/ai/provider-mode.ts) or by a test. It makes no network call
 // and creates nothing anywhere: it keeps the issues it was asked to create.
+import type { LinearOptions } from "./fields";
 import {
   LinearRejectedError,
+  validateLinearChoices,
   type LinearIssue,
   type LinearPort,
   type LinearPriority,
@@ -16,6 +18,8 @@ export interface FakeLinearStep {
   fail?: boolean;
   /** Create the issue, then throw as a request that timed out would: the caller never sees the issue. */
   timeoutAfterSuccess?: boolean;
+  /** Issue creation succeeded but the following relation request failed. */
+  failRelation?: boolean;
 }
 
 /** An issue the fake holds, with exactly what it was sent. */
@@ -33,7 +37,7 @@ const state = globalThis as typeof globalThis & {
     /** Every payload `createIssue` was called with, whatever became of it. */
     received: NewLinearIssue[];
     lookups: string[][];
-    /** Every call made to the port, by method name, oldest first. */
+    /** Issue and comment operations, excluding picker reads. */
     calls: string[];
     unavailable: boolean;
     counter: number;
@@ -109,7 +113,7 @@ export const fakeLinearControl = {
     Object.assign(issue, fields);
     return true;
   },
-  /** Every call made to the port, by method name, oldest first. It has no method that updates an issue. */
+  /** Issue and comment operations, excluding picker reads. */
   calls(): string[] {
     return [...current().calls];
   },
@@ -142,7 +146,38 @@ export const fakeLinearControl = {
   },
 };
 
+async function getOptions(): Promise<LinearOptions> {
+  const fake = current();
+  if (fake.unavailable) throw new Error("Fake Linear: unavailable.");
+  return {
+    members: [
+      { id: "10000000-0000-4000-8000-000000000001", name: "Alex Morgan" },
+      { id: "10000000-0000-4000-8000-000000000002", name: "Sam Rivera" },
+    ],
+    labels: [
+      { id: "20000000-0000-4000-8000-000000000001", name: "Bug" },
+      { id: "20000000-0000-4000-8000-000000000002", name: "Feature" },
+      { id: "20000000-0000-4000-8000-000000000003", name: "Improvement" },
+    ],
+    cycles: [
+      { id: "30000000-0000-4000-8000-000000000001", name: "Cycle 12" },
+      { id: "30000000-0000-4000-8000-000000000002", name: "Cycle 13" },
+    ],
+    milestones: [
+      { id: "40000000-0000-4000-8000-000000000001", name: "Beta" },
+      { id: "40000000-0000-4000-8000-000000000002", name: "Launch" },
+    ],
+    issues: [
+      { id: "50000000-0000-4000-8000-000000000001", name: "CORE-139 Improve onboarding" },
+      { id: "50000000-0000-4000-8000-000000000002", name: "CORE-140 Review feedback" },
+      ...fake.issues.map(({ id, identifier, title }) => ({ id, name: `${identifier} ${title}` })),
+    ],
+  };
+}
+
 export const fakeLinear: LinearPort = {
+  getOptions,
+
   async ensureReportComment(input) {
     const fake = current();
     fake.calls.push("ensureReportComment");
@@ -155,6 +190,7 @@ export const fakeLinear: LinearPort = {
     fake.calls.push("createIssue");
     fake.received.push({ ...input });
     if (fake.unavailable) throw new Error("Fake Linear: unavailable.");
+    await validateLinearChoices(input.fields, getOptions);
     const step = fake.script.shift() ?? fake.fallback;
     if (step.fail) throw new LinearRejectedError("Fake Linear: scripted rejection.");
     // What Linear does with a repeated id is unverified, so the fake is strict:
@@ -163,7 +199,8 @@ export const fakeLinear: LinearPort = {
       throw new LinearRejectedError("Fake Linear: an issue with this id already exists.");
     }
     fake.counter += 1;
-    const stateType: LinearStateType = input.status === "to_do" ? "unstarted" : "backlog";
+    const duplicate = input.fields?.relation === "duplicate" && !step.failRelation && !step.timeoutAfterSuccess;
+    const stateType: LinearStateType = duplicate ? "duplicate" : input.status === "to_do" ? "unstarted" : "backlog";
     const issue: FakeLinearIssue = {
       id: input.id,
       identifier: `CORE-${fake.counter}`,
@@ -177,6 +214,7 @@ export const fakeLinear: LinearPort = {
     };
     fake.issues.push(issue);
     if (step.timeoutAfterSuccess) throw new Error("Fake Linear: timed out.");
+    if (step.failRelation && input.fields?.relation) return { ...strip(issue), relationUnconfirmed: true };
     return strip(issue);
   },
 

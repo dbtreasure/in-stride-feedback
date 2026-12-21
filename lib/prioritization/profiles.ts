@@ -192,12 +192,9 @@ export type PendingChange = {
   from: BoardLane;
   /** The lane it would be saved in. */
   to: BoardLane;
-  /** Placed by hand, or proposed by a profile. */
-  by: "hand" | Profile;
-  /** A profile's reason for the position. Null for a placement made by hand. */
-  reason: string | null;
-  /** The position a profile gives it. Null for a placement made by hand. */
-  position: number | null;
+  by: Profile;
+  reason: string;
+  position: number;
   /** True when any of the item's reports is escalated: the board's urgent cue. */
   urgent: boolean;
   /**
@@ -216,9 +213,8 @@ export function scopeLabel(changes: readonly PendingChange[]): string {
 }
 
 /**
- * Everything staged on the board and not yet saved: the product owner's draft
- * placements (made by hand), then a preview's placements where they differ
- * from what is saved, in the profile's order.
+ * Only profile proposals require review. Older manual drafts already count
+ * as placements, just like new manual moves.
  *
  * `items` is the whole board as the product owner is shown it
  * (`listWorkItems`), never a filtered part of it; `proposals` is the preview
@@ -241,18 +237,7 @@ export function pendingChanges(
     urgent: item.urgent,
     outsideFilter: visibleKeys !== undefined && !visibleKeys.has(item.key),
   });
-  const byHand = items
-    .filter((item) => item.draft)
-    .map(
-      (item): PendingChange => ({
-        ...about(item),
-        to: item.lane,
-        by: "hand",
-        reason: null,
-        position: null,
-      }),
-    );
-  const byProfile = proposals.flatMap((proposal): PendingChange[] => {
+  return proposals.flatMap((proposal): PendingChange[] => {
     const item = itemOf.get(proposal.key);
     if (!item || item.draft) return [];
     const same =
@@ -269,5 +254,4 @@ export function pendingChanges(
           },
         ];
   });
-  return [...byHand, ...byProfile];
 }

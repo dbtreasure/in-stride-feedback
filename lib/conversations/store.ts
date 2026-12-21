@@ -1,4 +1,4 @@
-import { asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lte } from "drizzle-orm";
 import {
   PROMPTING_OUTCOMES,
   type Classifier,
@@ -99,6 +99,23 @@ async function promptViewForTrigger(
   };
 }
 
+/** Recover the original invitation if a later complaint concerns that same
+ * task. This never issues a prompt or returns a previously answered one. */
+export async function openPromptForReply(
+  db: Db,
+  conversationId: string,
+  replyId: string,
+): Promise<PromptView | null> {
+  const [existing] = await db
+    .select({ triggerId: feedbackPrompts.triggerId })
+    .from(triggers)
+    .innerJoin(feedbackPrompts, eq(feedbackPrompts.taskId, triggers.taskId))
+    .where(and(eq(triggers.conversationId, conversationId), eq(triggers.messageId, replyId)));
+  if (!existing) return null;
+  const prompt = await promptViewForTrigger(db, existing.triggerId);
+  return prompt?.report ? null : prompt;
+}
+
 /** Another request classified the same turn first. */
 class TurnAlreadyDecided extends Error {}
 
@@ -110,8 +127,8 @@ export interface ClassifiedTurn {
 }
 
 /**
- * Classifies the conversation's latest Esquire turn and decides whether it
- * earns a feedback prompt.
+ * Classifies the specified Esquire turn (the latest one for older clients)
+ * and decides whether it earns a feedback prompt.
  *
  * The trigger record is written first, with the classifier's reason. A prompt
  * follows only for an outcome that warrants one, and only if the task has
@@ -122,11 +139,15 @@ export async function classifyLatestTurn(
   db: Db,
   classifier: Classifier,
   conversationId: string,
+  replyId?: string,
 ): Promise<ClassifiedTurn> {
   const [latest] = await db
     .select()
     .from(messages)
-    .where(eq(messages.conversationId, conversationId))
+    .where(and(
+      eq(messages.conversationId, conversationId),
+      replyId ? eq(messages.id, replyId) : undefined,
+    ))
     .orderBy(desc(messages.position))
     .limit(1);
   if (!latest || latest.role !== "assistant") {
@@ -149,9 +170,16 @@ export async function classifyLatestTurn(
   const decided = await alreadyDecided();
   if (decided) return decided;
 
-  const history = (await listMessages(db, conversationId)).slice(
-    -CLASSIFIER_MESSAGE_WINDOW,
-  );
+  // Later messages may already be stored while the previous check finishes.
+  const history = await db
+    .select({ role: messages.role, content: messages.content })
+    .from(messages)
+    .where(and(
+      eq(messages.conversationId, conversationId),
+      lte(messages.position, latest.position),
+    ))
+    .orderBy(desc(messages.position))
+    .limit(CLASSIFIER_MESSAGE_WINDOW);
   const knownTasks = await db
     .select()
     .from(tasks)
@@ -175,7 +203,7 @@ export async function classifyLatestTurn(
 
   // The model call happens outside any transaction.
   const result = await classifier.classifyTurn({
-    messages: history.map(({ role, content }) => ({ role, content })),
+    messages: history.reverse(),
     tasks: knownTasks.map((task) => ({
       id: task.id,
       title: task.title,

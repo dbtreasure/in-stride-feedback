@@ -18,7 +18,7 @@ import {
   InvalidReportInputError,
   saveRating,
 } from "@/lib/reports/store";
-import { appendMessage, classifyLatestTurn } from "./store";
+import { appendMessage, classifyLatestTurn, openPromptForReply } from "./store";
 
 let handle: DbHandle;
 const made: string[] = [];
@@ -119,6 +119,37 @@ describe("feedback prompt timing (real Postgres, scripted classifier)", () => {
       reason: "Five of five files covered.",
       suggestions: SUGGESTIONS,
     });
+  });
+
+  it("classifies only up to the requested reply, scoped to its conversation", async () => {
+    const conversationId = newConversation();
+    const { db } = handle;
+    const { classifier, seen } = scripted([
+      { outcome: "complete_work" },
+      { outcome: "complaint", task: "latest" },
+    ]);
+    const first = randomUUID();
+    const second = randomUUID();
+    await appendMessage(db, { conversationId, id: randomUUID(), role: "user", content: "ask" });
+    await appendMessage(db, { conversationId, id: first, role: "assistant", content: "matrix" });
+    await appendMessage(db, { conversationId, id: randomUUID(), role: "user", content: "wrong" });
+    await appendMessage(db, { conversationId, id: second, role: "assistant", content: "why?" });
+
+    expect((await classifyLatestTurn(db, classifier, newConversation(), first)).prompt).toBeNull();
+    expect(seen).toHaveLength(0);
+    const original = await classifyLatestTurn(db, classifier, conversationId, first);
+    expect(original.prompt?.messageId).toBe(first);
+    expect(seen[0]?.messages.map((m) => m.content)).toEqual(["ask", "matrix"]);
+    expect((await classifyLatestTurn(db, classifier, conversationId, second)).prompt).toBeNull();
+    expect(seen[1]?.tasks).toEqual([expect.objectContaining({ prompted: true })]);
+    expect(await openPromptForReply(db, conversationId, second)).toEqual(original.prompt);
+    expect(await openPromptForReply(db, newConversation(), second)).toBeNull();
+    expect(await promptCount(conversationId)).toBe(1);
+    await saveRating(db, {
+      submissionKey: randomUUID(), rating: "fine", source: "prompt",
+      conversationId, promptId: original.prompt!.id,
+    });
+    expect(await openPromptForReply(db, conversationId, second)).toBeNull();
   });
 
   it("holds the prompt back on incomplete work and gives it when the correction begins", async () => {

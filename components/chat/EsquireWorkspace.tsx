@@ -12,36 +12,48 @@ const CONVERSATION_KEY = "esquire:conversation";
  * replaced when the attorney starts a new conversation.
  */
 export function EsquireWorkspace({ configured }: { configured: boolean }) {
-  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [session, setSession] = useState<{
+    id: string;
+    chatKey: string;
+    resumed: boolean;
+  } | null>(null);
   const [startedHere, setStartedHere] = useState(false);
 
   useEffect(() => {
-    let id = window.sessionStorage.getItem(CONVERSATION_KEY);
-    if (!id) {
-      id = crypto.randomUUID();
-      window.sessionStorage.setItem(CONVERSATION_KEY, id);
-    }
-    setConversationId(id);
+    const previous = window.sessionStorage.getItem(CONVERSATION_KEY);
+    const id = previous || crypto.randomUUID();
+    window.sessionStorage.setItem(CONVERSATION_KEY, id);
+    setSession((current) => current ?? { id, chatKey: id, resumed: !!previous });
   }, []);
 
   const startNewConversation = useCallback(() => {
     const id = crypto.randomUUID();
     window.sessionStorage.setItem(CONVERSATION_KEY, id);
-    setConversationId(id);
+    setSession({ id, chatKey: id, resumed: false });
     setStartedHere(true);
   }, []);
 
-  if (!conversationId) return null;
+  if (!session) return null;
+  const conversationId = session.id;
+
+  // Reload keeps the previous feedback form accessible. Starting another
+  // rehearsal from the empty transcript, however, starts a separate task.
+  // Keep the mounted chat (including any draft) as it plays the first turn.
+  function startScenario() {
+    const id = crypto.randomUUID();
+    window.sessionStorage.setItem(CONVERSATION_KEY, id);
+    setSession((current) => current && { ...current, id, resumed: false });
+    return id;
+  }
 
   return (
     <>
-      {/* Keyed by conversation, like the form: a new conversation starts
-          with an empty chat and no feedback prompts from the last one. */}
       <Chat
-        key={`chat-${conversationId}`}
+        key={`chat-${session.chatKey}`}
         configured={configured}
         conversationId={conversationId}
         onReset={startNewConversation}
+        onStartScenario={session.resumed ? startScenario : undefined}
         focusOnMount={startedHere}
       />
       {/* Keyed by conversation: a new conversation gets a new form, so

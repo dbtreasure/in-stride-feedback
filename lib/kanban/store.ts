@@ -276,9 +276,7 @@ export type PlaceWorkItemResult =
 /**
  * A staff member places a work item. The caller has checked the role.
  *
- * Declined (stored as `not_now`) is saved at once; so is returning the item
- * to Needs decision. Backlog and To do are staged as a draft: the confirmed
- * lane stays as it was until the draft is confirmed (`confirmDraftPlacements`).
+ * Manual moves take effect immediately, including moves over a profile ranking.
  */
 export async function placeWorkItem(
   db: Db | Tx,
@@ -294,19 +292,13 @@ export async function placeWorkItem(
     ) {
       return { status: "locked" };
     }
-    // A move saved at once (a hold, or a return to Needs decision) is the owner's own from
-    // here on, so the place a prioritization profile gave the item ends. A draft changes
-    // nothing that is saved: the ranking stays until the draft is confirmed.
-    if (input.lane === "needs_decision" || input.lane === "not_now") await forgetRanking(tx, owner);
+    await forgetRanking(tx, owner);
 
     if (input.lane === "needs_decision") {
       if (existing) await tx.delete(workItemPlacements).where(eq(workItemPlacements.id, existing.id));
       return { status: "ok" };
     }
-    const lanes =
-      input.lane === "not_now"
-        ? { savedLane: "not_now" as const, draftLane: null }
-        : { savedLane: existing?.savedLane ?? null, draftLane: input.lane };
+    const lanes = { savedLane: input.lane, draftLane: null };
     if (existing) {
       await tx
         .update(workItemPlacements)
@@ -324,8 +316,7 @@ export async function placeWorkItem(
  * draft lane becomes the confirmed lane every staff member sees. A key with
  * no draft is left as it is. Returns how many were confirmed.
  *
- * Nothing on the board calls this yet: confirming is the Review changes step
- * (tickets 11 and 12).
+ * Kept for clients that still submit legacy manual drafts.
  */
 export async function confirmDraftPlacements(db: Db, keys: readonly string[]): Promise<number> {
   return db.transaction(async (tx) => {

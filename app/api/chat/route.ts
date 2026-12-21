@@ -6,7 +6,6 @@ import {
   getAccessConfig,
   readCookie,
 } from "@/lib/access/gate";
-import { randomUUID } from "node:crypto";
 import { createChatHandler } from "@/lib/chat/handler";
 import { appendMessage } from "@/lib/conversations/store";
 import { getDb } from "@/lib/db/client";
@@ -31,9 +30,9 @@ export const POST = createChatHandler({
   transcript: {
     saveAttorneyMessage: (conversationId, message) =>
       appendMessage(getDb(), { ...message, conversationId, role: "user" }),
-    saveEsquireMessage: (conversationId, content) =>
+    saveEsquireMessage: (conversationId, content, id) =>
       appendMessage(getDb(), {
-        id: randomUUID(),
+        id,
         conversationId,
         role: "assistant",
         content,

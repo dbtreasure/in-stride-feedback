@@ -1,0 +1,1 @@
+ALTER TABLE "linear_drafts" ADD COLUMN "fields" jsonb DEFAULT '{}'::jsonb NOT NULL;

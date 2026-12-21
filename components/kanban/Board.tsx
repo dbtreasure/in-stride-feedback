@@ -7,7 +7,6 @@ import {
   BOARD_COLUMNS,
   BOARD_SORTS,
   COLUMN_LABEL,
-  LANE_LABEL,
   SORT_LABEL,
   boardSummary,
   columnOf,
@@ -34,7 +33,7 @@ import {
   type ShownItem,
 } from "@/lib/prioritization/profiles";
 import { savedHandoffKeys } from "@/lib/linear/eligibility";
-import { HandoffFlow, HandoffStart, HandoffStep } from "./HandoffSelection";
+import { HandoffFlow, type HandoffKey } from "./HandoffSelection";
 import { LinearMark } from "./LinearMark";
 import { Profiles } from "./Profiles";
 import { ReviewChanges, UrgentCue } from "./ReviewChanges";
@@ -126,8 +125,8 @@ export function Board({
   // The prioritization profile being previewed. Kept here only: a preview saves nothing.
   const [profile, setProfile] = useState<Profile | null>(null);
   const [reviewing, setReviewing] = useState(false);
-  /** The key of the saved work item whose Linear issue is being created from its card. */
-  const [creating, setCreating] = useState<string | null>(null);
+  /** Keep the selected keys stable while linked cards refresh behind the dialog. */
+  const [creating, setCreating] = useState<readonly HandoffKey[] | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // The board a save was made from. Once a newer board arrives, the saved preview is taken down.
   const [savedFrom, setSavedFrom] = useState<WorkItem[] | null>(null);
@@ -154,14 +153,14 @@ export function Board({
   }, [busy, dragging, reviewing, creating, profile, items, router]);
 
   const send = useCallback(
-    async (method: "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<boolean> => {
+    async (path: string, body: unknown): Promise<boolean> => {
       setBusy(true);
       setError(null);
       try {
         const response = await fetch(path, {
-          method,
-          headers: body === undefined ? undefined : { "Content-Type": "application/json" },
-          body: body === undefined ? undefined : JSON.stringify(body),
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
         });
         if (response.ok) return true;
         const answer = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
@@ -183,7 +182,7 @@ export function Board({
       if (!item || columnOf(item) === lane) return;
       // An earlier "saved" or "discarded" confirmation no longer describes the board.
       setNotice(null);
-      if (!(await send("POST", "/api/staff", { type: "stage", key, lane }))) return;
+      if (!(await send("/api/staff", { type: "stage", key, lane }))) return;
       setHeld(lane === "not_now" && isOwnerLane(item.lane) ? { key, from: item.lane } : null);
       router.refresh();
     },
@@ -191,7 +190,7 @@ export function Board({
   );
 
   async function vote(item: WorkItem) {
-    if (await send("POST", "/api/staff", { type: "vote", key: item.key, voted: !item.hasVoted }))
+    if (await send("/api/staff", { type: "vote", key: item.key, voted: !item.hasVoted }))
       router.refresh();
   }
 
@@ -206,7 +205,10 @@ export function Board({
     () => (group !== null || query.trim() !== "" ? new Set(visible.map((item) => item.key)) : undefined),
     [visible, group, query]
   );
-  const savedKeys = useMemo(() => savedHandoffKeys(items, visibleKeys), [items, visibleKeys]);
+  const savedKeys = useMemo(
+    () => savedHandoffKeys(shown.filter((item) => !item.proposal), visibleKeys),
+    [shown, visibleKeys]
+  );
   const pending = useMemo(
     () => pendingChanges(items, proposals, visibleKeys),
     [items, proposals, visibleKeys]
@@ -220,7 +222,7 @@ export function Board({
 
   async function saveChanges() {
     const count = pending.length;
-    const saved = await send("POST", "/api/kanban/changes", {
+    const saved = await send("/api/kanban/changes", {
       profile,
       expected: proposals.map((proposal) => ({ item: proposal.key, lane: proposal.lane })),
     });
@@ -231,15 +233,13 @@ export function Board({
     setSavedFrom(items);
     setHeld(null);
     setReviewing(false);
-    setNotice(`${count} ${count === 1 ? "change" : "changes"} saved in In Stride. Nothing was sent on.`);
+    setNotice(`${count} ${count === 1 ? "change" : "changes"} applied to the board.`);
   }
 
-  async function discardChanges() {
-    if (drafts > 0 && !(await send("DELETE", "/api/kanban/drafts"))) return;
+  function discardChanges() {
     setProfile(null);
-    setHeld(null);
     setReviewing(false);
-    setNotice("Changes discarded. Nothing was saved.");
+    setNotice("Preview discarded.");
     router.refresh();
   }
 
@@ -248,7 +248,6 @@ export function Board({
       visible.filter((item) => columnOf(item) === column),
       sort
     );
-  const drafts = items.filter((item) => item.draft).length;
   const filtered = group !== null || query.trim() !== "";
   const groupTitle = groups.find((candidate) => candidate.id === group)?.title;
 
@@ -296,12 +295,11 @@ export function Board({
     return (
       <article
         key={item.key}
-        className={`kb-card${item.draft || item.proposal ? " kb-proposed" : ""}`}
+        className={`kb-card${item.proposal ? " kb-proposed" : ""}`}
         data-testid="work-item"
         data-key={item.key}
         data-report={first.reference}
         data-kind={item.kind}
-        data-draft={item.draft ? "true" : undefined}
         data-preview={item.proposal?.profile}
         draggable={movable}
         onDragStart={(event) => {
@@ -343,17 +341,15 @@ export function Board({
             </>
           ) : null}
         </small>
-        {(item.draft || item.proposal) && (
-          <small className="kb-origin" data-testid="work-item-origin">
-            {item.proposal
-              ? `Preview · ${PROFILE_LABEL[item.proposal.profile]} · Not saved`
-              : `Draft · ${LANE_LABEL[item.lane]} · Not confirmed`}
-          </small>
-        )}
         {item.proposal && (
-          <small className="kb-noissue" data-testid="work-item-reason">
-            {item.proposal.reason}
-          </small>
+          <>
+            <small className="kb-origin" data-testid="work-item-origin">
+              Preview · {PROFILE_LABEL[item.proposal.profile]} · Not saved
+            </small>
+            <small className="kb-noissue" data-testid="work-item-reason">
+              {item.proposal.reason}
+            </small>
+          </>
         )}
         {profile !== null && item.fixed !== null && (
           <small className="kb-fixed" data-testid="work-item-fixed">
@@ -398,7 +394,7 @@ export function Board({
             type="button"
             className="kb-plain kb-create"
             data-testid="create-issue"
-            onClick={() => setCreating(item.key)}
+            onClick={() => setCreating([item.key])}
           >
             Create Linear issue…
           </button>
@@ -483,6 +479,7 @@ export function Board({
           type="button"
           className="kb-control kb-primary"
           data-testid="review-button"
+          hidden={pending.length === 0}
           disabled={pending.length === 0}
           onClick={() => {
             setError(null);
@@ -492,21 +489,18 @@ export function Board({
         >
           Review changes{pending.length > 0 && ` (${pending.length})`}
         </button>
-        <HandoffStart
-          items={items}
-          keys={savedKeys}
-          label={`Create Linear issues… (${savedKeys.length})`}
-          testId="create-issues"
-          back="Back to board"
-        />
-        {/* One card's handoff, held here so it outlives the card being redrawn as linked. */}
+        {savedKeys.length > 0 && (
+          <button
+            type="button"
+            className={pending.length ? "kb-control" : "kb-control kb-primary"}
+            data-testid="create-issues"
+            onClick={() => setCreating(savedKeys)}
+          >
+            {savedKeys.length === 1 ? "Create Linear issue…" : `Create Linear issues… (${savedKeys.length})`}
+          </button>
+        )}
         {creating !== null && (
-          <HandoffFlow
-            items={items}
-            keys={[creating]}
-            back="Back to board"
-            onClosed={() => setCreating(null)}
-          />
+          <HandoffFlow items={items} keys={creating} onClosed={() => setCreating(null)} />
         )}
       </div>
 
@@ -517,7 +511,7 @@ export function Board({
         </p>
       )}
 
-      {(filtered || notice || error || held || drafts > 0 || profile !== null) && (
+      {(filtered || notice || error || held || profile !== null) && (
         <div className="kb-bar kb-status" data-testid="board-help">
           {error && (
             <span className="kb-error" role="alert">
@@ -554,7 +548,7 @@ export function Board({
                 className="kb-plain"
                 disabled={busy}
                 onClick={async () => {
-                  if (await send("POST", "/api/kanban/placements", { item: held.key, lane: held.from })) {
+                  if (await send("/api/kanban/placements", { item: held.key, lane: held.from })) {
                     setHeld(null);
                     router.refresh();
                   }
@@ -564,9 +558,9 @@ export function Board({
               </button>
             </>
           )}
-          {(drafts > 0 || profile !== null) && (
-            <button type="button" className="kb-plain" disabled={busy} onClick={() => void discardChanges()}>
-              {drafts > 0 ? "Discard drafts" : "Stop previewing"}
+          {profile !== null && (
+            <button type="button" className="kb-plain" disabled={busy} onClick={discardChanges}>
+              Stop previewing
             </button>
           )}
         </div>
@@ -669,9 +663,8 @@ export function Board({
         busy={busy}
         error={reviewing ? error : null}
         onSave={() => void saveChanges()}
-        onDiscard={() => void discardChanges()}
+        onDiscard={discardChanges}
         onClose={() => setReviewing(false)}
-        handoff={(reviewed) => <HandoffStep items={items} reviewed={reviewed} />}
       />
     </>
   );

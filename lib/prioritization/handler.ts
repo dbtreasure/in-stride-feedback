@@ -34,8 +34,8 @@ export function createPrioritizationHandlers(deps: KanbanHandlerDeps) {
      * Saves the pending changes. Body: `{ profile, expected }`: the previewed
      * profile (reach, revenue or null for none) and the placements the owner
      * reviewed, in the profile's order, each `{ item: <work item key>, lane }`
-     * with lane to_do or backlog. The owner's draft placements are confirmed
-     * with them. Answers with the board and how many changes were saved; 409
+     * with lane to_do or backlog. Only a null profile confirms legacy
+     * drafts. Answers with the board and how many changes were saved; 409
      * when the board no longer gives the reviewed placements.
      */
     async saveChanges(request: Request): Promise<Response> {

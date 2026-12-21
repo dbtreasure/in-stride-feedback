@@ -107,6 +107,55 @@ async function capture(page: Page, name: string): Promise<void> {
   await page.setViewportSize({ width: 1280, height: 800 });
 }
 
+test("Close and Escape leave the whole Linear handoff, while Back only returns to selection", async ({ page }) => {
+  await resetBoard();
+  await enterEsquire(page);
+  await scriptLinear(page, { reset: true });
+  await actAs(page, "Product owner");
+  const key = `report:${MISSED.reference}`;
+  expect((await page.request.post("/api/kanban/placements", { data: { item: key, lane: "to_do" } })).status()).toBe(200);
+  await page.goto("/kanban");
+  const cardAction = item(page, key).getByTestId("create-issue");
+  const openDraft = selection(page).getByRole("button", { name: "Review 1 draft →" });
+  const bareBoard = async () => {
+    await expect(selection(page)).toHaveCount(0);
+    await expect(drafts(page)).toHaveCount(0);
+    await expect(page.locator("dialog[open]")).toHaveCount(0);
+    await expect(cardAction).toBeVisible();
+  };
+
+  for (const action of ["Close", "Escape"] as const) {
+    await page.getByTestId("create-issues").click();
+    await expect(selection(page)).toBeVisible();
+    if (action === "Close") await selection(page).getByRole("button", { name: "Close" }).click();
+    else await page.keyboard.press("Escape");
+    await bareBoard();
+
+    await cardAction.click();
+    await openDraft.click();
+    const title = drafts(page).getByLabel("Issue title");
+    await expect(title).toBeVisible();
+    if (action === "Close") {
+      await title.fill("Retain edited title");
+      await drafts(page).getByRole("button", { name: "Close" }).click();
+    } else {
+      await expect(title).toHaveValue("Retain edited title");
+      await title.fill("Retain edits on Escape");
+      await page.keyboard.press("Escape");
+    }
+    await bareBoard();
+  }
+  await cardAction.click();
+  await openDraft.click();
+  await expect(drafts(page).getByLabel("Issue title")).toHaveValue("Retain edits on Escape");
+  await drafts(page).getByRole("button", { name: "Back to selection" }).click();
+  await expect(selection(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await bareBoard();
+  expect((await fakeLinearState(page)).received).toEqual([]);
+  expect(await draftRows()).toEqual([{ status: "draft", title: "Retain edits on Escape", attempts: 0 }]);
+});
+
 test("staff hand staged work items to Linear: select, edit, confirm, a forced failure, a retry, one issue each", async ({
   page,
 }) => {
@@ -152,7 +201,7 @@ test("staff hand staged work items to Linear: select, edit, confirm, a forced fa
   expect((await page.request.post("/api/kanban/handoff/confirm", { data: draftBody })).status()).toBe(403);
   expect(await draftRows()).toEqual([]);
 
-  // The product owner has nothing to review until something is staged.
+  // Manual placements need no review before the Linear handoff.
   await actAs(page, "Product owner");
   await page.goto("/kanban");
   await expect(page.getByTestId("kanban")).toBeVisible();
@@ -162,17 +211,14 @@ test("staff hand staged work items to Linear: select, edit, confirm, a forced fa
   await expect(lane(page, "Declined").locator(`[data-key="${headings}"]`)).toBeVisible();
   await expect(page.getByTestId("review-button")).toBeDisabled();
   await move(page, blocked, "Backlog");
-  await expect(lane(page, "Backlog").locator(`[data-key="${blocked}"]`)).toHaveAttribute("data-draft", "true");
+  await expect(lane(page, "Backlog").locator(`[data-key="${blocked}"]`).getByTestId("create-issue")).toHaveCount(1);
   await move(page, missed, "To do");
-  await expect(lane(page, "To do").locator(`[data-key="${missed}"]`)).toHaveAttribute("data-draft", "true");
+  await expect(lane(page, "To do").locator(`[data-key="${missed}"]`).getByTestId("create-issue")).toHaveCount(1);
 
-  // Review changes opens the selection: one line per staged work item, saying what it is.
-  await expect(page.getByTestId("review-button")).toHaveText("Review changes (2)");
-  await page.getByTestId("review-button").click();
-  // Review changes says which action stays in In Stride and which goes on to Linear.
-  await expect(page.getByTestId("review-actions").getByRole("button", { name: "Save 2 changes internally" })).toBeVisible();
-  await expect(page.getByTestId("handoff-start")).toHaveText("Create Linear issues (2) →");
-  await page.getByTestId("handoff-start").click();
+  await expect(page.getByTestId("review-button")).toBeHidden();
+  await expect(page.getByTestId("create-issues")).toHaveText("Create Linear issues… (2)");
+  await page.getByTestId("create-issues").click();
+  await expect(selection(page).getByRole("button", { name: "Back to board" })).toHaveCount(0);
   await expect(selection(page).getByRole("heading", { name: "Create Linear issues" })).toBeVisible();
   await expect(selection(page)).toContainText("Nothing is sent to Linear until you confirm.");
   await expect(selection(page).locator(`[data-key="${blocked}"]`)).toContainText(
@@ -182,18 +228,18 @@ test("staff hand staged work items to Linear: select, edit, confirm, a forced fa
   await expect(selection(page)).not.toContainText(HEADINGS);
   // Deselecting changes the count; nothing can be created from an empty selection.
   await selection(page).locator(`[data-key="${missed}"]`).getByRole("checkbox").uncheck();
-  await expect(selection(page).getByRole("button", { name: "Create 1 Linear issue →" })).toBeVisible();
+  await expect(selection(page).getByRole("button", { name: "Review 1 draft →" })).toBeVisible();
   await selection(page).locator(`[data-key="${blocked}"]`).getByRole("checkbox").uncheck();
   await expect(selection(page).getByRole("button", { name: "No issues selected" })).toBeDisabled();
   for (const key of [missed, blocked]) await selection(page).locator(`[data-key="${key}"]`).getByRole("checkbox").check();
   await capture(page, "selection");
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(selection(page).getByRole("button", { name: "Create 2 Linear issues →" })).toBeInViewport({ ratio: 1 });
+  await expect(selection(page).getByRole("button", { name: "Review 2 drafts →" })).toBeInViewport({ ratio: 1 });
   await page.setViewportSize({ width: 1280, height: 800 });
   expect(await draftRows()).toEqual([]);
 
   // Create 2 Linear issues leads to the editable drafts. Still nothing has been created.
-  await selection(page).getByRole("button", { name: "Create 2 Linear issues →" }).click();
+  await selection(page).getByRole("button", { name: "Review 2 drafts →" }).click();
   await expect(drafts(page).getByRole("heading", { name: "Review drafts before creating" })).toBeVisible();
   await expect(selection(page)).toBeHidden();
   await expect(drafts(page)).toContainText("Step 2 of 2 · Core team");
@@ -201,7 +247,7 @@ test("staff hand staged work items to Linear: select, edit, confirm, a forced fa
   expect(await fakeLinearState(page)).toEqual({ issues: [], received: [], calls: [] });
   // The draft is worded from customer evidence only.
   await expect(drafts(page).getByLabel("Issue title")).toHaveValue(BLOCKED);
-  const blockedDescription = await drafts(page).getByLabel("Description (optional)").inputValue();
+  const blockedDescription = await drafts(page).getByLabel("Description and acceptance check (optional)").inputValue();
   expect(blockedDescription).toContain("From In Stride: a feedback group of 2 reports from 2 distinct firms.");
   expect(blockedDescription).toContain(words[9] as string);
   expect(blockedDescription).not.toMatch(/Quasar|Zephyr|upvote|urgent|escalat/i);
@@ -224,7 +270,7 @@ test("staff hand staged work items to Linear: select, edit, confirm, a forced fa
   // On a phone the action that creates is in view, and says what it does.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(drafts(page).getByRole("button", { name: "Confirm & create 2 Linear issues" })).toBeInViewport({ ratio: 1 });
-  await expect(drafts(page)).toContainText("Creates 2 Linear issues in Linear · team Core, project in-stride-feedback.");
+  await expect(drafts(page)).not.toContainText("Until then drafts are saved in In Stride only.");
   await page.setViewportSize({ width: 1280, height: 800 });
   expect(await fakeLinearState(page)).toEqual({ issues: [], received: [], calls: [] });
 
@@ -246,7 +292,7 @@ test("staff hand staged work items to Linear: select, edit, confirm, a forced fa
     { status: "linked", title: "Investigate skipped files and warn on partial reviews", attempts: 1 },
   ]);
   // Behind the dialog, only the issue Linear returned is shown as linked.
-  await expect(item(page, blocked)).toHaveAttribute("data-draft", "true");
+  await expect(item(page, blocked).getByTestId("create-issue")).toHaveCount(1);
   await expect(lane(page, "To do").getByTestId("linear-mark")).toHaveCount(1);
   await expect(lane(page, "Backlog").getByTestId("linear-mark")).toHaveCount(0);
   await capture(page, "failed-draft");
@@ -334,9 +380,8 @@ test("staff hand staged work items to Linear: select, edit, confirm, a forced fa
   // A timeout that actually succeeded: no link is claimed, and the retry finds the issue instead of creating one.
   expect((await page.request.post("/api/kanban/placements", { data: { item: headings, lane: "to_do" } })).status()).toBe(200);
   await page.reload();
-  await page.getByTestId("review-button").click();
-  await page.getByTestId("handoff-start").click();
-  await selection(page).getByRole("button", { name: "Create 1 Linear issue →" }).click();
+  await page.getByTestId("create-issues").click();
+  await selection(page).getByRole("button", { name: "Review 1 draft →" }).click();
   await drafts(page).getByLabel("Issue title").fill("Preserve Word headings");
   await drafts(page).getByLabel("Priority").selectOption({ label: "Low" });
   await scriptLinear(page, { steps: [{ timeoutAfterSuccess: true }] });
@@ -350,7 +395,7 @@ test("staff hand staged work items to Linear: select, edit, confirm, a forced fa
   await expect(drafts(page).getByRole("button", { name: /Unconfirmed$/ })).toBeVisible();
   expect((await queryDatabase<{ status: string }>("select status from linear_drafts where title = 'Preserve Word headings'"))[0]?.status).toBe("unconfirmed");
   expect((await fakeLinearState(page)).issues).toHaveLength(3);
-  await expect(item(page, headings)).toHaveAttribute("data-draft", "true");
+  await expect(item(page, headings).getByTestId("create-issue")).toHaveCount(1);
   // The consequence for edits is in that same warning, on screen with Retry, at both widths, without scrolling.
   const consequence = "If it was created, it keeps its original title and priority and your edits here will not be applied.";
   await expect(unclear).toContainText(`Retry checks Linear first, so a second issue is never made. ${consequence}`);
@@ -475,15 +520,16 @@ test("a work item the board's filter hides is named and marked before any draft,
   for (const key of [blocked, missed]) {
     expect((await page.request.post("/api/kanban/placements", { data: { item: key, lane: "to_do" } })).status()).toBe(200);
   }
+  // Simulate a pre-upgrade placement. It remains available without a separate save.
+  await queryDatabase(
+    "update work_item_placements set saved_lane = null, draft_lane = 'to_do' where report_id is not null",
+  );
   // Filtered to the group: the urgent single report is staged but not on screen.
   await page.goto(`/kanban?group=${group?.id}`);
   await expect(page.getByTestId("work-item")).toHaveCount(1);
   await expect(item(page, missed)).toHaveCount(0);
-  await expect(page.getByTestId("review-button")).toHaveText("Review changes (2)");
-  await page.getByTestId("review-button").click();
-  // Review changes itself already marks the hidden item, before the handoff is opened.
-  await expect(page.getByTestId("review-scope")).toHaveText("2 items change · 1 is outside the current filter");
-  await page.getByTestId("handoff-start").click();
+  await expect(page.getByTestId("create-issues")).toHaveText("Create Linear issues… (2)");
+  await page.getByTestId("create-issues").click();
 
   // Every item is named; the hidden one is marked and counted, and keeps its urgent cue without its reason.
   await expect(selection(page).locator(`[data-key="${blocked}"]`)).toContainText(BLOCKED);
@@ -495,14 +541,14 @@ test("a work item the board's filter hides is named and marked before any draft,
   await expect(hidden.getByTestId("handoff-urgent")).toHaveText("Urgent review");
   await expect(selection(page)).not.toContainText("Quasar");
   await expect(selection(page).getByTestId("handoff-count")).toHaveText("2 issues · 1 outside the current filter");
-  await expect(selection(page).getByRole("button", { name: "Create 2 Linear issues →" })).toBeVisible();
+  await expect(selection(page).getByRole("button", { name: "Review 2 drafts →" })).toBeVisible();
   await capture(page, "selection-outside-filter");
   expect(await draftRows()).toEqual([]);
 
   // Deselected, it is not drafted and not created.
   await hidden.getByRole("checkbox").uncheck();
   await expect(selection(page).getByTestId("handoff-count")).toHaveText("1 issue · none outside the current filter");
-  await selection(page).getByRole("button", { name: "Create 1 Linear issue →" }).click();
+  await selection(page).getByRole("button", { name: "Review 1 draft →" }).click();
   await expect(drafts(page).getByRole("button", { name: "Confirm & create 1 Linear issue" })).toBeVisible();
   expect((await draftRows()).map((row) => row.title)).toEqual([BLOCKED]);
   await drafts(page).getByRole("button", { name: "Confirm & create 1 Linear issue" }).click();
@@ -516,8 +562,13 @@ test("a work item the board's filter hides is named and marked before any draft,
 
   // The hidden item is exactly where the owner left it: staged, undrafted, unlinked.
   await page.goto("/kanban");
-  await expect(item(page, missed)).toHaveAttribute("data-draft", "true");
+  await expect(item(page, missed).getByTestId("create-issue")).toHaveCount(1);
   await expect(lane(page, "To do").getByTestId("linear-mark")).toHaveCount(1);
+  await expect(page.getByTestId("review-button")).toBeHidden();
+  await expect(item(page, missed).getByTestId("work-item-origin")).toHaveCount(0);
+  await item(page, missed).getByTestId("create-issue").click();
+  await expect(selection(page).locator(`[data-key="${missed}"]`)).toContainText("New Linear issue · To do");
+  await selection(page).getByRole("button", { name: "Close" }).click();
   // The server drafts only what is submitted, and refuses what is not an eligible work item.
   const refused = await page.request.post("/api/kanban/handoff/drafts", { data: { items: [blocked, "report:ESQ-00000000"] } });
   expect(((await refused.json()) as { refused: unknown[] }).refused).toEqual([{ key: "report:ESQ-00000000", reason: "not_found" }]);
@@ -552,9 +603,8 @@ test("on a phone, three drafts with long titles each show a whole, tappable tab"
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/kanban");
-  await page.getByTestId("review-button").click();
-  await page.getByTestId("handoff-start").click();
-  await selection(page).getByRole("button", { name: "Create 3 Linear issues →" }).click();
+  await page.getByTestId("create-issues").click();
+  await selection(page).getByRole("button", { name: "Review 3 drafts →" }).click();
 
   const tabs = drafts(page).getByTestId("handoff-tab");
   await expect(tabs).toHaveCount(3);
@@ -612,8 +662,8 @@ test("a work item saved internally by a profile gets its Linear issue from its c
   await page.getByTestId("profiles-button").click();
   await page.getByTestId("profiles-menu").getByRole("button", { name: /Customer reach/ }).click();
   await page.getByTestId("review-button").click();
-  await page.getByTestId("review-changes").getByRole("button", { name: "Save 2 changes internally" }).click();
-  await expect(page.getByTestId("board-notice")).toContainText("2 changes saved in In Stride");
+  await page.getByTestId("review-changes").getByRole("button", { name: "Apply 2 changes" }).click();
+  await expect(page.getByTestId("board-notice")).toContainText("2 changes applied to the board");
   expect((await fakeLinearState(page)).calls).toEqual([]);
   await page.reload();
 
@@ -646,7 +696,7 @@ test("a work item saved internally by a profile gets its Linear issue from its c
   await toDo.getByTestId("create-issue").click();
   await expect(selection(page).locator("[data-key]")).toHaveCount(1);
   await expect(selection(page).locator(`[data-key="${key}"]`)).toContainText("New Linear issue · To do");
-  await selection(page).getByRole("button", { name: "Create 1 Linear issue →" }).click();
+  await selection(page).getByRole("button", { name: "Review 1 draft →" }).click();
   await expect(drafts(page).getByRole("button", { name: "Confirm & create 1 Linear issue" })).toBeVisible();
   expect(await fakeLinearState(page)).toEqual({ issues: [], received: [], calls: [] });
   expect(await rows()).toEqual(before);
@@ -667,7 +717,7 @@ test("a work item saved internally by a profile gets its Linear issue from its c
   await expect(toDo.getByTestId("create-issue")).toHaveCount(0);
   await expect(lane(page, "Backlog").getByTestId("create-issue")).toHaveCount(1);
   await expect(page.getByTestId("create-issue")).toHaveCount(1);
-  await expect(page.getByTestId("create-issues")).toHaveText("Create Linear issues… (1)");
+  await expect(page.getByTestId("create-issues")).toHaveText("Create Linear issue…");
 
   // Repeating the request for the linked item creates nothing.
   const again = await page.request.post("/api/kanban/handoff/drafts", { data: { items: [key] } });
@@ -688,10 +738,10 @@ test("a work item saved internally by a profile gets its Linear issue from its c
   await expect(page.getByTestId("kanban")).toBeVisible();
   await expect(lane(page, "To do").getByTestId("linear-mark")).toHaveCount(1);
   await expect(page.getByTestId("create-issue")).toHaveCount(1);
-  await expect(page.getByTestId("create-issues")).toHaveText("Create Linear issues… (1)");
+  await expect(page.getByTestId("create-issues")).toHaveText("Create Linear issue…");
   // And creates the remaining issue from its card. Linear holds two issues, one per work item.
   await lane(page, "Backlog").getByTestId("create-issue").click();
-  await selection(page).getByRole("button", { name: "Create 1 Linear issue →" }).click();
+  await selection(page).getByRole("button", { name: "Review 1 draft →" }).click();
   await drafts(page).getByRole("button", { name: "Confirm & create 1 Linear issue" }).click();
   await expect(drafts(page).getByTestId("handoff-confirmation")).toHaveText("1 Linear issue linked");
   await drafts(page).getByRole("button", { name: "Done" }).click();
@@ -703,4 +753,86 @@ test("a work item saved internally by a profile gets its Linear issue from its c
   expect(
     await queryDatabase("select status, count(*)::int as n from linear_drafts group by status"),
   ).toEqual([{ status: "linked", n: 2 }]);
+});
+
+test("Linear issue properties survive Close and reach Linear only on confirmation", async ({ page }) => {
+  await resetBoard();
+  await enterEsquire(page);
+  await scriptLinear(page, { reset: true });
+  await actAs(page, "Product owner");
+  const key = `report:${MISSED.reference}`;
+  expect((await page.request.post("/api/kanban/placements", { data: { item: key, lane: "to_do" } })).status()).toBe(200);
+  await page.goto("/kanban");
+
+  const dialog = drafts(page);
+  const field = (name: string) => dialog.getByRole("combobox", { name, exact: true });
+  const select = (name: string, label: string) => field(name).selectOption({ label });
+  const advanced = dialog.getByText("Scheduling, estimates, relations and subscribers");
+  const open = async () => {
+    await item(page, key).getByTestId("create-issue").click();
+    await selection(page).getByRole("button", { name: "Review 1 draft →" }).click();
+    await expect(field("Assignee")).toBeEnabled();
+  };
+  await open();
+  await expect(dialog).not.toContainText("Creates 1 Linear issue in Linear");
+  await expect(dialog).not.toContainText("Until then drafts are saved");
+  await expect(field("Team")).toHaveValue("Core");
+  await expect(field("Team")).toBeDisabled();
+  await select("Assignee", "Alex Morgan");
+  await dialog.getByText("Choose labels").click();
+  await dialog.getByRole("checkbox", { name: "Bug" }).check();
+  await dialog.getByRole("checkbox", { name: "Improvement" }).check();
+  await dialog.getByText("Bug, Improvement").click();
+  await expect(field("Estimate")).toBeHidden();
+  await advanced.click();
+  await select("Cycle", "Cycle 12");
+  await expect(field("Status")).toHaveValue("to_do");
+  await select("Status", "Backlog");
+  await expect(field("Cycle")).toHaveValue("");
+  await select("Cycle", "Cycle 12");
+  await expect(field("Status")).toHaveValue("to_do");
+  await select("Estimate", "5");
+  await dialog.getByLabel("Due date").fill("2030-02-14");
+  await select("Milestone", "Beta");
+  await select("Project", "No project");
+  await expect(field("Milestone")).toBeDisabled();
+  await expect(field("Milestone")).toHaveValue("");
+  await select("Project", "in-stride-feedback");
+  await select("Milestone", "Launch");
+  await select("Parent issue", "CORE-139 Improve onboarding");
+  await select("Relation", "Blocked by");
+  await select("Related issue", "CORE-140 Review feedback");
+  await dialog.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+  await expect(dialog.getByRole("button", { name: "Close", exact: true })).toBeInViewport({ ratio: 1 });
+  await dialog.getByText("Choose subscribers").click();
+  await dialog.getByRole("checkbox", { name: "Sam Rivera" }).check();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect((await fakeLinearState(page)).received).toEqual([]);
+
+  await page.reload();
+  await open();
+  await expect(field("Assignee").locator("option:checked")).toHaveText("Alex Morgan");
+  await expect(dialog.getByText("Bug, Improvement")).toBeVisible();
+  await advanced.click();
+  await expect(field("Milestone").locator("option:checked")).toHaveText("Launch");
+  await expect(field("Estimate")).toHaveValue("5");
+  await expect(dialog.getByLabel("Due date")).toHaveValue("2030-02-14");
+  await expect(dialog.locator("summary").filter({ hasText: "Sam Rivera" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Confirm & create 1 Linear issue" }).click();
+  await expect(dialog.getByTestId("handoff-confirmation")).toHaveText("1 Linear issue linked");
+  expect((await fakeLinearState(page)).received).toMatchObject([{
+    fields: {
+      assigneeId: "10000000-0000-4000-8000-000000000001",
+      labelIds: ["20000000-0000-4000-8000-000000000001", "20000000-0000-4000-8000-000000000003"],
+      cycleId: "30000000-0000-4000-8000-000000000001",
+      estimate: 5,
+      dueDate: "2030-02-14",
+      projectMilestoneId: "40000000-0000-4000-8000-000000000002",
+      parentId: "50000000-0000-4000-8000-000000000001",
+      relation: "blocked_by",
+      relatedId: "50000000-0000-4000-8000-000000000002",
+      subscriberIds: ["10000000-0000-4000-8000-000000000002"],
+    },
+  }]);
 });

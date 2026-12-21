@@ -1,3 +1,4 @@
+import type { LinearFields } from "./fields";
 // Server only. Staff draft issues, confirm creation and follow their status.
 // The caller checks the staff role before opening the database.
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
@@ -46,6 +47,7 @@ export interface DraftView {
   title: string;
   description: string;
   priority: LinearPriority;
+  fields?: LinearFields;
   /**
    * `draft`: never sent. `rejected`: Linear refused, nothing was created.
    * `unconfirmed`: the attempt may have reached Linear; whether an issue
@@ -72,6 +74,7 @@ export interface DraftEdit {
   title: string;
   description: string;
   priority: LinearPriority;
+  fields?: LinearFields;
   plannedLane?: PlannedLane;
 }
 
@@ -119,9 +122,10 @@ function view(row: DraftRow, item: WorkItem | undefined): DraftView {
     title: draft.title,
     description: draft.description,
     priority: priorityOf(draft.priority),
+    fields: draft.fields,
     status: draft.status,
     plannedLane: item && draft.status !== "linked" && isPlanned(item.lane) ? item.lane : null,
-    error: draft.status === "rejected" || draft.status === "unconfirmed" ? draft.lastError : null,
+    error: draft.status === "draft" ? null : draft.lastError,
     unapplied:
       draft.status === "linked" && draft.unappliedTitle !== null
         ? {
@@ -248,6 +252,7 @@ async function applyEdit(db: Db, row: DraftRow, edit: DraftEdit, personaId: stri
       title: edit.title,
       description: edit.description,
       priority: edit.priority,
+      fields: edit.fields,
       updatedAt: sql`now()`,
     })
     .where(sql`${linearDrafts.id} = ${edit.id} and ${linearDrafts.status} <> 'linked'`);
@@ -330,7 +335,9 @@ async function link(
     .update(linearDrafts)
     .set({
       status: "linked",
-      lastError: null,
+      lastError: issue.relationUnconfirmed || edit?.fields?.relatedId
+        ? "Issue created. Check the relationship in Linear before adding it again."
+        : null,
       title: issue.title,
       description: issue.description,
       priority: issue.priority,
@@ -386,6 +393,7 @@ async function confirmOne(
       }
       if (existing) {
         const staged = (await ownerItems(db)).get(key);
+        if (row.draft.fields.relatedId) existing = { ...existing, relationUnconfirmed: true };
         await link(db, edit.id, key, existing, staged && isPlanned(staged.lane) ? staged.lane : null, edit);
         return;
       }
@@ -411,12 +419,14 @@ async function confirmOne(
       .where(eq(linearDrafts.id, edit.id));
     let issue: LinearIssue;
     try {
+      const fields = edit.fields ?? row.draft.fields;
       issue = await linear.createIssue({
         id: edit.id,
         title: edit.title,
         description: edit.description,
         priority: edit.priority,
         status: planned,
+        ...(Object.keys(fields).length > 0 ? { fields } : {}),
       });
     } catch (error) {
       if (error instanceof LinearRejectedError) {

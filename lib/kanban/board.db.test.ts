@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { inArray, like } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connect, type DbHandle } from "@/lib/db/client";
-import { feedbackGroups, reports, type Report } from "@/lib/db/schema";
+import { feedbackGroups, reports, workItemPlacements, type Report } from "@/lib/db/schema";
 import { demoAttorneys } from "@/lib/demo/data.mjs";
 import { placeReport } from "@/lib/groups/store";
 import { saveRating, setComment } from "@/lib/reports/store";
@@ -254,39 +254,28 @@ describe("placing work items (real Postgres)", () => {
     expect((await board("triager")).get(key)).toMatchObject({ lane: "needs_decision", draft: false });
   });
 
-  it("shows a placement nobody has confirmed as a draft to both staff roles, over the saved lane", async () => {
+  it("saves manual moves immediately for both staff roles, including a move out of Declined", async () => {
     const key = await loneItem("Plan me.");
-    expect(await place(key, "to_do")).toEqual({ status: "ok" });
-
-    for (const viewer of ["product_owner", "triager"] as const) {
-      expect((await board(viewer)).get(key)).toMatchObject({
-        lane: "to_do",
-        draft: true,
-        savedLane: "needs_decision",
-      });
+    for (const lane of ["to_do", "not_now", "backlog"] as const) {
+      expect(await place(key, lane)).toEqual({ status: "ok" });
+      for (const viewer of ["product_owner", "triager"] as const) {
+        expect((await board(viewer)).get(key)).toMatchObject({ lane, savedLane: lane, draft: false });
+      }
     }
-
-    // Once confirmed, it is a saved decision.
-    expect(await confirmDraftPlacements(handle.db, [key])).toBe(1);
-    expect((await board("triager")).get(key)).toMatchObject({ lane: "to_do", draft: false });
-    expect((await board("product_owner")).get(key)).toMatchObject({ lane: "to_do", draft: false });
     expect(await confirmDraftPlacements(handle.db, [key])).toBe(0);
+    await discardDraftPlacements(handle.db);
+    expect((await board("product_owner")).get(key)).toMatchObject({ lane: "backlog", draft: false });
   });
 
-  it("keeps the saved lane under a draft move out of Declined, and restores it when drafts are discarded", async () => {
-    const held = await loneItem("Held, then drafted.");
-    const fresh = await loneItem("Drafted only.");
-    await place(held, "not_now");
-    await place(held, "backlog");
-    await place(fresh, "backlog");
-
-    expect((await board("product_owner")).get(held)).toMatchObject({ lane: "backlog", draft: true, savedLane: "not_now" });
-    expect((await board("triager")).get(held)).toMatchObject({ lane: "backlog", draft: true, savedLane: "not_now" });
-
-    expect(await discardDraftPlacements(handle.db)).toBeGreaterThanOrEqual(2);
-    const after = await board("product_owner");
-    expect(after.get(held)).toMatchObject({ lane: "not_now", draft: false });
-    expect(after.get(fresh)).toMatchObject({ lane: "needs_decision", draft: false });
+  it("reads legacy manual drafts and replaces them with the next manual move", async () => {
+    const alone = await report("Previously staged.", attorneyAt(3));
+    const key = `report:${alone.reference}`;
+    await handle.db.insert(workItemPlacements).values({
+      reportId: alone.id, savedLane: "not_now", draftLane: "backlog", placedBy: OWNER,
+    });
+    expect((await board("triager")).get(key)).toMatchObject({ lane: "backlog", draft: true, savedLane: "not_now" });
+    expect(await place(key, "to_do")).toEqual({ status: "ok" });
+    expect((await board("product_owner")).get(key)).toMatchObject({ lane: "to_do", draft: false, savedLane: "to_do" });
   });
 
   it("lets delivery status set planned, in progress and completed on a placed item, after which the board cannot move it", async () => {

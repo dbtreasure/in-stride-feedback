@@ -2,7 +2,7 @@ import type { AccessDecision } from "@/lib/access/gate";
 import type { Classifier } from "@/lib/ai/classifier";
 import type { Db } from "@/lib/db/client";
 import { isConversationId } from "@/lib/reports/store";
-import { classifyLatestTurn } from "./store";
+import { classifyLatestTurn, openPromptForReply } from "./store";
 
 export interface PromptHandlerDeps {
   checkAccess: (request: Request) => AccessDecision;
@@ -54,16 +54,30 @@ export function createPromptHandler(deps: PromptHandlerDeps) {
       return errorResponse(400, "invalid_request", "A conversation is required.");
     }
 
+    const replyId =
+      typeof body === "object" && body !== null && "replyId" in body
+        ? body.replyId
+        : undefined;
+    if (replyId !== undefined && !isConversationId(replyId)) {
+      return errorResponse(400, "invalid_request", "The reply identifier is invalid.");
+    }
+
     try {
-      const { prompt } = await classifyLatestTurn(
-        deps.getDb(),
+      const db = deps.getDb();
+      const { prompt, outcome } = await classifyLatestTurn(
+        db,
         await deps.getClassifier(),
         conversationId,
+        replyId,
       );
       // The outcome and reason stay on the server; they are for staff.
+      if (!prompt && replyId && (outcome === "complaint" || outcome === "correction_begun")) {
+        const existingPrompt = await openPromptForReply(db, conversationId, replyId);
+        if (existingPrompt) return json(200, { prompt, existingPrompt });
+      }
       return json(200, { prompt });
     } catch (error) {
-      logError("[prompts] could not classify the latest turn", error);
+      logError("[prompts] could not classify the reply", error);
       return errorResponse(
         503,
         "unavailable",

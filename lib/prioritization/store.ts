@@ -1,8 +1,4 @@
-// Server only. Saving what the product owner reviewed: a previewed
-// prioritization profile's placements and order, and the draft placements made
-// by hand. A preview itself is never written anywhere (lib/prioritization/
-// profiles.ts computes it from the board), so there is nothing here to undo
-// when the owner looks at a profile and walks away.
+// Server only. Apply reviewed profile placements and their order.
 import { eq, sql } from "drizzle-orm";
 import type { Db } from "@/lib/db/client";
 import { workItemPlacements, workItemRankings } from "@/lib/db/schema";
@@ -34,8 +30,7 @@ export type SaveChangesResult =
  * in the profile's order): each proposed item is confirmed in its lane, for
  * every staff member to see, with its position. Items the owner placed by
  * hand, and items whose lane follows delivery status, are not touched by the
- * profile. Then every draft placement the owner made by hand is confirmed
- * where it is. Nothing leaves the app: no issue is created anywhere.
+ * profile. The previous manual-only API can still confirm legacy drafts.
  */
 export async function saveChanges(
   db: Db,
@@ -54,6 +49,10 @@ export async function saveChanges(
       return expected?.item === proposal.key && expected.lane === proposal.lane;
     });
   if (!reviewed) return { status: "stale" };
+  if (input.profile === null) {
+    const saved = await confirmDraftPlacements(db, items.filter((item) => item.draft).map((item) => item.key));
+    return { status: "ok", saved };
+  }
   const pending = pendingChanges(items, proposals);
 
   await db.transaction(async (tx) => {
@@ -91,9 +90,5 @@ export async function saveChanges(
       });
     }
   });
-  await confirmDraftPlacements(
-    db,
-    items.filter((item) => item.draft).map((item) => item.key),
-  );
   return { status: "ok", saved: pending.length };
 }

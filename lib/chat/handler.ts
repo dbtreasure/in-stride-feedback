@@ -19,7 +19,7 @@ export interface Transcript {
     conversationId: string,
     message: { id: string; content: string },
   ): Promise<void>;
-  saveEsquireMessage(conversationId: string, content: string): Promise<void>;
+  saveEsquireMessage(conversationId: string, content: string, id: string): Promise<void>;
 }
 
 /** Scripted replies are sent in pieces so they read like a live reply. */
@@ -180,6 +180,8 @@ export function createChatHandler(deps: ChatHandlerDeps) {
       );
     }
 
+    // The browser uses this same id to ask about this reply even after a later turn.
+    const replyId = crypto.randomUUID();
     const encoder = new TextEncoder();
     const out = new ReadableStream<Uint8Array>({
       async start(controller) {
@@ -196,7 +198,7 @@ export function createChatHandler(deps: ChatHandlerDeps) {
           if (conversationId && reply.trim()) {
             const id = conversationId;
             await store("Esquire's reply", () =>
-              deps.transcript?.saveEsquireMessage(id, reply),
+              deps.transcript?.saveEsquireMessage(id, reply, replyId),
             );
           }
           controller.close();
@@ -215,6 +217,7 @@ export function createChatHandler(deps: ChatHandlerDeps) {
         "Content-Type": "text/plain; charset=utf-8",
         "Cache-Control": "no-store, no-transform",
         "X-Accel-Buffering": "no",
+        "X-Reply-Id": replyId,
       },
     });
   };

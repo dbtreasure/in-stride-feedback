@@ -42,12 +42,14 @@ export function PromptCard({
   prompt,
   conversationId,
   cardRef,
+  onRate,
   onSettled,
 }: {
   prompt: PromptView;
   conversationId: string;
   /** The card's element, for a caller that scrolls it into view. */
   cardRef?: Ref<HTMLElement>;
+  onRate?: () => void;
   /** Called once the prompt is answered with a rating, or dismissed. */
   onSettled?: () => void;
 }) {
@@ -71,6 +73,7 @@ export function PromptCard({
 
   async function rate(rating: ReportRating) {
     if (inFlight.current) return;
+    onRate?.();
     inFlight.current = true;
     setState({ name: "saving" });
     try {

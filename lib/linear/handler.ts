@@ -1,3 +1,4 @@
+import { linearFieldsSchema } from "./fields";
 import { z } from "zod";
 import { STAFF_ROLES, refusalFor, type Persona, type Visitor } from "@/lib/access/persona";
 import type { Db } from "@/lib/db/client";
@@ -30,6 +31,7 @@ const edit = z.object({
   title: z.string().trim().min(1).max(MAX_DRAFT_TITLE_CHARS),
   description: z.string().max(MAX_DRAFT_DESCRIPTION_CHARS),
   priority: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
+  fields: linearFieldsSchema.optional(),
   plannedLane: z.enum(["backlog", "to_do"]).optional(),
 });
 const editsBody = z.object({ drafts: z.array(edit).min(1).max(MAX_ITEMS) });
@@ -48,7 +50,7 @@ function refuse(status: number, code: string, message: string): Response {
  * Both staff roles can hand work to Linear. Check access before parsing a
  * request, opening the database or asking Linear.
  *
- * Only `confirm` reaches Linear. Preparing and saving drafts stay in In Stride.
+ * Only `confirm` writes to Linear. The options endpoint reads team metadata. Preparing and saving drafts stay in In Stride.
  */
 export function createHandoffHandlers(deps: HandoffHandlerDeps) {
   const logError = deps.logError ?? ((m, e) => console.error(m, e));
@@ -70,6 +72,18 @@ export function createHandoffHandlers(deps: HandoffHandlerDeps) {
   const linearInfo = () => ({ availability: deps.availability(), ...deps.destination() });
 
   return {
+    async options(request: Request): Promise<Response> {
+      return asStaff(request, async () => {
+        if (deps.availability() !== "available") return refuse(503, "linear_unavailable", "Linear is unavailable.");
+        try {
+          const linear = await deps.getLinear();
+          if (linear.getOptions) return json(200, { options: await linear.getOptions() });
+        } catch {
+          logError("[linear] could not load team options", new Error("Options unavailable"));
+        }
+        return refuse(503, "options_unavailable", "Could not load Linear options. Try again.");
+      });
+    },
     /**
      * The drafts for the given work items, made for any that had none. Body:
      * `{ items: <work item key>[] }`. Saved in In Stride only.

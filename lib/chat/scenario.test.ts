@@ -22,9 +22,9 @@ function setup(options: { apiKey?: string; failingStore?: boolean } = {}) {
       if (options.failingStore) throw new Error("database down");
       saved.push({ who: "attorney", conversationId, ...message });
     },
-    saveEsquireMessage: async (conversationId, content) => {
+    saveEsquireMessage: async (conversationId, content, id) => {
       if (options.failingStore) throw new Error("database down");
-      saved.push({ who: "esquire", conversationId, content });
+      saved.push({ who: "esquire", conversationId, content, id });
     },
   };
   const runAgent = vi.fn<ChatRunner>(async () => streamOf("Live ", "reply."));
@@ -55,7 +55,7 @@ describe("chat handler: stored turns and scenarios", () => {
     expect(runAgent).not.toHaveBeenCalled();
     expect(saved).toEqual([
       { who: "attorney", conversationId, id: messageId, content: turn?.attorney },
-      { who: "esquire", conversationId, content: turn?.esquire },
+      { who: "esquire", conversationId, id: response.headers.get("X-Reply-Id"), content: turn?.esquire },
     ]);
   });
 
@@ -92,7 +92,7 @@ describe("chat handler: stored turns and scenarios", () => {
     expect(await response.text()).toBe("Live reply.");
     expect(saved).toEqual([
       { who: "attorney", conversationId, id, content: "Latest question" },
-      { who: "esquire", conversationId, content: "Live reply." },
+      { who: "esquire", conversationId, id: response.headers.get("X-Reply-Id"), content: "Live reply." },
     ]);
   });
 

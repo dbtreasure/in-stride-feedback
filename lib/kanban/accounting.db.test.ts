@@ -24,7 +24,7 @@ import { ingestInboundEmail } from "@/lib/inbound/ingest";
 import { PROPOSE_GROUP_JOB } from "@/lib/jobs/kinds";
 import { runDueJobs, type JobHandlers } from "@/lib/jobs/runner";
 import { saveRating, setComment } from "@/lib/reports/store";
-import { confirmDraftPlacements, listWorkItems, placeWorkItem, setDeliveryLane } from "./store";
+import { listWorkItems, placeWorkItem, setDeliveryLane } from "./store";
 import type { WorkItem } from "./view";
 
 let handle: DbHandle;
@@ -342,17 +342,16 @@ describe("every report is accounted for once (real Postgres, AI fake: not eviden
     for (const report of three) expect(state.cardOf(report.reference)).toEqual(["group"]);
   });
 
-  it("in every lane, a draft included: the reports stay distinct and both staff roles are given the same board", async () => {
+  it("in every lane: the reports stay distinct and both staff roles are given the same board", async () => {
     const start = await account();
     const key = (title: string) => start.owner.find((item) => item.title === title)?.key as string;
     const alone = start.owner.find((item) => item.reports[0]?.reference === HELD)?.key as string;
     const place = (item: string, lane: "not_now" | "backlog" | "to_do") =>
       placeWorkItem(handle.db, { key: item, lane, personaId: "product_owner" });
     try {
-      // Declined, a confirmed plan moved on by delivery to Done, and a draft nobody has confirmed.
+      // Declined, a confirmed plan moved on by delivery to Done, and an item in To do.
       expect(await place(key(HEADINGS), "not_now")).toEqual({ status: "ok" });
       expect(await place(key(BLOCKED), "backlog")).toEqual({ status: "ok" });
-      expect(await confirmDraftPlacements(handle.db, [key(BLOCKED)])).toBe(1);
       expect(await setDeliveryLane(handle.db, { key: key(BLOCKED), lane: "completed" })).toEqual({ status: "ok" });
       expect(await place(alone, "to_do")).toEqual({ status: "ok" });
 
@@ -369,7 +368,7 @@ describe("every report is accounted for once (real Postgres, AI fake: not eviden
         [HEADINGS]: "not_now",
         [BLOCKED]: "completed",
         [EMAILED]: "needs_decision",
-        "held report": "to_do (draft)",
+        "held report": "to_do",
       });
       expect(lanes(state.triager)).toEqual(lanes(state.owner));
       // All eleven Word reports are still there once each, whichever lane their item is in.

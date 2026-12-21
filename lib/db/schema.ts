@@ -1,3 +1,4 @@
+import type { LinearFields } from "../linear/fields";
 import { sql } from "drizzle-orm";
 import {
   type AnyPgColumn,
@@ -877,6 +878,7 @@ export const linearDrafts = pgTable(
     description: text("description").notNull(),
     /** Linear's scale: 0 none, 1 urgent, 2 high, 3 medium, 4 low. */
     priority: integer("priority").notNull().default(0),
+    fields: jsonb("fields").$type<LinearFields>().notNull().default({}),
     status: linearDraftStatus("status").notNull().default("draft"),
     /** The owner's later edits that Linear does not hold. All null unless such edits exist. */
     unappliedTitle: text("unapplied_title"),

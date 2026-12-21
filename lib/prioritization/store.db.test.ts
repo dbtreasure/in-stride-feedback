@@ -4,14 +4,14 @@
 // firms, and one report of skipped files from the trial firm. Removes only the
 // reports and groups it made.
 import { randomUUID } from "node:crypto";
-import { inArray, like } from "drizzle-orm";
+import { eq, inArray, like } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { connect, type DbHandle } from "@/lib/db/client";
 import { feedbackGroups, reports, workItemPlacements, workItemRankings } from "@/lib/db/schema";
 import { demoAttorneys } from "@/lib/demo/data.mjs";
 import { WORD_REPORTS } from "@/lib/demo/word-reports.mjs";
 import { placeReport } from "@/lib/groups/store";
-import { confirmDraftPlacements, discardDraftPlacements, listWorkItems, placeWorkItem, setDeliveryLane } from "@/lib/kanban/store";
+import { discardDraftPlacements, listWorkItems, placeWorkItem, setDeliveryLane } from "@/lib/kanban/store";
 import type { WorkItem } from "@/lib/kanban/view";
 import { saveRating } from "@/lib/reports/store";
 import { addInternalUpvote, escalate } from "@/lib/triage/internal";
@@ -29,6 +29,7 @@ let headings: string;
 let blocked: string;
 let skipped: string;
 let skippedReference: string;
+let skippedId: string;
 
 async function report(attorneyId: string): Promise<{ id: string; reference: string }> {
   const { report: saved } = await saveRating(handle.db, {
@@ -93,6 +94,7 @@ beforeAll(async () => {
   await placeReport(handle.db, { reference: alone.reference, placement: { kind: "stand_alone" }, personaId: TRIAGER });
   skipped = `report:${alone.reference}`;
   skippedReference = alone.reference;
+  skippedId = alone.id;
 });
 
 beforeEach(async () => {
@@ -152,16 +154,16 @@ describe("prioritization profiles on the board (real Postgres)", () => {
   });
 
   it("a move by hand survives switching profiles, before and after saving", async () => {
-    // The owner moves the skipped-files investigation to To do by hand: a draft.
+    // The owner moves the skipped-files investigation to To do by hand.
     expect(await placeWorkItem(handle.db, { key: skipped, lane: "to_do", personaId: OWNER })).toEqual({ status: "ok" });
     for (const profile of ["reach", "revenue", "reach"] as const) {
       const items = await board();
       expect(previewProfile(items, profile).map((proposal) => proposal.key)).not.toContain(skipped);
-      expect(find(items, skipped)).toMatchObject({ lane: "to_do", draft: true, ranking: null });
+      expect(find(items, skipped)).toMatchObject({ lane: "to_do", draft: false, ranking: null });
     }
 
-    // Saving Revenue confirms the hand placement as it is and ranks only the other two.
-    expect(await apply("revenue")).toEqual({ status: "ok", saved: 3 });
+    // Applying Revenue changes only the other two.
+    expect(await apply("revenue")).toEqual({ status: "ok", saved: 2 });
     let items = await board(TRIAGER);
     expect(find(items, skipped)).toMatchObject({ lane: "to_do", draft: false, ranking: null });
     expect(find(items, blocked)).toMatchObject({ lane: "to_do", ranking: { profile: "revenue", position: 1 } });
@@ -192,8 +194,8 @@ describe("prioritization profiles on the board (real Postgres)", () => {
     expect(find(items, blocked)).toMatchObject({ lane: "to_do", ranking: { profile: "reach", position: 1 } });
   });
 
-  it("saves the owner's drafts alone when no profile is previewed", async () => {
-    await placeWorkItem(handle.db, { key: skipped, lane: "to_do", personaId: OWNER });
+  it("still accepts legacy manual-only confirmation requests", async () => {
+    await handle.db.insert(workItemPlacements).values({ reportId: skippedId, draftLane: "to_do", placedBy: OWNER });
     expect(await apply(null)).toEqual({ status: "ok", saved: 1 });
     const items = await board(TRIAGER);
     expect(find(items, skipped)).toMatchObject({ lane: "to_do", draft: false });
@@ -222,13 +224,13 @@ describe("prioritization profiles on the board (real Postgres)", () => {
     expect(previewProfile(items, "revenue").map((proposal) => proposal.key)).toEqual([blocked, headings, skipped]);
   });
 
-  it("a manual move that is staged and then discarded leaves the saved lane, the ranking and the next preview as they were", async () => {
+  it("discarding a legacy draft still restores its previous ranking and lane", async () => {
     await apply("reach");
     const before = await stored();
     const saved = await board(TRIAGER);
 
-    // The owner stages moving the third-ranked item to To do by hand.
-    expect(await placeWorkItem(handle.db, { key: skipped, lane: "to_do", personaId: OWNER })).toEqual({ status: "ok" });
+    // Reproduce a manual placement from an older version.
+    await handle.db.update(workItemPlacements).set({ draftLane: "to_do" }).where(eq(workItemPlacements.reportId, skippedId));
     // The ranking row is still there; the owner sees a hand draft that previews leave alone.
     expect((await stored()).rankings).toEqual(before.rankings);
     let items = await board();
@@ -256,10 +258,10 @@ describe("prioritization profiles on the board (real Postgres)", () => {
     ]);
   });
 
-  it("a manual move that is confirmed sticks: the ranking goes and later previews skip the item", async () => {
+  it("a manual move clears the ranking immediately and later previews skip the item", async () => {
     await apply("reach");
     await placeWorkItem(handle.db, { key: skipped, lane: "to_do", personaId: OWNER });
-    expect(await confirmDraftPlacements(handle.db, [skipped])).toBe(1);
+    expect(await discardDraftPlacements(handle.db)).toBe(0);
     let items = await board(TRIAGER);
     expect(find(items, skipped)).toMatchObject({ lane: "to_do", savedLane: "to_do", draft: false, ranking: null });
     expect((await stored()).rankings.map((row) => row.position).sort()).toEqual([1, 2]);
@@ -268,13 +270,13 @@ describe("prioritization profiles on the board (real Postgres)", () => {
     items = await board(TRIAGER);
     expect(find(items, skipped)).toMatchObject({ lane: "to_do", ranking: null });
 
-    // Confirmed through Review changes with a profile, the same holds.
+    // Applying another profile also preserves an override on the second item.
     await handle.db.delete(workItemRankings);
     await handle.db.delete(workItemPlacements);
     await apply("reach");
     await placeWorkItem(handle.db, { key: blocked, lane: "to_do", personaId: OWNER });
-    // The draft, and the third item's new position behind it.
-    expect(await apply("revenue")).toEqual({ status: "ok", saved: 2 });
+    // Only the third item changes position.
+    expect(await apply("revenue")).toEqual({ status: "ok", saved: 1 });
     items = await board(TRIAGER);
     expect(find(items, blocked)).toMatchObject({ lane: "to_do", draft: false, ranking: null });
     expect(find(items, headings)).toMatchObject({ lane: "to_do", ranking: { profile: "revenue", position: 1 } });
@@ -291,10 +293,12 @@ describe("prioritization profiles on the board (real Postgres)", () => {
     expect((await stored()).rankings.map((row) => row.position)).toEqual([1]);
   });
 
-  it("discarding a draft on an item no profile ever placed puts it back in Needs decision", async () => {
-    await placeWorkItem(handle.db, { key: skipped, lane: "to_do", personaId: OWNER });
+  it("applying a profile leaves legacy drafts untouched and outside the review count", async () => {
+    await handle.db.insert(workItemPlacements).values({ reportId: skippedId, draftLane: "to_do", placedBy: OWNER });
+    expect(await apply("reach")).toEqual({ status: "ok", saved: 2 });
+    expect(find(await board(), skipped)).toMatchObject({ lane: "to_do", draft: true });
     expect(await discardDraftPlacements(handle.db)).toBe(1);
     expect(find(await board(), skipped)).toMatchObject({ lane: "needs_decision", draft: false, ranking: null });
-    expect(await stored()).toEqual({ placements: [], rankings: [] });
+    expect((await stored()).rankings).toHaveLength(2);
   });
 });

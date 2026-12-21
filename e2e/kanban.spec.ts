@@ -357,7 +357,7 @@ test("an AI flag and confirmed urgency look different, and staff put a card in U
   ).toEqual([]);
 });
 
-test("either staff role declines, drafts and discards on the board; delivery lanes cannot be moved; both roles see the same", async ({
+test("either staff role places cards immediately on the board; delivery lanes cannot be moved; both roles see the same", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -381,21 +381,24 @@ test("either staff role declines, drafts and discards on the board; delivery lan
   await move(page, blocked, "Declined");
   await expect(lane(page, "Declined").locator(`[data-key="${blocked}"]`)).toBeVisible();
 
-  // Dragging to To do stages a draft: marked as not confirmed, with the saved lane unchanged.
+  // Dragging to To do saves the placement and offers a Linear issue immediately.
   // On a window wide enough to show both columns at once: a board that scrolls sideways between
   // pressing the card and moving it would put another card under the pointer.
   await page.setViewportSize({ width: 2000, height: 1000 });
   await expect(lane(page, "To do")).toBeInViewport({ ratio: 1 });
   await expect(item(page, headings)).toBeInViewport({ ratio: 1 });
   await item(page, headings).dragTo(lane(page, "To do"));
-  await expect(lane(page, "To do").locator(`[data-key="${headings}"]`)).toHaveAttribute("data-draft", "true");
-  await expect(item(page, headings).getByTestId("work-item-origin")).toHaveText("Draft · To do · Not confirmed");
-  await expect(page.getByTestId("review-button")).toHaveText("Review changes (1)");
-  expect((await apiBoard(page)).find((entry) => entry.key === headings)).toMatchObject({ lane: "to_do", draft: true });
+  await expect(lane(page, "To do").locator(`[data-key="${headings}"]`).getByTestId("create-issue")).toBeVisible();
+  await expect(item(page, headings).getByTestId("work-item-origin")).toHaveCount(0);
+  await expect(page.getByTestId("review-button")).toBeHidden();
+  await expect(page.getByTestId("create-issues")).toHaveText("Create Linear issue…");
+  expect((await apiBoard(page)).find((entry) => entry.key === headings)).toMatchObject({
+    lane: "to_do", savedLane: "to_do", draft: false,
+  });
 
   // A report nobody has triaged is staged the same way.
   await move(page, missed, "Backlog");
-  await expect(lane(page, "Backlog").locator(`[data-key="${missed}"]`)).toHaveAttribute("data-draft", "true");
+  await expect(lane(page, "Backlog").locator(`[data-key="${missed}"]`).getByTestId("create-issue")).toBeVisible();
 
   // Two items moved on by delivery status (as a linked Linear issue does): In progress and Done.
   for (const key of [delivering, delivered]) {
@@ -421,20 +424,18 @@ test("either staff role declines, drafts and discards on the board; delivery lan
   ).toBe(409);
   await expect(page.getByTestId("board-summary")).toHaveText("5 items · 14 reports");
 
-  // The product owner is given the same board, drafts included, and can discard them.
+  // Both roles see the same saved placements and can start the Linear handoff.
   const triagers = await apiBoard(page);
   await actAs(page, "Product owner");
   await openBoard(page);
   const owners = await apiBoard(page);
   const comparable = (items: readonly ApiItem[]) => items.map(({ key, lane: at, draft }) => ({ key, lane: at, draft }));
   expect(comparable(owners)).toEqual(comparable(triagers));
-  await expect(lane(page, "To do").locator(`[data-key="${headings}"]`)).toHaveAttribute("data-draft", "true");
-  await expect(lane(page, "Backlog").locator(`[data-key="${missed}"]`)).toHaveAttribute("data-draft", "true");
-  await page.getByRole("button", { name: "Discard drafts" }).click();
-  await expect(lane(page, "Needs decision").locator(`[data-key="${headings}"]`)).toBeVisible();
-  await expect(lane(page, "Needs decision").locator(`[data-key="${missed}"]`)).toBeVisible();
-  await expect(page.locator("[data-draft]")).toHaveCount(0);
-  // What was saved is untouched by discarding drafts.
+  await expect(lane(page, "To do").locator(`[data-key="${headings}"]`).getByTestId("create-issue")).toBeVisible();
+  await expect(lane(page, "Backlog").locator(`[data-key="${missed}"]`).getByTestId("create-issue")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Discard drafts" })).toHaveCount(0);
+  await expect(page.getByTestId("create-issues")).toHaveText("Create Linear issues… (2)");
+  await expect(page.getByTestId("review-button")).toBeHidden();
   await expect(lane(page, "Declined").locator(`[data-key="${blocked}"]`)).toBeVisible();
   await expect(lane(page, "In progress").locator(`[data-key="${delivering}"]`)).toBeVisible();
   await expect(lane(page, "Done").locator(`[data-key="${delivered}"]`)).toBeVisible();

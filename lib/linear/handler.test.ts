@@ -39,6 +39,7 @@ function routesFor(visitor: Visitor) {
     routes,
     request,
     all: () => [
+      routes.options(new Request("http://localhost/api/kanban/handoff/options")),
       routes.prepare(request("POST", { items: ["report:ESQ-0123ABCD"] })),
       routes.save(request("PUT", { drafts: [DRAFT] })),
       routes.confirm(request("POST", { drafts: [DRAFT] })),
@@ -72,6 +73,12 @@ describe("Linear handoff routes", () => {
     const bad = [
       { drafts: [{ ...DRAFT, title: "   " }] },
       { drafts: [{ ...DRAFT, priority: 5 }] },
+      ...[
+        { noProject: true, projectMilestoneId: DRAFT.id },
+        { relation: "blocks" }, { relatedId: DRAFT.id },
+        { dueDate: "2026-02-30" }, { estimate: -1 }, { teamId: DRAFT.id },
+        { subscriberIds: [DRAFT.id, DRAFT.id] }, { labelIds: ["not-an-id"] },
+      ].map((fields) => ({ drafts: [{ ...DRAFT, fields }] })),
       { drafts: [{ ...DRAFT, id: "not-an-id" }] },
       { drafts: [{ ...DRAFT, plannedLane: "in_progress" }] },
       { drafts: [] },
