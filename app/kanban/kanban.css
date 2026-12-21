@@ -847,3 +847,20 @@
     padding: 0 13px 12px;
   }
 }
+
+/* Urgent work in a preview or a review, counted where it is seen before scrolling. */
+.kb .kb-urgent-count {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--kb-warn);
+}
+
+.kb-winner > .kb-pill {
+  justify-self: start;
+}
+
+/* Rows brought into view stop above the sticky action bar, not under it. */
+.kb-dialog.kb-review {
+  scroll-padding-bottom: 72px;
+}

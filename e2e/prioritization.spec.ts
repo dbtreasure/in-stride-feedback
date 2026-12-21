@@ -274,8 +274,12 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
   await expect(summary.getByTestId("preview-first")).toContainText("8 distinct firms reported this.");
   await expect(summary.getByRole("listitem")).toHaveText([
     `${BLOCKED} · 2 distinct firms reported this.`,
-    `${MISSED_COMMENT} · 1 firm reported this.`,
+    `${MISSED_COMMENT} · 1 firm reported this. Urgent review`,
   ]);
+  // The urgent cue is in the ranked summary too, on its item and as a count near the top.
+  await expect(summary.getByTestId("preview-urgent")).toHaveCount(1);
+  await expect(summary.getByRole("listitem").nth(1).getByTestId("preview-urgent")).toHaveText("Urgent review");
+  await expect(summary.getByTestId("preview-urgent-count")).toHaveText("Urgent review 1 urgent in this preview");
   await expect(page.getByTestId("preview-scope")).toHaveCount(0);
   // A preview saves nothing.
   expect(await saved()).toEqual([{ placements: 1, rankings: 0 }]);
@@ -284,6 +288,7 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
   // winner's: the first-placed item is still the first thing on screen and in reading order.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(summary.getByTestId("preview-first")).toBeInViewport({ ratio: 1 });
+  await expect(summary.getByTestId("preview-urgent-count")).toBeInViewport({ ratio: 1 });
   const firstBox = await summary.getByTestId("preview-first").boundingBox();
   const cardTops = await page
     .getByTestId("work-item")
@@ -369,6 +374,7 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
   await expect(review(page).getByTestId("pending-change-urgent")).toHaveCount(1);
   await expect(review(page).getByTestId("review-scope")).toHaveText("3 items change");
   await expect(review(page).getByTestId("pending-change-outside")).toHaveCount(0);
+  await expect(review(page).getByTestId("review-urgent-count")).toHaveText("Urgent review 1 urgent among these");
   await expect(changes.nth(1)).toContainText(BLOCKED);
   await expect(changes.nth(1)).toContainText("Needs decision → To do · Revenue represented");
   await expect(changes.nth(1)).toContainText("1st by revenue: 2 firms represent $30,000 in monthly recurring revenue.");
@@ -380,6 +386,24 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
   await expect(review(page).getByTestId("review-actions").getByRole("button")).toHaveCount(1);
   expect(await saved()).toEqual([{ placements: 2, rankings: 0 }]);
   await capture(page, "review", false);
+
+  // On a short phone screen the urgent count is seen before scrolling, and the last
+  // change scrolls clear of the sticky action bar.
+  for (const [width, height] of [
+    [390, 844],
+    [390, 480],
+    [1280, 800],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await review(page).evaluate((element) => element.scrollTo(0, 0));
+    await expect(review(page).getByTestId("review-urgent-count")).toBeInViewport({ ratio: 1 });
+    await changes.nth(2).scrollIntoViewIfNeeded();
+    await review(page).evaluate((element) => element.scrollTo(0, element.scrollHeight));
+    const last = await changes.nth(2).boundingBox();
+    const bar = await review(page).locator(".kb-editbar").boundingBox();
+    expect(last && bar && last.y + last.height <= bar.y + 1).toBe(true);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
 
   // Back to the board keeps everything staged.
   await review(page).getByRole("button", { name: "Back to board" }).click();
@@ -438,6 +462,30 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
   await expect(page.getByTestId("board-notice")).toHaveText("Changes discarded. Nothing was saved.");
   expect(await keysIn(page, "To do")).toEqual([missed, blocked]);
   expect(await keysIn(page, "Backlog")).toEqual([headings]);
+  // The confirmation goes as soon as something else is staged: a preview, or a move by hand.
+  for (const [width, height] of [
+    [390, 844],
+    [1280, 800],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await profiles.click();
+    await reach.click();
+    await expect(page.getByTestId("board-notice")).toHaveCount(0);
+    await page.getByTestId("review-button").click();
+    await review(page).getByRole("button", { name: "Discard changes" }).click();
+    await expect(page.getByTestId("board-notice")).toHaveText("Changes discarded. Nothing was saved.");
+    // A move by hand clears it too. The item moved is the one already placed by hand.
+    await item(page, missed).click();
+    await page.getByTestId("report-dialog").getByLabel("Destination").selectOption({ label: "Backlog" });
+    await page.getByTestId("report-dialog").getByRole("button", { name: "Apply decision" }).click();
+    await expect(item(page, missed)).toHaveAttribute("data-draft", "true");
+    await expect(page.getByTestId("board-notice")).toHaveCount(0);
+    await page.getByRole("button", { name: "Discard drafts" }).click();
+    await expect(page.locator("[data-draft]")).toHaveCount(0);
+    await expect(page.getByTestId("board-notice")).toHaveText("Changes discarded. Nothing was saved.");
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  expect(await keysIn(page, "To do")).toEqual([missed, blocked]);
   expect(
     await queryDatabase("select profile, position from work_item_rankings order by position"),
   ).toEqual([
@@ -482,8 +530,21 @@ test("a preview on a filtered board says what it changes outside the filter, lis
   await expect(page.getByTestId("preview-first")).toContainText(HEADINGS);
   await expect(page.getByTestId("preview-first")).toContainText("8 distinct firms reported this.");
   await expect(page.getByTestId("preview-scope")).toHaveText(`${OUTSIDE}. Review changes lists them all.`);
-  await expect(page.getByTestId("board-summary")).toHaveText("0 awaiting a decision · 1 previewed, not saved");
-  await expect(page.getByTestId("review-button")).toHaveText("Review changes (3)");
+  // The line under the heading and the button count the same three changes, and say where they are.
+  for (const [width, height] of [
+    [390, 844],
+    [1280, 800],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(page.getByTestId("board-summary")).toHaveText(
+      "0 awaiting a decision · 3 to review, not saved · 1 shown, 2 outside the current filter",
+    );
+    await expect(page.getByTestId("review-button")).toHaveText("Review changes (3)");
+    // The hidden urgent report is flagged in the summary before any scrolling.
+    await expect(page.getByTestId("preview-urgent-count")).toHaveText("Urgent review 1 urgent in this preview");
+    await expect(page.getByTestId("preview-urgent-count")).toBeInViewport({ ratio: 1 });
+    await expect(page.getByTestId("preview-summary").getByRole("listitem").nth(1)).toContainText("Urgent review");
+  }
   expect(await saved()).toEqual([{ placements: 1, rankings: 0 }]);
   await capture(page, "filtered-reach");
 
