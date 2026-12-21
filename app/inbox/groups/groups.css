@@ -301,7 +301,13 @@
   }
 
   .gr-row-alone {
-    grid-template-columns: 44px minmax(0, 1fr) auto;
+    grid-template-columns: 44px minmax(0, 1fr);
+  }
+
+  .gr-row-alone > .gr-button {
+    grid-column: 2;
+    justify-self: start;
+    margin-bottom: 8px;
   }
 
   .gr-open {

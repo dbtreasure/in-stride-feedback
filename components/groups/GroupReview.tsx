@@ -203,7 +203,8 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
   }
 
   const allRows = [...review.groups.flatMap((group) => group.rows), ...review.standAlone];
-  const awaiting = review.groups.some((group) => group.rows.some((row) => row.state !== "member"));
+  // A held report is a decision already made; only AI's untouched proposals wait.
+  const awaiting = allRows.some((row) => row.state === "proposed");
   const openedRow = opened ? allRows.find((row) => row.reference === opened.reference) : undefined;
   const nothing = review.groups.length === 0 && review.standAlone.length === 0;
 
@@ -211,7 +212,11 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
     <div className="group-review" data-testid="group-review">
       <header>
         <p className="gr-cap" data-testid="group-review-state">
-          {awaiting ? "Suggested grouping · Awaiting approval" : "Feedback groups"}
+          {awaiting
+            ? "Suggested grouping · Awaiting approval"
+            : nothing
+              ? "Nothing to review yet"
+              : "Grouping reviewed"}
         </p>
         <h1>Feedback groups</h1>
         <p>Open a report to check the details. Uncheck it to review it separately.</p>
@@ -310,7 +315,7 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
                 <button
                   type="button"
                   className="gr-button gr-button-primary"
-                  disabled={busy}
+                  disabled={busy || (group.status === "approved" && held === open.length)}
                   aria-label={`${group.status === "approved" ? "Approve changes" : "Approve group"}: ${group.title}`}
                   onClick={() => void approve(group)}
                 >

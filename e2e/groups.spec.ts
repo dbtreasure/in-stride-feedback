@@ -44,6 +44,27 @@ async function membership(title: string) {
   );
 }
 
+/**
+ * Screenshots of the review at desktop and narrow widths, kept with the run's
+ * results for comparison with the approved design. Nothing may run off the
+ * side of the screen at either width.
+ */
+async function capture(page: Page, name: string): Promise<void> {
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const box = await page.getByTestId("group-review").boundingBox();
+    expect(box && box.x >= 0 && box.x + box.width <= width).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    // The review scrolls inside the page, so the window is made tall enough to show all of it.
+    const overflow = await page
+      .locator(".group-review-page")
+      .evaluate((main) => main.scrollHeight - main.clientHeight);
+    await page.setViewportSize({ width, height: 900 + Math.max(0, overflow) });
+    await page.screenshot({ path: `e2e/.results/group-screens/actual-${name}-${width}.png` });
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+}
+
 test.afterEach(async ({ page }) => {
   // Leave the fake proposing that every report stand alone, with no call held.
   await scriptGrouper(page, { release: true });
@@ -54,18 +75,18 @@ test("a triager holds one report back, approves each group, and every original s
 }) => {
   test.setTimeout(120_000);
   await enterEsquire(page);
-  await scriptGrouper(page, {
-    rules: [
-      {
-        commentIncludes: ["heading", "outline", "section titles", "navigation pane"],
-        step: { group: HEADINGS, reason: "Scripted: mentions lost headings.", duplicateOfSameFirm: true },
-      },
-      {
-        commentIncludes: ["never get the file", "download never starts"],
-        step: { group: BLOCKED, reason: "Scripted: the file never arrives." },
-      },
-    ],
-  });
+  const rules = [
+    {
+      commentIncludes: ["heading", "outline", "section titles", "navigation pane"],
+      step: { group: HEADINGS, reason: "Scripted: mentions lost headings.", duplicateOfSameFirm: true },
+    },
+    {
+      commentIncludes: ["never get the file", "download never starts"],
+      step: { group: BLOCKED, reason: "Scripted: the file never arrives." },
+    },
+  ];
+  // The first answer is held, so the review can be seen while AI is still working.
+  await scriptGrouper(page, { steps: [{ hold: true }], rules });
 
   // The missed-files report: sent by the attorney, about something else entirely.
   await page.getByRole("button", { name: "Feedback", exact: true }).click();
@@ -83,9 +104,17 @@ test("a triager holds one report back, approves each group, and every original s
   await expect(page.getByText("In Stride is for triage and product staff.")).toBeVisible();
   await expect(page.getByTestId("group-review")).toHaveCount(0);
 
-  await seedRawWordReports();
+  // While AI has not answered, the review says so and proposes nothing for the report.
   await actAs(page, "Triager");
   await page.goto("/inbox/groups");
+  await expect(page.getByTestId("group-review-waiting")).toContainText("AI is still working on 1 report.");
+  await expect(row(page, missedFiles)).toHaveCount(0);
+  await expect(page.locator(`[data-reference="${missedFiles}"]`)).toHaveCount(0);
+  await capture(page, "pending");
+  await scriptGrouper(page, { rules, release: true });
+
+  await seedRawWordReports();
+  await page.reload();
 
   // The real jobs run as the Inbox is used; the review fills in as they finish.
   const lost = group(page, HEADINGS);
@@ -120,6 +149,8 @@ test("a triager holds one report back, approves each group, and every original s
   // Bell & Reed's second report is flagged as a likely duplicate of its first.
   await expect(row(page, references[1] as string)).toContainText(`Likely duplicate of ${references[0]}`);
 
+  await capture(page, "before-approval");
+
   // The checkbox is its own control: unticking changes the counts and opens nothing.
   await lost.getByRole("checkbox", { name: `Include report ${HELD} from Hale Law` }).uncheck();
   await expect(page.getByTestId("report-overlay")).not.toBeVisible();
@@ -128,6 +159,8 @@ test("a triager holds one report back, approves each group, and every original s
     "1 held for individual review · All 9 originals preserved",
   );
   await expect(row(page, HELD)).toContainText("Held for review");
+
+  await capture(page, "one-held-back");
 
   // Every original opens over the review and closes back at its row, with the
   // unsaved exclusion and the scroll position as they were.
@@ -142,6 +175,15 @@ test("a triager holds one report back, approves each group, and every original s
     await expect(overlay.getByTestId("triage-card-reference")).toHaveText(report.reference);
     await expect(overlay.getByTestId("triage-card-comment")).toHaveText(report.comment);
     await expect(overlay.getByTestId("overlay-grouping")).toContainText("Proposed by AI: Scripted:");
+    if (report.reference === HELD) {
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        const box = await overlay.boundingBox();
+        expect(box && box.x >= 0 && box.x + box.width <= width).toBe(true);
+        await page.screenshot({ path: `e2e/.results/group-screens/actual-report-open-${width}.png` });
+      }
+      await page.setViewportSize({ width: 1280, height: 900 });
+    }
     // Close three ways in turn: the back link, Escape and the browser's Back.
     if (index % 3 === 0) await overlay.getByRole("button", { name: "← Feedback groups" }).click();
     else if (index % 3 === 1) await page.keyboard.press("Escape");
@@ -176,9 +218,12 @@ test("a triager holds one report back, approves each group, and every original s
   await expect(stuck.getByTestId("group-counts")).toHaveText("2 reports · 2 firms");
   expect(await membership(BLOCKED)).toEqual([{ reports: 2, firms: 2 }]);
 
+  await capture(page, "after-approval");
+
   // A report stands alone once the triager confirms it.
   await alone.getByRole("button", { name: `Confirm ${missedFiles} stands alone` }).click();
   await expect(alone).toHaveAttribute("data-state", "member");
+  await capture(page, "all-decided");
 
   // It is all saved: a reload shows the same groups, counts and held report,
   // and a held original still opens.
