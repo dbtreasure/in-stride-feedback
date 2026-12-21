@@ -1,7 +1,6 @@
 // Server only. The real email adapter: one HTTP call to Resend.
 //
-// UNVERIFIED against the live service: this has only ever run against a
-// stubbed fetch. What it assumes about Resend's API:
+// The automated tests stub fetch. The adapter relies on this Resend contract:
 //   - sending is `POST https://api.resend.com/emails` with a JSON body of
 //     `from`, `to` (a list), `subject`, `text` and `html`
 //   - the key goes in `Authorization: Bearer <key>`

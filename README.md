@@ -30,8 +30,9 @@ Then edit `.env.local`:
 | `RESEND_API_KEY` | server | for receipts and inbound email | Key for the email provider (Resend). Use a personal development key. Unset, sending a receipt fails and is retried, and a received email cannot be fetched. |
 | `LINEAR_API_KEY`, `LINEAR_TEAM_ID`, `LINEAR_PROJECT_ID` | server | to create Linear issues | The Linear credential and the ids (UUIDs) of the one team and project issues are created in. Use a personal key restricted to the demo team with explicit Read and Write permissions. Issue relations require Write. With any of the three missing or malformed, nothing is created: the drafts dialog says Linear is not set up and the board opens at the last status it knew. |
 | `LINEAR_TEAM_NAME`, `LINEAR_PROJECT_NAME` | server | no | How the app words that destination. Defaults: `Core`, `in-stride-feedback`. |
-| `RESEND_WEBHOOK_SECRET` | server | for delivery status | Signing secret of the Resend webhook (`whsec_...`). Unset, the webhook route refuses every request. |
+| `RESEND_WEBHOOK_SECRET` | server | for inbound email and delivery status | Signing secret of the Resend webhook (`whsec_...`). Unset, the webhook route refuses every request. |
 | `NEXT_PUBLIC_POSTHOG_KEY` | browser | no | PostHog project token. Unset disables analytics and the library is never downloaded. |
+| `NEXT_PUBLIC_POSTHOG_PROJECT_ID` | browser | no | Numeric project ID for replay links. If omitted, the app uses the project token. |
 | `NEXT_PUBLIC_POSTHOG_HOST` | browser | no | PostHog ingestion host. Defaults to `https://us.i.posthog.com`. |
 | `NEXT_PUBLIC_POSTHOG_SESSION_REPLAY` | browser | no | Session replay is off unless this is exactly `true`. |
 
@@ -43,8 +44,8 @@ npm run dev
 
 Open <http://localhost:3000>.
 
-Without `OPENAI_API_KEY` the app still starts: the page shows a setup notice
-and `POST /api/chat` answers `503` with code `missing_config`.
+Without `OPENAI_API_KEY`, the app still starts and the scripted scenarios
+work. Live research requests to `POST /api/chat` return `503 missing_config`.
 
 ## Database
 
@@ -93,9 +94,12 @@ TEST_DATABASE_NAME=in_stride_feedback_scratch_test npm run test:db
 
 Migrations are plain SQL files checked in under `drizzle/`. Nothing runs them or the seed automatically; a deployed database needs `npm run db:migrate` and then `npm run db:seed` run against it deliberately.
 
-What is persisted so far (`lib/reports/store.ts`, table `reports`): an Esquire rating becomes one report with a stable reference such as `ESQ-7K2M9QXD`. The client sends a submission key with the rating; retrying with the same key returns the same report and creates nothing. An optional comment added later is stored on that same report.
-
-The feedback form in Esquire (the Feedback button, top right) uses this: one click on a rating saves a report through `POST /api/reports`, and a reload reads it back through `GET /api/reports`. Both sit behind the access gate and answer only the attorney persona. Each new report is attributed to the acting attorney and the firm they are at. The comment has no page yet.
+An attorney can rate Esquire from a prompt or the Feedback form. Both use
+`POST /api/reports` to save a report with a stable reference such as
+`ESQ-7K2M9QXD`. Retrying the same submission key returns the same report.
+The form reads the saved rating through `GET /api/reports`. The attorney can
+add one comment through `POST /api/reports/comment`. All three operations
+require the access code and attorney persona.
 
 ### Automated browser checks
 
@@ -113,7 +117,9 @@ npx playwright install chromium
 
 ## Access gate
 
-The assistant spends a private key, so nothing reaches it without passing the gate in `lib/access/gate.ts`.
+The app checks visitor access in `lib/access/gate.ts`. The email webhook
+authenticates Resend separately using its signature. See
+[Deploying to Vercel](#deploying-to-vercel).
 
 | Situation | Result |
 | --- | --- |
@@ -121,7 +127,7 @@ The assistant spends a private key, so nothing reaches it without passing the ga
 | No code, `npm run dev` on your machine | Open. |
 | No code, or a code shorter than 16 characters, on Vercel or any production build (`npm run start`) | Locked for everyone: the page shows a locked notice and the API answers `503 access_locked`. |
 
-The chat endpoint checks access before it looks at the key or the request, so an anonymous caller gets `401 unauthorized` and can never trigger a model call. The cookie holds an HMAC of the code, not the code; changing the code signs everyone out.
+With a code configured, the chat endpoint refuses anonymous requests with `401 unauthorized` and non-attorney personas with `403 forbidden` before checking the model key or parsing the request. The cookie holds an HMAC of the code, not the code; changing the code signs everyone out.
 
 ### Demo bookmark
 
@@ -144,8 +150,8 @@ There is no sign-in. Past the access gate, a visitor acts as one of three seeded
 | Persona | Lands on | May use |
 | --- | --- | --- |
 | Attorney (Maya Chen, Northline Legal) | `/`, Esquire | The chat, ratings and the feedback form. Refused every In Stride page and route. |
-| Triager (Tomas Reyes) | `/inbox` | The In Stride Inbox (every report as it arrived) and the Kanban. |
-| Product owner (Ingrid Solberg) | `/kanban` | The same. The Kanban is a placeholder page for now. |
+| Triager (Tomas Reyes) | `/inbox` | Review reports in Inbox, approve groups, vote, place work on Kanban and send drafts to Linear. |
+| Product owner (Ingrid Solberg) | `/kanban` | The same staff actions, starting on Kanban. |
 
 Entering the access code makes the visitor the attorney. Staff personas, and a visitor with no persona, cannot use the Esquire chat page or send a report.
 
@@ -159,12 +165,21 @@ Analytics is optional and off unless `NEXT_PUBLIC_POSTHOG_KEY` is set. When on (
 - Chat text, typed input and assistant replies are never sent. Autocapture, heatmaps, dead-click and exception capture, surveys and network-payload recording are disabled, and a runtime guard drops any property that is not a number, boolean or short code.
 - Query strings and fragments are stripped from every URL before sending.
 - Session replay is off by default. If enabled, all text and all inputs are masked in the browser.
+- An Esquire rating can include the ID of a recording already in progress. The triage card builds a PostHog link from that ID and the configured project. If recording is blocked or unavailable, the rating still saves and the card shows a demo preview explaining that no recording is linked. Email reports have no browser session.
 
 ## Provider mode
 
 `PROVIDER_MODE` chooses the adapters for outside providers. Leave it unset for the real ones.
 
-`PROVIDER_MODE=fake` swaps in controllable stand-ins so the browser checks can run the actual app without a network. It is refused, with no fallback to either adapter, on any Vercel deployment and whenever `DATABASE_URL` is not a database on this machine. In fake mode only, `POST /api/test/providers` scripts what the next provider calls return (the classifier's outcomes; the tagging model's proposals, failures, and answers held until released; whether the email provider accepts or fails; whether Linear refuses an issue, times out after creating it, or is unavailable, and which status an issue has moved to) and reads back the emails the fake email provider accepted and the issues the fake Linear holds with every payload it was sent; everywhere else that route answers 404.
+`PROVIDER_MODE=fake` lets browser checks exercise the app offline. Live
+research is disabled even if a key is set. Use a scripted chat scenario.
+The app refuses fake mode on Vercel and whenever `DATABASE_URL` points
+outside this machine.
+
+Only in fake mode, `POST /api/test/providers` controls classification,
+tagging, grouping, email and Linear responses. It can simulate failures and
+return the emails and issues the fake providers accepted. In other modes
+that route returns `404`.
 
 ### Live checks
 
@@ -175,6 +190,19 @@ npm run test:live
 Opt-in, and never part of the other runs: this calls the real providers with the keys in `.env.local`. So far it covers the classifier only. It plays both scenarios and direct complaints through storage and the real classifier, prints each outcome and reason, and removes the conversations it created.
 
 The live checks assert one prompt when a complete review arrives, none for a neutral follow-up, and one when a correction begins after an incomplete review. A direct complaint should refer to the existing task. The model may classify a final corrected answer as finished work or a further correction. Neither should produce a duplicate invitation.
+
+### Integration checks and limits
+
+- **Resend.** A live outbound receipt arrived. A new inbound email appeared
+  in Inbox as **Unknown sender**. Automated checks cover linking a reply by
+  reference using [constructed fixtures](lib/inbound/fixtures/README.md).
+  A live linked follow-up remains unverified.
+- **Linear.** Live checks confirmed issue creation and issue relations in the
+  demo project. Automated checks use a fake provider and a stubbed GraphQL
+  transport.
+- **AI assessment.** Scripted tests cover tagging, grouping and duplicate
+  review. The real model’s grouping accuracy on the eleven Word export
+  reports remains unmeasured.
 
 ## Scripts
 
@@ -212,11 +240,13 @@ The live checks assert one prompt when a complete review arrives, none for a neu
 - `lib/jobs/` — background work as rows in a Postgres `jobs` table
   ([ADR 0002](docs/adr/0002-postgres-jobs-table-for-background-work.md)). A
   job is written in the same transaction as the report that causes it and
-  started after the response (`after` from `next/server`). An attempt that
-  fails is retried: five attempts in all, waits doubling from 30 seconds, then
-  failed. There is no scheduler: due jobs are started whenever the Inbox or a
-  triage card is used, and a staff member can retry a failed job from the
-  card. Two runners never start the same job (`FOR UPDATE SKIP LOCKED`); an
+  started after the response (`after` from `next/server`). A job gets up to
+  five attempts. The delay starts at 30 seconds and doubles after each
+  failure. There is no scheduler. Opening Inbox or a triage card starts due jobs.
+  Staff can retry a failed job from the report if it is the latest tagging
+  or grouping attempt, an outstanding Linear reference comment, or a queued
+  receipt still within the retry window described below.
+  Two runners cannot claim the same job (`FOR UPDATE SKIP LOCKED`). An
   attempt left claimed for five minutes is taken over. To add a kind of work,
   name it in `kinds.ts` and list its handler in `registry.ts`.
 - `lib/linear/` — the Linear handoff. Staff select saved Backlog or To do work
@@ -235,51 +265,47 @@ The live checks assert one prompt when a complete review arrives, none for a neu
   applied. A work item is linked only once Linear returned its issue;
   from then on Linear's status, read when the board opens, sets its lane
   (triage and backlog: Backlog; unstarted: To do; started: In progress;
-  completed: Completed; cancelled and duplicate move nothing). Internal
+  completed: Done; cancelled and duplicate move nothing). Internal
   comments, internal upvotes and escalation reasons never enter a draft or an
-  issue. The port (`port.ts`) has a real adapter (`linear-api.ts`, plain
-  `fetch` against Linear's GraphQL API) and a controllable fake. Automated tests use a stubbed GraphQL transport and the fake provider. The live check used disposable issues in the personal demo project. See [Provider mode](#provider-mode).
+  issue. Adding a report to a linked group preserves the issue and delivery
+  lane, even if that report is later split out. Staff cannot group reports
+  linked to different issues. The port (`port.ts`) has a real adapter
+  (`linear-api.ts`, plain `fetch` against Linear's GraphQL API) and a
+  controllable fake. See [Provider mode](#provider-mode).
 - `lib/tags/` — a report's tags. Each new report gets a job that asks AI
   which tags from a small seeded list (`lib/tags/catalog.mjs`, written by
   `npm run db:seed`) fit it, with a reason each. Proposals are stored apart
   from tags (`tag_proposals` and `report_tags`): nothing is a tag until a
   triager or product owner approves it on the triage card. They can also
   dismiss a proposal and add or remove tags by hand, whatever the job is
-  doing. A later AI run never changes what a staff member decided. **The real
-  tagging adapter (`lib/ai/openai-tagger.ts`) has not been run against
-  OpenAI; only the fake has been exercised.**
-- `lib/groups/` — feedback groups. Each new report also gets a job that
-  shows AI the report and every existing group, and asks for an existing
-  group, a new one, or standing alone, with a reason and any likely
-  duplicate. Its answer is stored apart from what staff decide
-  (`group_proposals`, and `report_groupings` for decisions): nothing is in a
-  group, and no report stands alone, until a triager or product owner says
-  so. The group review at `/inbox/groups` lists every original report under
-  its proposed group; the link opens the report over the review, and the
-  separate checkbox holds a report back when the group is approved. A held
-  report stays listed as held for review, and a later AI run leaves it and
-  every approved membership alone. Counts (`getGroupCounts`,
-  `listApprovedGroups`, `listStandAloneReports`) read staff decisions only:
-  reports, distinct firms and those firms' summed monthly recurring revenue.
-  A firm with several reports counts once, a report with no firm counts for
-  none, and internal upvotes are no part of them. **The real grouping
-  adapter (`lib/ai/openai-grouper.ts`) has not been run against OpenAI; only
-  the fake, which answers as scripted, has been exercised, so nothing yet
-  shows how the model partitions the eleven Word reports.** Two runners
-  asking the model at once do not see each other's new groups.
+  doing. A later AI run leaves staff decisions intact. An AI urgency flag
+  stays provisional until staff confirm or dismiss it. Kanban shows flagged
+  or confirmed urgent work in **Urgent** only while it needs a decision.
+  Work already placed in another lane stays there.
+- `lib/groups/` — the grouping model sees the current report and active
+  groups. It may suggest an existing group, a new group or leaving the report
+  on its own. The review shows the reason and any likely duplicate’s reference
+  and explanation. A new group needs at least two reports. Approval
+  acknowledges the included reports and keeps each original available.
+  Staff can exclude a report from a suggestion or split a group later.
+  Subsequent model runs respect those decisions. One firm counts once toward
+  reach and monthly recurring revenue, even with several reports. Unknown
+  senders and internal votes add no firms or revenue. Concurrent model runs
+  may suggest separate groups before either proposal has been stored.
 - `lib/assessment/` — the evidence version rule. A report's evidence version
   increases when a comment arrives, and the comment writes a reassessment job
   in the same transaction. A job reads the version before the evidence and
   its result is stored only if the version is still current
   (`storeIfEvidenceCurrent`); a result computed from older evidence is
-  discarded. A reassessment replaces only proposals nobody has decided. It is
-  still one report.
-- `lib/receipts/` and `lib/email/` — receipts. Creating a report queues its
-  one receipt (a `receipts` row, unique per report, and a `send_receipt` job)
-  in the same transaction; a comment, a reassessment or a retry never queues
-  another. The receipt is thanks, the reference and a `mailto:` link that
-  starts an email citing it (`lib/receipts/content.ts`); it never repeats the
-  feedback or anything internal. Its only recipient is `TEST_INBOX_EMAIL`.
+  discarded. A late comment immediately withdraws pending tag suggestions,
+  even if reassessment fails. Staff decisions stay in place.
+- `lib/receipts/` and `lib/email/` — receipts. A report from a known
+  attorney queues one receipt in the same transaction as the report
+  (a unique `receipts` row and a `send_receipt` job). Comments, reassessments
+  and retries never queue another receipt. It thanks the attorney, gives
+  the reference and includes a `mailto:` link that cites it
+  (`lib/receipts/content.ts`). It omits the feedback and internal details.
+  Its only recipient is `TEST_INBOX_EMAIL`.
   The triage card shows its state: queued, accepted by provider, delivered to
   mail server, bounced, failed, or not sent (a setting it needs is missing).
   Delivered and bounced are written only by the provider's signed webhook,
@@ -288,11 +314,13 @@ The live checks assert one prompt when a complete review arrives, none for a neu
   checks the signature, answers with no body, and ignores event types it has
   no handler for (`lib/email/webhook-events.ts` lists them). "Delivered"
   means the recipient's mail server took the message; nothing in the app says
-  it reached an inbox. **The real email adapter (`lib/email/resend-sender.ts`)
-  and the webhook signature check (`lib/email/resend-webhook.ts`) have not
-  been run against Resend: no account exists yet, no email has been sent, and
-  what they assume about Resend's API is listed at the top of each file. Only
-  the fake provider and a stubbed `fetch` have been exercised.**
+  it reached an inbox. A failed send means the app could not confirm
+  acceptance. To avoid a second email after a lost response, the worker
+  records the first send attempt and reuses one idempotency key. It stops
+  retrying one minute before Resend’s 24-hour deduplication window expires.
+  Older jobs without a recorded start use their creation time. If a delivery
+  or bounce event arrives while the app is still saving the provider ID, the
+  webhook returns `500` so Resend can retry the event.
 - `lib/inbound/` — inbound email. The same signed webhook takes
   `email.received`. The event only names an email, so the message is fetched
   through the email reader (`lib/email/reader.ts`: real adapter
@@ -310,18 +338,13 @@ The live checks assert one prompt when a complete review arrives, none for a neu
   is used. The email is untrusted: its text is cut to size, stored and shown
   as plain text, and its HTML is never rendered (`lib/inbound/text.ts`). The
   From header is taken as given; nothing yet checks the provider's SPF, DKIM
-  or DMARC result. **None of this has been run against Resend. The route
-  tests use fixtures constructed from Resend's documentation, not captured
-  payloads (`lib/inbound/fixtures/README.md`); the event name, its fields, the
-  fetch endpoint and whether the managed inbound address works without a
-  verified domain are all unverified. Inbound email against a deployed app is
-  a manual check still to be done and recorded here.**
+  or DMARC result.
 - `app/api/chat/route.ts` — the Node.js route. Wires the environment and the
   agent into the handler.
 - `lib/chat/handler.ts` — validates the request, checks configuration, runs the
   assistant and streams its reply as plain text. Failures before the first
   text chunk come back as JSON `{ "error": { "code", "message" } }`
-  (`unauthorized` 401, `access_locked` / `missing_config` 503, `invalid_request` 400,
+  (`unauthorized` 401, `forbidden` 403, `access_locked` / `missing_config` 503, `invalid_request` 400,
   `upstream_auth` / `upstream_error` 502).
 - `lib/agent/legal-research.ts` — the agent definition and its instructions.
 - `lib/chat/client.ts` — browser-side fetch and stream reading.
@@ -350,14 +373,23 @@ Project settings (values are entered in the Vercel dashboard, never committed):
 | --- | --- |
 | Framework preset | Next.js (defaults for build, install and output) |
 | Node.js | 24.x or 22.x |
-| Deployment Protection | Vercel Authentication on all deployments, so only signed-in team members reach any URL |
-| Environment variables: Production and Preview | `OPENAI_API_KEY` (mark Sensitive), `DEMO_ACCESS_CODE` (mark Sensitive) |
-| Environment variables: optional | `OPENAI_DEFAULT_MODEL`, `NEXT_PUBLIC_POSTHOG_KEY`, `NEXT_PUBLIC_POSTHOG_HOST`, `NEXT_PUBLIC_POSTHOG_SESSION_REPLAY` |
+| Deployment Protection | Enable Vercel Authentication for preview deployments only. Leave it off for production. |
+| Production and Preview | Set `DEMO_ACCESS_CODE` and `OPENAI_API_KEY` as Sensitive. Configure a migrated and seeded `DATABASE_URL` for each environment that stores reports. |
+| Production email | Set `INBOUND_EMAIL_ADDRESS`, `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET` and `TEST_INBOX_EMAIL`. Set the test inbox before seeding the demo attorney. |
+| Optional integrations | See [Setup](#setup) for Linear, PostHog and model settings. |
 
-Two layers protect a deployment: Vercel Authentication in front of every URL,
-and the app's own access gate behind it. A deployment with no
-`DEMO_ACCESS_CODE` is locked, and one with no `OPENAI_API_KEY` reports that it
-is not configured; neither state can spend a key.
+Production relies on the [app access gate](#access-gate). Reviewers enter the
+shared code without a Vercel login. Missing or short codes lock the app.
+Preview deployments also require Vercel Authentication.
+
+The only exception to the app gate is `POST /api/webhooks/email`
+([ADR 0003](docs/adr/0003-production-relies-on-the-app-access-gate.md)).
+Point Resend at `https://<production-host>/api/webhooks/email` and subscribe
+to `email.received`, `email.delivered` and `email.bounced`. Use the endpoint’s
+signing secret as `RESEND_WEBHOOK_SECRET`. The route verifies the signature
+and timestamp before processing each event and returns no report data.
+Vercel Authentication on production would block these requests. Keep secrets
+out of the webhook URL.
 
 `NEXT_PUBLIC_*` values are compiled into the browser bundle, so redeploy after
 changing them.

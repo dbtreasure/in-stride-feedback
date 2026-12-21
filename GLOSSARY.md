@@ -54,7 +54,7 @@ Opening a **report** marks it read for the whole staff team. Approving a groupin
 
 **Urgency flag**
 
-When AI flags a **report**, it appears immediately in the **Urgent** column on Kanban. The AI flag remains visibly provisional until a staff member confirms or dismisses it.
+An AI flag on a **report** remains visibly provisional until a staff member confirms or dismisses it. Kanban immediately shows flagged or confirmed urgent **work items** in **Urgent** while they need a decision. Items that already have a decision stay in their current lane.
 
 **Archive**
 
