@@ -121,6 +121,20 @@ The assistant spends a private key, so nothing reaches it without passing the ga
 
 The chat endpoint checks access before it looks at the key or the request, so an anonymous caller gets `401 unauthorized` and can never trigger a model call. The cookie holds an HMAC of the code, not the code; changing the code signs everyone out.
 
+### Demo bookmark
+
+A visitor can skip typing the code with a bookmark of this form:
+
+```
+https://your-host.example/#demoCode=<percent-encoded-code>
+```
+
+- **Why the fragment.** Everything after `#` stays in the browser: it is not part of the HTTP request, so the code is in no request line, server or proxy log, or `Referer` header. The code is never read from the query string or the path; do not put it there.
+- **It is stripped at once.** `instrumentation-client.ts` runs before the app hydrates and before analytics or session replay start. Its first act is to take the parameter out of the address with `history.replaceState` (`lib/access/bookmark-client.ts`), on every visit: signed in already, wrong code, locked gate or success. Any other fragment content, the path and the query are kept. The history entry is replaced, so refresh and back neither show the code nor submit it again.
+- **What happens next.** The access form sends the code once to the same `POST /api/access` a typed code uses, so the cookie, the delay on a wrong code and the attorney default are the same. A wrong, empty or badly encoded code leaves the form with its usual error and nothing prefilled. A visitor who is already in keeps their session and persona; nothing is sent. The code is held in memory for that one request only: it is never logged, stored, rendered or given to analytics.
+- **Encoding.** Percent-encode the code as UTF-8, for example with `encodeURIComponent(code)` in a browser console. `#`, `&`, `%`, `+`, `=` and spaces must be encoded (`%23`, `%26`, `%25`, `%2B`, `%3D`, `%20`). A literal `+` is read as a plus, not a space.
+- **Treat the bookmark as the code.** Anyone who holds the bookmark holds the access code, and so does anything that syncs or shares it (browser sync, a pasted link, a screenshot of the address bar taken before the page loads). Share it the way you would share the code, and change `DEMO_ACCESS_CODE` to revoke it.
+
 ## Demo personas
 
 There is no sign-in. Past the access gate, a visitor acts as one of three seeded, fictional [demo personas](GLOSSARY.md) through the switcher in the top bar ([ADR 0001](docs/adr/0001-demo-personas-behind-one-access-code.md)). This shows what each role may do; it does not identify anyone, and anyone holding the access code can take any role.
@@ -168,7 +182,7 @@ Observed on 2026-12-20, three runs, same result each time: the complete review w
 | `npm run build` | Production build |
 | `npm run start` | Serve the production build |
 | `npm run typecheck` | `tsc --noEmit` |
-| `npm test` | Vitest: access gate, persona cookie and role checks, chat, report and Inbox endpoints, analytics privacy guards (no network, no key, no database) |
+| `npm test` | Vitest: access gate, demo bookmark, persona cookie and role checks, chat, report and Inbox endpoints, analytics privacy guards (no network, no key, no database) |
 | `npm run test:db` | Vitest against the real local Postgres. See [Database](#database). |
 | `npm run test:e2e` | Playwright browser checks against the built app and an isolated database. See [Automated browser checks](#automated-browser-checks). |
 | `npm run test:live` | Opt-in live checks against real providers. See [Live checks](#live-checks). |
@@ -295,6 +309,16 @@ access”, “is the assistant configured”) and never a secret. Agents SDK tra
 turned off, so conversations are not exported to OpenAI's tracing dashboard.
 
 Limits: 60 messages per conversation, 8,000 characters per message.
+
+## Hosted database setup
+
+`npm run db:hosted:setup` migrates and seeds a **new, empty** hosted Postgres database (Neon through Vercel). You run it by hand: no build, install or deployment step runs it or any migration, and a unit test guards that. It never resets, drops or deletes anything, seeds only the fictional base demo data and only into a fresh database, and is a dry run unless `--apply` is given. It reads the connection string from an environment variable of the process (default `DATABASE_URL`, or the name given with `--url-env=<NAME>`), never from a file or an argument, and prints only the host and database name. `--confirm-host=<hostname>` is required and must match.
+
+```bash
+vercel env run -e production -- node scripts/hosted-db-setup.mjs --url-env=DATABASE_URL_UNPOOLED --confirm-host=<direct-host>
+```
+
+Add `--apply` to write, then `--verify` to check. The full operator steps, the fallback and what each option does are in [docs/hosted-db-setup.md](docs/hosted-db-setup.md). Promoting the app to production is a separate step.
 
 ## Deploying to Vercel
 
