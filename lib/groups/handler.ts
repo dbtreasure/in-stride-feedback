@@ -1,6 +1,6 @@
 import { STAFF_ROLES, refusalFor, type Visitor } from "@/lib/access/persona";
 import type { Db } from "@/lib/db/client";
-import { retryJob } from "@/lib/jobs/runner";
+import { retryReportJob } from "@/lib/jobs/report";
 import { getCardGrouping, getGroupReview } from "./store";
 
 export interface GroupHandlerDeps {
@@ -83,7 +83,7 @@ export function createGroupHandlers(deps: GroupHandlerDeps) {
         const { reference } = await context.params;
         const section = await getCardGrouping(db, reference);
         if (!section) return NO_REPORT();
-        const retried = section.job ? await retryJob(db, section.job.id) : null;
+        const retried = section.job && await retryReportJob(db, reference, section.job.id) === "retried";
         if (!retried) return refuse(409, "not_failed", "Only a failed job can be retried.");
         return grouping(db, reference);
       });
