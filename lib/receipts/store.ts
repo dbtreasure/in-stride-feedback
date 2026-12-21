@@ -6,9 +6,8 @@ import { jobs, receipts, reports, type Receipt, type ReceiptNotSentReason } from
 import { SEND_RECEIPT_JOB } from "@/lib/jobs/kinds";
 import { enqueueJob, type Tx } from "@/lib/jobs/runner";
 import { MAX_ATTEMPTS } from "@/lib/jobs/schedule";
+import { REFERENCE_PATTERN } from "@/lib/reports/reference";
 import type { CardReceipt } from "./view";
-
-const REFERENCE_PATTERN = /^ESQ-[0-9A-HJKMNP-TV-Z]{8}$/;
 
 /**
  * Queues the receipt for a report: its row and the job that sends it. Call it

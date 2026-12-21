@@ -9,10 +9,9 @@ import {
   reports,
   triggers,
 } from "@/lib/db/schema";
+import { REFERENCE_PATTERN } from "@/lib/reports/reference";
 import type { TriageCardView } from "./card-view";
 import { getInternal } from "./internal";
-
-const REFERENCE_PATTERN = /^ESQ-[0-9A-HJKMNP-TV-Z]{8}$/;
 
 /** How many messages of the conversation a triage card quotes. */
 export const EXCERPT_MESSAGE_LIMIT = 6;

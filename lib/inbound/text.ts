@@ -2,13 +2,14 @@
 // untrusted text written by its sender: it is cut to size, kept as plain text
 // and never interpreted, apart from looking for a report reference in the
 // subject.
+import { REFERENCE_SOURCE } from "@/lib/reports/reference";
 import { MAX_COMMENT_CHARS } from "@/lib/db/schema";
 
 export const MAX_SUBJECT_CHARS = 300;
 export const MAX_SENDER_CHARS = 320;
 
 const ADDRESS_PATTERN = /^[^\s@<>,;:"]+@[^\s@<>,;:"]+\.[^\s@<>,;:"]+$/;
-const REFERENCE_IN_TEXT = /ESQ-[0-9A-HJKMNP-TV-Z]{8}/g;
+const REFERENCE_IN_TEXT = new RegExp(REFERENCE_SOURCE, "g");
 const MAX_REFERENCES = 5;
 
 /** No control characters except line breaks and tabs; Postgres refuses NUL outright. */

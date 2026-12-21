@@ -11,6 +11,7 @@ import { listWorkItems } from "@/lib/kanban/store";
 import { isBoardSort, type BoardViewer, type WorkItem } from "@/lib/kanban/view";
 import { refreshLinearStatusSafely } from "@/lib/linear/handoff";
 import { getLinear } from "@/lib/linear/providers";
+import { REFERENCE_PATTERN } from "@/lib/reports/reference";
 import "./kanban.css";
 
 export const dynamic = "force-dynamic";
@@ -68,7 +69,7 @@ export default async function KanbanPage({
   const search = await searchParams;
   // A report is read in the Inbox: an old board link to one still lands on it.
   const reference = one(search.report);
-  if (/^ESQ-[0-9A-Z]{8}$/.test(reference)) redirect(`/inbox/${reference}`);
+  if (REFERENCE_PATTERN.test(reference)) redirect(`/inbox/${reference}`);
   const items = await loadItems(viewer);
   const groups = (items ?? []).flatMap((item) =>
     item.groupId === null ? [] : [{ id: item.groupId, title: item.title }],

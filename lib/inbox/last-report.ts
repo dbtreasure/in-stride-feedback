@@ -3,12 +3,9 @@
 // a report reference and nothing else; the Inbox checks it against the
 // reports that exist before using it.
 import type { PersonaRole } from "@/lib/db/schema";
+import { REFERENCE_PATTERN } from "@/lib/reports/reference";
 
-/** A report reference as the app issues them. */
-const REFERENCE = /^ESQ-[0-9A-Z]{8}$/;
-
-/** A report's own address in the Inbox, as opposed to the Inbox itself or the group review. */
-const REPORT_PATH = /^\/inbox\/(ESQ-[0-9A-Z]{8})$/;
+const REPORT_PATH_PREFIX = "/inbox/";
 
 /** The cookie's name. Each staff role has its own. */
 export function lastReportCookie(role: PersonaRole): string {
@@ -17,7 +14,9 @@ export function lastReportCookie(role: PersonaRole): string {
 
 /** The reference a pathname names when it is a report's own address, else null. */
 export function reportInPath(pathname: string): string | null {
-  return REPORT_PATH.exec(pathname)?.[1] ?? null;
+  if (!pathname.startsWith(REPORT_PATH_PREFIX)) return null;
+  const reference = pathname.slice(REPORT_PATH_PREFIX.length);
+  return REFERENCE_PATTERN.test(reference) ? reference : null;
 }
 
 /**
@@ -29,6 +28,6 @@ export function reportToOpen(
   remembered: string | undefined,
   references: readonly string[],
 ): string | null {
-  if (remembered && REFERENCE.test(remembered) && references.includes(remembered)) return remembered;
+  if (remembered && REFERENCE_PATTERN.test(remembered) && references.includes(remembered)) return remembered;
   return references[0] ?? null;
 }
