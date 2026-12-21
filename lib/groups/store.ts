@@ -2,7 +2,7 @@
 // staff member decides. The two live in separate tables. Nothing here puts a
 // report in a group, or makes it stand alone, without a staff member.
 import { alias } from "drizzle-orm/pg-core";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, notExists, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, inArray, isNotNull, isNull, notExists, or, sql } from "drizzle-orm";
 import type { GrouperInput, GrouperResult } from "@/lib/ai/grouper";
 import type { Db } from "@/lib/db/client";
 import {
@@ -45,24 +45,45 @@ function cleanReason(reason: string): string {
   return reason.trim().slice(0, MAX_REASON_CHARS) || "No reason was given.";
 }
 
-async function reportIdFor(db: Db | Tx, reference: string): Promise<string | null> {
+async function reportIdFor(db: Db | Tx, reference: string, activeOnly = false): Promise<string | null> {
   if (!REFERENCE_PATTERN.test(reference)) return null;
   const [report] = await db
     .select({ id: reports.id })
     .from(reports)
-    .where(eq(reports.reference, reference));
+    .where(and(eq(reports.reference, reference), activeOnly ? isNull(reports.archivedAt) : undefined));
   return report?.id ?? null;
 }
 
-/** The group with this title, made as a proposal if there is none yet. */
+/** An open suggestion cannot make a group with only archived members active again. */
+function activeGroup(db: Db | Tx) {
+  const members = db.select({ one: sql`1` }).from(reportGroupings)
+    .innerJoin(reports, eq(reports.id, reportGroupings.reportId))
+    .where(and(eq(reportGroupings.groupId, feedbackGroups.id), isNull(reports.archivedAt)));
+  const suggestions = db.select({ one: sql`1` }).from(groupProposals)
+    .innerJoin(reports, eq(reports.id, groupProposals.reportId))
+    .where(and(
+      eq(groupProposals.groupId, feedbackGroups.id),
+      inArray(groupProposals.status, ["proposed", "held"]),
+      isNull(reports.archivedAt),
+    ));
+  return and(isNull(feedbackGroups.dissolvedAt), or(
+    and(eq(feedbackGroups.status, "approved"), exists(members)),
+    and(eq(feedbackGroups.status, "proposed"), exists(suggestions)),
+  ));
+}
+
+/** Reuse an active group, but keep archived work intact under its original title. */
 async function groupTitled(tx: Tx, title: string): Promise<string> {
-  await tx.insert(feedbackGroups).values({ title }).onConflictDoNothing({ target: feedbackGroups.title });
-  const [group] = await tx
-    .select({ id: feedbackGroups.id })
-    .from(feedbackGroups)
-    .where(eq(feedbackGroups.title, title));
-  if (!group) throw new Error("The feedback group could not be written.");
-  return group.id;
+  for (let n = 1; ; n++) {
+    const suffix = n === 1 ? "" : ` (${n})`;
+    const candidate = title.slice(0, MAX_GROUP_TITLE_CHARS - suffix.length) + suffix;
+    const [created] = await tx.insert(feedbackGroups).values({ title: candidate })
+      .onConflictDoNothing({ target: feedbackGroups.title }).returning({ id: feedbackGroups.id });
+    if (created) return created.id;
+    const [group] = await tx.select({ id: feedbackGroups.id }).from(feedbackGroups)
+      .where(and(eq(feedbackGroups.title, candidate), activeGroup(tx)));
+    if (group) return group.id;
+  }
 }
 
 /**
@@ -147,7 +168,7 @@ export async function storeGroupProposal(
         ? await tx
             .select({ id: feedbackGroups.id })
             .from(feedbackGroups)
-            .where(eq(feedbackGroups.id, placement.groupId))
+            .where(and(eq(feedbackGroups.id, placement.groupId), activeGroup(tx)))
         : [];
       // Failing the attempt has the job ask again, with the groups as they are now.
       if (!group) throw new Error("The grouping model named a group that does not exist.");
@@ -158,7 +179,7 @@ export async function storeGroupProposal(
       groupId = await groupTitled(tx, title);
     }
 
-    const duplicateId = duplicateOf ? await reportIdFor(tx, duplicateOf.reference) : null;
+    const duplicateId = duplicateOf ? await reportIdFor(tx, duplicateOf.reference, true) : null;
     const isDuplicate = duplicateId !== null && duplicateId !== input.reportId;
 
     await tx
@@ -188,7 +209,7 @@ type LoadedRow = ReviewRow & {
  * Every report a staff member has placed, or that has an undecided or held
  * proposal, with where it stands. Oldest first.
  */
-async function loadRows(db: Db | Tx): Promise<LoadedRow[]> {
+async function loadRows(db: Db | Tx, activeOnly = false): Promise<LoadedRow[]> {
   const duplicate = alias(reports, "duplicate");
   const rows = await db
     .select({
@@ -211,15 +232,13 @@ async function loadRows(db: Db | Tx): Promise<LoadedRow[]> {
     .from(reports)
     .leftJoin(reportGroupings, eq(reportGroupings.reportId, reports.id))
     .leftJoin(groupProposals, eq(groupProposals.reportId, reports.id))
-    .leftJoin(duplicate, eq(duplicate.id, groupProposals.duplicateOfReportId))
+    .leftJoin(duplicate, and(eq(duplicate.id, groupProposals.duplicateOfReportId), isNull(duplicate.archivedAt)))
     .leftJoin(attorneys, eq(attorneys.id, reports.attorneyId))
     .leftJoin(firms, eq(firms.id, reports.firmId))
-    .where(
-      or(
-        isNotNull(reportGroupings.reportId),
-        inArray(groupProposals.status, ["proposed", "held"]),
-      ),
-    )
+    .where(and(
+      activeOnly ? isNull(reports.archivedAt) : undefined,
+      or(isNotNull(reportGroupings.reportId), inArray(groupProposals.status, ["proposed", "held"])),
+    ))
     .orderBy(asc(reports.createdAt), asc(reports.reference));
 
   return rows.map((row) => {
@@ -310,17 +329,17 @@ export async function listGroupsForModel(
   db: Db,
   exceptReportId: string,
 ): Promise<GrouperInput["groups"]> {
-  const [except] = await db
-    .select({ reference: reports.reference })
-    .from(reports)
-    .where(eq(reports.id, exceptReportId));
-  const review = await getGroupReview(db);
-  return review.groups.map((group) => ({
+  const [groups, rows] = await Promise.all([
+    db.select().from(feedbackGroups).where(activeGroup(db))
+      .orderBy(asc(feedbackGroups.createdAt), asc(feedbackGroups.title)),
+    loadRows(db, true),
+  ]);
+  return groups.map((group) => ({
     id: group.id,
     title: group.title,
     approved: group.status === "approved",
-    reports: group.rows
-      .filter((row) => row.reference !== except?.reference)
+    reports: rows
+      .filter((row) => row.groupId === group.id && row.id !== exceptReportId)
       .slice(0, MODEL_REPORTS_PER_GROUP)
       .map(({ reference, firmName, rating, comment }) => ({ reference, firmName, rating, comment })),
   }));
@@ -538,7 +557,7 @@ export async function getCardGrouping(db: Db, reference: string): Promise<CardGr
       })
       .from(groupProposals)
       .leftJoin(feedbackGroups, eq(feedbackGroups.id, groupProposals.groupId))
-      .leftJoin(duplicate, eq(duplicate.id, groupProposals.duplicateOfReportId))
+      .leftJoin(duplicate, and(eq(duplicate.id, groupProposals.duplicateOfReportId), isNull(duplicate.archivedAt)))
       .where(
         and(
           eq(groupProposals.reportId, reportId),
