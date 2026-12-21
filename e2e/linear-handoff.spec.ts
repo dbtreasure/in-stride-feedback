@@ -1,8 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
-import pg from "pg";
-import { WORD_REPORTS, seedWordReports } from "../lib/demo/word-reports.mjs";
+import { expect, type Page } from "@playwright/test";
+import { WORD_REPORTS } from "../lib/demo/word-reports.mjs";
 import { actAs, enterEsquire, fakeLinearState, groupReports, queryDatabase, scriptLinear } from "./support/app";
-import { e2eDatabaseUrl } from "./support/env.mjs";
+import { test } from "./support/raw-reports";
 
 // The Linear handoff, run against the actual app with the fake Linear: no
 // call leaves this machine. A staff member of either role selects staged work
@@ -18,58 +17,12 @@ const SECRET_REASON = "Quasar-reason: the omitted amendment may change the deliv
 const SECRET_NOTE = "Zephyr-note: sales says this account may churn.";
 const words = WORD_REPORTS.map((report) => report.reference);
 
-const id = (prefix: string, n: number) => `${prefix}1000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-
-/** The reports of other checks that this one archived to have the board to itself. */
-const archivedHere: string[] = [];
-
-test.afterAll(async () => {
-  await queryDatabase("update reports set archived_at = null where reference = any($1)", [archivedHere]);
+test.beforeEach(async ({ archiveReports, seedRawWordReports }) => {
+  await archiveReports();
+  await seedRawWordReports([
+    { ...MISSED, comment: MISSED_COMMENT },
+  ]);
 });
-
-/**
- * Starts from the reports as they arrive, each a card of its own, and a
- * Linear that holds nothing. Every other report is archived for the length of
- * this file, so the board holds exactly the twelve written here.
- */
-async function resetBoard(): Promise<void> {
-  const client = new pg.Client({ connectionString: e2eDatabaseUrl() });
-  await client.connect();
-  try {
-    await client.query("delete from linear_drafts");
-    await client.query("delete from work_item_placements");
-    await client.query("delete from work_item_rankings");
-    await client.query("delete from report_groupings");
-    await client.query("delete from group_proposals");
-    await client.query("delete from feedback_groups");
-    for (const table of ["escalations", "internal_upvotes", "internal_comments"]) {
-      await client.query(
-        `delete from ${table} where report_id in (select id from reports where reference like 'ESQ-HAND%' or reference like 'ESQ-W0RD%')`,
-      );
-    }
-    await seedWordReports(client, {});
-    await client.query(
-      `insert into reports
-         (reference, submission_key, source, attorney_id, firm_id, rating,
-          comment, comment_source, commented_at)
-       values ($1, $2, 'form', $3, $4, 'terrible', $5, 'accepted', now())
-       on conflict do nothing`,
-      [MISSED.reference, `e2e-linear-${MISSED.reference}`, id("a", MISSED.attorney), id("f", MISSED.firm), MISSED_COMMENT],
-    );
-    await client.query(
-      `update reports set archived_at = null, potential_urgency = false, urgency_reviewed = false
-        where reference like 'ESQ-HAND%' or reference like 'ESQ-W0RD%'`,
-    );
-    const hidden = await client.query<{ reference: string }>(
-      `update reports set archived_at = now()
-        where archived_at is null and reference not like 'ESQ-HAND%' and reference not like 'ESQ-W0RD%'
-        returning reference`,
-    );
-    archivedHere.push(...hidden.rows.map((row) => row.reference));
-  } finally {
-    await client.end();
-  }
-}
 
 const lane = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 const item = (page: Page, key: string) => page.locator(`[data-testid="work-item"][data-key="${key}"]`);
@@ -108,7 +61,6 @@ async function capture(page: Page, name: string): Promise<void> {
 }
 
 test("Close and Escape leave the whole Linear handoff, while Back only returns to selection", async ({ page }) => {
-  await resetBoard();
   await enterEsquire(page);
   await scriptLinear(page, { reset: true });
   await actAs(page, "Product owner");
@@ -160,7 +112,6 @@ test("staff hand staged work items to Linear: select, edit, confirm, a forced fa
   page,
 }) => {
   test.setTimeout(240_000);
-  await resetBoard();
   await enterEsquire(page);
   await scriptLinear(page, { reset: true });
 
@@ -188,7 +139,7 @@ test("staff hand staged work items to Linear: select, edit, confirm, a forced fa
   }
 
   // An attorney can draft, save or create nothing.
-  const draftBody = { drafts: [{ id: id("d", 1), title: "x", description: "", priority: 0 }] };
+  const draftBody = { drafts: [{ id: crypto.randomUUID(), title: "x", description: "", priority: 0 }] };
   await actAs(page, "Attorney");
   expect((await page.request.post("/api/kanban/handoff/drafts", { data: { items: [missed] } })).status()).toBe(403);
   expect((await page.request.put("/api/kanban/handoff/drafts", { data: draftBody })).status()).toBe(403);
@@ -494,13 +445,12 @@ test("a work item the board's filter hides is named and marked before any draft,
   page,
 }) => {
   test.setTimeout(120_000);
-  await resetBoard();
   await enterEsquire(page);
   await scriptLinear(page, { reset: true });
 
   await actAs(page, "Triager");
   await groupReports(page, BLOCKED, words.slice(9));
-  const [group] = await queryDatabase<{ id: string }>("select id from feedback_groups");
+  const [group] = await queryDatabase<{ id: string }>("select id from feedback_groups where title = $1", [BLOCKED]);
   expect(
     (await page.request.post(`/api/inbox/reports/${MISSED.reference}/escalation`, { data: { reason: SECRET_REASON } })).status(),
   ).toBeLessThan(300);
@@ -513,7 +463,8 @@ test("a work item the board's filter hides is named and marked before any draft,
   }
   // Simulate a pre-upgrade placement. It remains available without a separate save.
   await queryDatabase(
-    "update work_item_placements set saved_lane = null, draft_lane = 'to_do' where report_id is not null",
+    "update work_item_placements set saved_lane = null, draft_lane = 'to_do' where report_id = (select id from reports where reference = $1)",
+    [MISSED.reference],
   );
   // Filtered to the group: the urgent single report is staged but not on screen.
   await page.goto(`/kanban?group=${group?.id}`);
@@ -568,7 +519,6 @@ test("a work item the board's filter hides is named and marked before any draft,
 
 test("on a phone, three drafts with long titles each show a whole, tappable tab", async ({ page }) => {
   test.setTimeout(120_000);
-  await resetBoard();
   await enterEsquire(page);
   await scriptLinear(page, { reset: true });
   const titles = [
@@ -624,17 +574,16 @@ test("on a phone, three drafts with long titles each show a whole, tappable tab"
 
 test("a work item saved internally by a profile gets its Linear issue from its card, without moving, from either staff role", async ({
   page,
+  archiveReports,
 }) => {
   test.setTimeout(120_000);
-  await resetBoard();
   await enterEsquire(page);
   await scriptLinear(page, { reset: true });
 
   await actAs(page, "Triager");
   await groupReports(page, BLOCKED, words.slice(9));
-  const [group] = await queryDatabase<{ id: string }>("select id from feedback_groups");
   // The other Word reports are archived, which takes them off the board: four reports remain, in three cards.
-  await queryDatabase("update reports set archived_at = now() where reference = any($1)", [words.slice(1, 9)]);
+  await archiveReports(words.slice(1, 9));
 
   // The product owner previews Customer reach and saves it internally; one item is declined by hand.
   await actAs(page, "Product owner");
@@ -740,7 +689,6 @@ test("a work item saved internally by a profile gets its Linear issue from its c
 });
 
 test("Linear issue properties survive Close and reach Linear only on confirmation", async ({ page }) => {
-  await resetBoard();
   await enterEsquire(page);
   await scriptLinear(page, { reset: true });
   await actAs(page, "Product owner");

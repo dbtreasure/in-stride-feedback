@@ -1,8 +1,9 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import pg from "pg";
-import { WORD_REPORTS, seedWordReports } from "../lib/demo/word-reports.mjs";
+import { WORD_REPORTS } from "../lib/demo/word-reports.mjs";
 import { actAs, enterEsquire } from "./support/app";
 import { e2eDatabaseUrl } from "./support/env.mjs";
+import { test } from "./support/raw-reports";
 
 // Every active report is on the board, once: run against the actual app with
 // the eleven Word reports seeded raw. A report is a card of its own from the
@@ -27,18 +28,6 @@ async function withDatabase<T>(work: (client: pg.Client) => Promise<T>): Promise
   } finally {
     await client.end();
   }
-}
-
-/** Starts with nothing decided: no groups, no proposals, no placements, the Word reports raw. */
-async function resetToRawWordReports(): Promise<void> {
-  await withDatabase(async (client) => {
-    await client.query("delete from work_item_placements");
-    await client.query("delete from report_groupings");
-    await client.query("delete from group_proposals");
-    await client.query("delete from feedback_groups");
-    await client.query("delete from reports where reference like 'ESQ-W0RD%'");
-    await seedWordReports(client, {});
-  });
 }
 
 /** A triager's approved feedback group holding exactly these reports. */
@@ -97,9 +86,11 @@ async function openBoard(page: Page): Promise<void> {
 
 test("each seeded report is a card at once, an approved group collapses to one card, and every report stays on the board once", async ({
   page,
+  archiveReports,
+  seedRawWordReports,
 }) => {
   test.setTimeout(120_000);
-  await resetToRawWordReports();
+  await seedRawWordReports();
   await enterEsquire(page);
 
   // Seeded raw, nothing approved: each of the eleven is already a card that needs a decision.
@@ -132,7 +123,8 @@ test("each seeded report is a card at once, an approved group collapses to one c
   for (const reference of [HELD, ...BLOCKED_MEMBERS]) await expect(card(page, `report:${reference}`)).toHaveCount(1);
   items = await apiBoard(page);
   expect([...wordsOf(items)].sort()).toEqual([...words].sort());
-  expect(items.find((item) => item.kind === "group")?.reports.map((report) => report.reference)).toEqual(HEADING_MEMBERS);
+  const headingsKey = await headings.getAttribute("data-key");
+  expect(items.find((item) => item.key === headingsKey)?.reports.map((report) => report.reference)).toEqual(HEADING_MEMBERS);
 
   // Both groups approved: two group cards and the report that belongs to neither.
   await approveGroup(BLOCKED, BLOCKED_MEMBERS);
@@ -155,12 +147,12 @@ test("each seeded report is a card at once, an approved group collapses to one c
   expect(comparable(triagers)).toEqual(comparable(owners));
 
   // Archived work leaves the board, and comes back when it is restored.
-  await withDatabase((client) => client.query("update reports set archived_at = now() where reference = $1", [HELD]));
+  const restore = await archiveReports([HELD]);
   await openBoard(page);
   await expect(card(page, `report:${HELD}`)).toHaveCount(0);
   await expect(wordCards(page)).toHaveCount(2);
   expect(wordsOf(await apiBoard(page))).not.toContain(HELD);
-  await withDatabase((client) => client.query("update reports set archived_at = null where reference = $1", [HELD]));
+  await restore();
   await openBoard(page);
   await expect(card(page, `report:${HELD}`)).toHaveCount(1);
   expect([...wordsOf(await apiBoard(page))].sort()).toEqual([...words].sort());
