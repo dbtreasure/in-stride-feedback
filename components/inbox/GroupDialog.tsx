@@ -38,6 +38,7 @@ function Proposal({
           <small>
             {held && `${ROW_STATE_LABEL.held} · `}
             {firmLabel(report.firmName)}
+            {report.linear && ` · ${report.linear.identifier}`}
             {destination &&
               ` → ${destination.title} · ${destination.linear?.identifier ?? "No Linear issue"}`}
           </small>
@@ -76,6 +77,18 @@ function Proposal({
   );
 }
 
+// One review can assign reports to several independent existing groups.
+function hasIssueConflict(included: Candidate[]) {
+  const issues = new Map<string | undefined, string>();
+  for (const { report, destination } of included) {
+    if (!report.linear) continue;
+    const issue = destination?.linear?.identifier ?? issues.get(destination?.id);
+    if (issue && issue !== report.linear.identifier) return true;
+    issues.set(destination?.id, report.linear.identifier);
+  }
+  return false;
+}
+
 function heldReferences(review: Review) {
   return review.candidates.filter((candidate) => candidate.held).map(({ report }) => report.reference);
 }
@@ -104,7 +117,8 @@ export function GroupDialog({
   const existing = review.kind === "existing";
   const manual = review.kind === "manual";
   const included = review.candidates.filter(({ report }) => !excluded.includes(report.reference));
-  const invalid = actions.busy || (existing ? !included.length : included.length < 2 || !title.trim());
+  const conflict = hasIssueConflict(included);
+  const invalid = actions.busy || conflict || (existing ? !included.length : included.length < 2 || !title.trim());
 
   useEffect(() => {
     const element = dialog.current!;
@@ -208,6 +222,9 @@ export function GroupDialog({
       })}
       <div className="gap" />
       <small>Approval marks the selected reports read for everyone.</small>
+      {conflict && (
+        <p role="alert">Reports linked to different Linear issues cannot share a group. Select only one issue per group.</p>
+      )}
       {error && <p role="alert">{error}</p>}
       <div className="gap" />
       <div className="bar between">
