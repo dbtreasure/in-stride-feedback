@@ -191,9 +191,13 @@ export function GroupReview({
   const nothing = review.groups.length === 0 && review.standAlone.length === 0;
   const approvedGroups = review.groups.filter((group) => group.status === "approved").length;
   const originals = review.groups.reduce((sum, group) => sum + group.rows.length, 0);
-  const heldBack = review.groups.reduce((sum, group) => {
+  // Held is a saved decision. A row unticked on this screen is only held once
+  // its group is approved: until then it is counted apart and says so, because
+  // a reload would tick it again.
+  const heldBack = review.groups.flatMap((group) => group.rows).filter((row) => row.state === "held").length;
+  const toBeHeld = review.groups.reduce((sum, group) => {
     const excluded = new Set(excludedIn(group));
-    return sum + group.rows.filter((row) => row.state !== "member" && excluded.has(row.reference)).length;
+    return sum + group.rows.filter((row) => row.state === "proposed" && excluded.has(row.reference)).length;
   }, 0);
 
   return (
@@ -295,6 +299,7 @@ export function GroupReview({
                     <li
                       key={row.reference}
                       className={out ? "gr-membership gr-held" : "gr-membership"}
+                      data-pending-hold={out && row.state !== "held" ? "" : undefined}
                       data-testid="group-row"
                       data-reference={row.reference}
                       data-state={row.state}
@@ -318,7 +323,11 @@ export function GroupReview({
                         </label>
                       )}
                       <RowLink row={row} urgent={urgent.has(row.reference)} onOpen={openReport}>
-                        {out ? " · Held for review" : ""}
+                        {!out
+                          ? ""
+                          : row.state === "held"
+                            ? " · Held for review"
+                            : " · Will be held when you approve · Not saved yet"}
                       </RowLink>
                     </li>
                   );
@@ -397,7 +406,9 @@ export function GroupReview({
         {review.groups.length > 0 && (
           <div className="gr-rule">
             <p data-testid="review-held">
-              {heldBack} held for individual review · All {originals} originals preserved
+              {heldBack} held for individual review
+              {toBeHeld > 0 && ` · ${toBeHeld} more will be held when you approve, not saved yet`} · All{" "}
+              {originals} originals preserved
             </p>
           </div>
         )}

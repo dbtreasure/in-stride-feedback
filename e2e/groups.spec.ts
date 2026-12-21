@@ -162,10 +162,14 @@ test("a triager holds one report back, approves each group, and every original s
   await lost.getByRole("checkbox", { name: `Include report ${HELD} from Hale Law` }).uncheck();
   await expect(page.getByTestId("report-overlay")).not.toBeVisible();
   await expect(lost.getByTestId("group-counts")).toHaveText("8 reports · 7 firms");
+  // Nothing is held yet: the exclusion is pending until the group is approved,
+  // and the screen says so. A reload would tick the row again.
   await expect(page.getByTestId("review-held")).toHaveText(
-    "1 held for individual review · All 11 originals preserved",
+    "0 held for individual review · 1 more will be held when you approve, not saved yet · All 11 originals preserved",
   );
-  await expect(row(page, HELD)).toContainText("Held for review");
+  await expect(row(page, HELD)).toContainText("Will be held when you approve · Not saved yet");
+  await expect(row(page, HELD)).not.toContainText("Held for review");
+  await expect(row(page, HELD)).toHaveAttribute("data-state", "proposed");
 
   await capture(page, "one-held-back");
 

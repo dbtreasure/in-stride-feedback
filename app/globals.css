@@ -992,3 +992,25 @@ main {
 .page-wide main {
   overflow-y: auto;
 }
+
+/* Every box that scrolls is the containing block for what it holds. Without
+   this, an absolutely positioned child (a .visually-hidden label, say) is laid
+   out against the page instead: it is not clipped by the scrolling box, it
+   lengthens the document, and the whole app can then be scrolled out of view.
+   Zero specificity, so a box positioned for its own reasons keeps that. */
+:where(
+  .chatsheet,
+  .transcript,
+  .page-wide main,
+  .stride-context .layout,
+  .stride-context aside,
+  .stride-context main,
+  .stride-context .report-pane,
+  .conversation-view,
+  .kb-page,
+  .kb-lanes,
+  .kb-modal,
+  .group-review-page
+) {
+  position: relative;
+}
