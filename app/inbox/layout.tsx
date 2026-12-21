@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { StrideFrame } from "@/components/in-stride/StrideFrame";
 import { InboxList } from "@/components/inbox/InboxList";
+import { InboxView } from "@/components/inbox/InboxView";
 import { STAFF_ROLES, hasRole } from "@/lib/access/persona";
 import { currentVisitor } from "@/lib/access/server";
 import { loadInboxRows } from "@/lib/inbox/server";
@@ -20,9 +21,11 @@ export default async function InboxLayout({ children }: { children: ReactNode })
   return (
     <StrideFrame role={visitor.persona.role}>
       <div className="layout">
-        {/* Group review (ticket 08) is reached from the list's footer, as in the walkthrough. */}
-        <InboxList rows={rows} />
-        {children}
+        <InboxView rows={rows}>
+          {/* Group review (ticket 08) is reached from the list's footer, as in the walkthrough. */}
+          <InboxList rows={rows} />
+          {children}
+        </InboxView>
       </div>
     </StrideFrame>
   );

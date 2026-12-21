@@ -200,49 +200,73 @@ test("the report leads with title, customer, rating, quote and wording source, t
     ),
   ).toBe(true);
 
-  // Progress is beside the tags, in words about suggestions; no footer says "Done".
-  await expect(tagging.getByRole("heading", { name: "Review suggested tags" })).toBeVisible();
-  await expect(tagging.getByTestId("tagging-progress")).toHaveText(
-    "2 suggestions awaiting review · No tags confirmed",
+  // Tag review as the walkthrough has it: ticked chips and one green action.
+  // No footer says "Done", and nothing repeats counts or per-row buttons.
+  await expect(tagging.getByRole("heading", { name: "Review suggested triage labels" })).toBeVisible();
+  const incomplete = tagging.getByRole("checkbox", { name: "Incomplete work" });
+  const slow = tagging.getByRole("checkbox", { name: "Slow" });
+  await expect(incomplete).toBeChecked();
+  await expect(slow).toBeChecked();
+  await expect(tagging.getByRole("button", { name: /^(Approve|Dismiss)/ })).toHaveCount(0);
+  await expect(tagging.getByRole("button", { name: "Confirm labels" })).toHaveCSS(
+    "background-color",
+    "rgb(20, 103, 75)",
   );
-  await expect(tagging.getByTestId("tagging-job-state")).toHaveText("Suggestions ready");
   await expect(page.getByTestId("tagging-job")).toHaveCount(1);
   await expect(tagging.getByTestId("tagging-job")).toHaveCount(1);
+  await expect(tagging.getByTestId("tagging-job")).toBeHidden();
   await expect(page.getByRole("region", { name: "Background work" })).toHaveCount(0);
   await expect(card.getByText("Done", { exact: true })).toHaveCount(0);
+  await expect(card).not.toContainText(/awaiting review|tags? confirmed/i);
   await expect(tagging.getByTestId("tagging-no-tags")).toHaveCount(0);
   await expect(card).not.toContainText("Not tags until you approve them");
-  await expect(tagging.getByRole("button", { name: "Approve Incomplete work" })).toBeVisible();
-  await expect(tagging.getByRole("button", { name: "Dismiss Incomplete work" })).toBeVisible();
   await expect(tagging.getByLabel("Add a tag")).toBeVisible();
 
-  // Each confirmed tag is a chip with a compact × named for the tag.
-  await tagging.getByRole("button", { name: "Approve Incomplete work" }).click();
+  // Each reason can be inspected from its chip: by keyboard focus, and it is
+  // the checkbox's description for a screen reader.
+  await expect(incomplete).toHaveAccessibleDescription(
+    "Suggested because: The comment says files were skipped.",
+  );
+  await slow.focus();
+  await expect(tagging.getByTestId("tagging-reason")).toHaveText("Slow: From the rating.");
+  await incomplete.focus();
+  await expect(tagging.getByTestId("tagging-reason")).toHaveText(
+    "Incomplete work: The comment says files were skipped.",
+  );
+
+  // A tag added by hand is a chip with a compact × named for the tag.
   await addTag(tagging, "Praise");
   const chips = tagging.getByTestId("tagging-tags").getByRole("listitem");
-  await expect(chips).toHaveCount(2);
-  await expect(tagging.getByTestId("tagging-progress")).toHaveText(
-    "1 suggestion awaiting review · 2 tags confirmed",
-  );
-  for (const name of ["Incomplete work", "Praise"]) {
-    const remove = tagging.getByRole("button", { name: `Remove tag ${name}`, exact: true });
-    await expect(remove).toHaveText("×");
-    const box = await remove.boundingBox();
-    expect(box?.width).toBeLessThanOrEqual(44);
-  }
-  await tagging.getByRole("button", { name: "Remove tag Praise", exact: true }).click();
+  await expect(chips).toHaveText([/Praise/]);
+  const remove = tagging.getByRole("button", { name: "Remove tag Praise", exact: true });
+  await expect(remove).toHaveText("×");
+  expect((await remove.boundingBox())?.width).toBeLessThanOrEqual(44);
+  await remove.click();
+  await expect(chips).toHaveCount(0);
+
+  // Unticking dismisses on confirm; the ticked one becomes a tag. The panel
+  // is then the compact confirmed view, which says "confirmed" once.
+  await slow.uncheck();
+  await tagging.getByRole("button", { name: "Confirm labels" }).click();
+  await expect(tagging.getByRole("heading", { name: "Labels confirmed" })).toBeVisible();
   await expect(chips).toHaveText([/Incomplete work/]);
-  // Once nothing waits, the panel says the tags are confirmed, not "Done".
-  await tagging.getByRole("button", { name: "Dismiss Slow" }).click();
-  await expect(tagging.getByRole("heading", { name: "Tags confirmed" })).toBeVisible();
-  await expect(tagging.getByTestId("tagging-progress")).toHaveText(
-    "Nothing awaiting review · 1 tag confirmed",
-  );
+  await expect(tagging.getByText(/confirmed/i)).toHaveCount(1);
+  await expect(tagging.getByRole("checkbox")).toHaveCount(0);
+  await expect(tagging.getByRole("button", { name: /^Remove tag/ })).toHaveCount(0);
   await expect(tagging.getByTestId("tagging-job-state")).toHaveText("");
+  await expect(card.getByTestId("triage-card-status")).toHaveText("Triaged");
+
+  // Edit labels returns to the chips, each with its remove control.
+  await tagging.getByRole("button", { name: "Edit labels" }).click();
+  await expect(
+    tagging.getByRole("button", { name: "Remove tag Incomplete work", exact: true }),
+  ).toBeVisible();
+  await tagging.getByRole("button", { name: "Confirm labels" }).click();
+  await expect(tagging.getByRole("heading", { name: "Labels confirmed" })).toBeVisible();
 
   // Context: three short sections from what was recorded.
   await expect(section("What happened").getByTestId("triage-card-what-happened")).toHaveText(
-    "Maya Chen rated “Evidence matrix” Not good when Esquire asked about it.",
+    /^Maya Chen asked Esquire: “.+” Esquire answered with “Evidence matrix” and then asked for feedback\.$/,
   );
   await expect(section("Why we asked").getByTestId("triage-card-trigger-outcome")).toHaveText(
     "Esquire delivered complete work",
@@ -368,7 +392,6 @@ test("the tag picker searches saved tags by typing and never offers to create on
   await expect(options).toHaveText(["Create “Billing question”"]);
 });
 
-// Depends on the tag storage contract: POST .../tags accepting { label }.
 test("a triager creates a tag by name, and it is saved for reuse without duplicates", async ({
   page,
 }) => {
@@ -520,7 +543,8 @@ test("a late comment shows on the already-open report without a reload, and unse
   // three things: the Needs triage view, a tag chosen by hand, and a note.
   await expect(jobState).toHaveAttribute("data-state", "done");
   await expect(card.getByTestId("triage-card-comment")).toHaveText("No comment");
-  await tagging.getByRole("button", { name: "Approve Slow" }).click();
+  // Typing a suggested label in the picker approves that suggestion alone.
+  await addTag(tagging, "Slow");
   await expect(tags).toHaveText([/Slow.*Proposed by AI, approved by Tomas Reyes/]);
   await expect(proposals).toHaveText([/Praise.*From the rating alone\./]);
   await needs.click();
@@ -568,4 +592,152 @@ test("a late comment shows on the already-open report without a reload, and unse
   expect((await page.request.get(`/api/inbox/reports/${reference}/changes`)).status()).toBe(403);
 
   await staffContext.close();
+});
+
+/** Whether two boxes overlap by more than a hair. */
+function overlap(
+  a: { x: number; y: number; width: number; height: number },
+  b: { x: number; y: number; width: number; height: number },
+): boolean {
+  return (
+    a.x < b.x + b.width - 0.5 &&
+    b.x < a.x + a.width - 0.5 &&
+    a.y < b.y + b.height - 0.5 &&
+    b.y < a.y + a.height - 0.5
+  );
+}
+
+test("the urgent cue on an Inbox row is one intact line that overlaps nothing, wide and narrow", async ({
+  page,
+}) => {
+  await enterEsquire(page);
+  await scriptTagger(page);
+  const reference = await sendFormReport(page, "terrible");
+  await actAs(page, "Triager");
+  await page.goto(`/inbox/${reference}`);
+  const internal = page.getByTestId("internal");
+  await internal.getByRole("button", { name: "Request urgent product review" }).click();
+  await internal.getByLabel("Why does this need urgent review?").fill("The customer may be misled.");
+  await internal.getByRole("button", { name: "Send to product owner" }).click();
+  await expect(internal.getByTestId("internal-escalation")).toBeVisible();
+
+  const row = page.getByTestId("inbox-report").filter({ hasText: reference });
+  const badge = row.getByTestId("inbox-urgent");
+  for (const [width, height] of [
+    [1280, 800],
+    [390, 844],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(badge).toHaveText("Urgent review");
+    await expect(badge).toHaveAccessibleName("Urgent review requested");
+    await expect(row).toContainText("Northline Legal · Needs triage");
+    const geometry = await row.evaluate((node) => {
+      const box = (element: Element) => {
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return { x, y, width, height };
+      };
+      const flag = node.querySelector('[data-testid="inbox-urgent"]')!;
+      const style = getComputedStyle(flag);
+      return {
+        row: box(node.querySelector("a")!),
+        flag: box(flag),
+        lines: flag.getClientRects().length,
+        lineHeight: parseFloat(style.lineHeight),
+        border: style.borderTopWidth,
+        siblings: [node.querySelector(".rtitle")!, node.querySelector("small")!].map(box),
+      };
+    });
+    // One line, no leaked box styling, inside the row, clear of the row's text.
+    expect(geometry.lines).toBe(1);
+    expect(geometry.border).toBe("0px");
+    expect(geometry.flag.height).toBeLessThanOrEqual(geometry.lineHeight + 1);
+    expect(geometry.flag.x).toBeGreaterThanOrEqual(geometry.row.x);
+    expect(geometry.flag.x + geometry.flag.width).toBeLessThanOrEqual(geometry.row.x + geometry.row.width);
+    expect(geometry.flag.y).toBeGreaterThanOrEqual(geometry.row.y);
+    expect(geometry.flag.y + geometry.flag.height).toBeLessThanOrEqual(geometry.row.y + geometry.row.height);
+    for (const sibling of geometry.siblings) expect(overlap(geometry.flag, sibling)).toBe(false);
+  }
+});
+
+test("a dark OS still gets the light Inbox, persona switcher included", async ({ page }) => {
+  await enterEsquire(page);
+  await scriptTagger(page);
+  const reference = await sendFormReport(page, "fine");
+  await actAs(page, "Triager");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto(`/inbox/${reference}`);
+  await expect(page.getByTestId("triage-card")).toBeVisible();
+
+  const WHITE = "rgb(255, 255, 255)";
+  const INK = "rgb(32, 41, 37)";
+  const frame = page.locator(".stride-context");
+  await expect(page.locator("body")).toHaveCSS("background-color", WHITE);
+  await expect(frame).toHaveCSS("background-color", WHITE);
+  await expect(frame).toHaveCSS("color", INK);
+  await expect(page.getByRole("complementary", { name: "Reports" })).toHaveCSS(
+    "background-color",
+    "rgb(246, 248, 247)",
+  );
+  await expect(page.locator('[data-testid="inbox-report"] a[aria-current]')).toHaveCSS(
+    "background-color",
+    "rgb(226, 230, 231)",
+  );
+  await expect(page.getByTestId("triage-card").locator(".quote")).toHaveCSS(
+    "background-color",
+    "rgb(246, 248, 247)",
+  );
+  // Persona buttons: the inactive ones stay dark text on white, the active one green.
+  const personas = page.getByRole("group", { name: "Demo persona" });
+  const inactive = personas.getByRole("button", { name: /Attorney/ });
+  await expect(inactive).toHaveAttribute("aria-pressed", "false");
+  await expect(inactive).toHaveCSS("background-color", WHITE);
+  await expect(inactive).toHaveCSS("color", INK);
+  await expect(personas.getByRole("button", { name: /Triager/ })).toHaveCSS(
+    "background-color",
+    "rgb(18, 94, 70)",
+  );
+  // The conversation-less card's fields and buttons are light too.
+  await expect(page.getByTestId("internal").getByRole("button", { name: "Upvote", exact: true })).toHaveCSS(
+    "background-color",
+    WHITE,
+  );
+  await expect(page.getByTestId("tagging").getByRole("combobox")).toHaveCSS("background-color", WHITE);
+});
+
+test("Next report follows the list as it is filtered, and is absent when there is none", async ({
+  page,
+}) => {
+  await enterEsquire(page);
+  await scriptTagger(page);
+  const oldest = await sendFormReport(page, "fine");
+  const middle = await sendFormReport(page, "great");
+  const newest = await sendFormReport(page, "terrible");
+  await actAs(page, "Triager");
+  await page.goto(`/inbox/${middle}`);
+  const tagging = page.getByTestId("tagging");
+  const card = page.getByTestId("triage-card");
+  const next = tagging.getByRole("link", { name: "Next report →" });
+
+  // Tag the middle report: confirmed, with the next row of Recent on offer.
+  await expect(next).toHaveCount(0);
+  await addTag(tagging, "Slow");
+  await tagging.getByRole("button", { name: "Confirm labels" }).click();
+  await expect(tagging.getByRole("heading", { name: "Labels confirmed" })).toBeVisible();
+  await expect(next).toHaveAttribute("href", `/inbox/${oldest}`);
+
+  // Under Needs triage the report has left the list: next is that list's first.
+  await page.getByRole("button", { name: /^Needs triage/ }).click();
+  await expect(next).toHaveAttribute("href", `/inbox/${newest}`);
+  await next.click();
+  await expect(page).toHaveURL(new RegExp(`/inbox/${newest}$`));
+  await expect(card.getByTestId("triage-card-reference")).toHaveText(newest);
+  await expect(page.getByRole("button", { name: /^Needs triage/ })).toHaveAttribute("aria-pressed", "true");
+
+  // The last report of the list offers no next one.
+  await page.getByRole("button", { name: "Recent" }).click();
+  await page.goto(`/inbox/${oldest}`);
+  await addTag(tagging, "Slow");
+  await tagging.getByRole("button", { name: "Confirm labels" }).click();
+  await expect(tagging.getByRole("heading", { name: "Labels confirmed" })).toBeVisible();
+  await expect(next).toHaveCount(0);
 });

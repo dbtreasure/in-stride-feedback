@@ -57,9 +57,6 @@ test("a triager approves and corrects the tags AI proposed", async ({ page }) =>
   // footer elsewhere that could pass for "triage finished".
   await expect(tagging.getByTestId("tagging-job-state")).toHaveAttribute("data-state", "done");
   await expect(tagging.getByTestId("tagging-job-state")).toHaveText("Suggestions ready");
-  await expect(tagging.getByTestId("tagging-progress")).toHaveText(
-    "2 suggestions awaiting review · No tags confirmed",
-  );
   await expect(page.getByTestId("tagging-job")).toHaveCount(1);
   await expect(tagging.getByTestId("tagging-job")).toHaveCount(1);
   await expect(page.getByRole("region", { name: "Background work" })).toHaveCount(0);
@@ -73,17 +70,33 @@ test("a triager approves and corrects the tags AI proposed", async ({ page }) =>
   await expect(proposals.nth(0)).toContainText("Word export");
   await expect(proposals.nth(0)).toContainText("The attorney was exporting to Word.");
   await expect(proposals.nth(1)).toContainText("Slow");
+  // Each is a ticked chip; there is one action, not a pair of buttons per row.
+  await expect(tagging.getByRole("checkbox", { name: "Word export" })).toBeChecked();
+  await expect(tagging.getByRole("checkbox", { name: "Slow" })).toBeChecked();
+  await expect(tagging.getByRole("button", { name: /^(Approve|Dismiss)/ })).toHaveCount(0);
 
-  // Approve one.
-  await tagging.getByRole("button", { name: "Approve Word export" }).click();
+  // Approve one and dismiss the other: untick it, then confirm once.
+  await tagging.getByRole("checkbox", { name: "Slow" }).uncheck();
+  await tagging.getByRole("button", { name: "Confirm labels" }).click();
   const tags = tagging.getByTestId("tagging-tags").getByRole("listitem");
+  await expect(tagging.getByRole("heading", { name: "Labels confirmed" })).toBeVisible();
   await expect(tags).toHaveCount(1);
   await expect(tags.nth(0)).toContainText("Word export");
   await expect(tags.nth(0)).toContainText("Proposed by AI, approved by Tomas Reyes");
-
-  // Correct the other: dismiss it and add the right tag by hand.
-  await tagging.getByRole("button", { name: "Dismiss Slow" }).click();
   await expect(tagging.getByTestId("tagging-proposals")).toHaveCount(0);
+  expect(
+    await queryDatabase(
+      `select tag_id, status from tag_proposals
+        where report_id = (select id from reports where reference = $1) order by tag_id`,
+      [reference],
+    ),
+  ).toEqual([
+    { tag_id: "slow", status: "dismissed" },
+    { tag_id: "word_export", status: "approved" },
+  ]);
+
+  // Correct the other: add the right tag by hand.
+  await tagging.getByRole("button", { name: "Edit labels" }).click();
   await addTag(tagging, "Lost formatting");
   await expect(tags).toHaveCount(2);
   await expect(tags.nth(1)).toContainText("Lost formatting");
@@ -103,6 +116,7 @@ test("a triager approves and corrects the tags AI proposed", async ({ page }) =>
   await page.goto(`/inbox/${reference}`);
   await expect(tags).toHaveText([/Word export/, /Lost formatting/]);
   // The dismissed tag is not on the report, but can still be added by hand.
+  await tagging.getByRole("button", { name: "Edit labels" }).click();
   await tagging.getByLabel("Add a tag").fill("slo");
   await expect(tagging.getByRole("option", { name: "Slow", exact: true })).toHaveCount(1);
   await tagging.getByLabel("Add a tag").fill("");
@@ -182,6 +196,7 @@ test("a report stays triageable while its job is held, retrying and failed, and 
 
   // Her hand-added tags stood throughout, and the proposal is hers to approve.
   await expect(tags).toHaveText([/Incomplete work/, /Slow/]);
-  await tagging.getByRole("button", { name: "Approve Praise" }).click();
-  await expect(tags).toHaveText([/Incomplete work/, /Slow/, /Praise/]);
+  await expect(tagging.getByRole("checkbox", { name: "Praise" })).toBeChecked();
+  await tagging.getByRole("button", { name: "Confirm labels" }).click();
+  await expect(tags).toHaveText([/Incomplete work/, /Slow/, /Praise.*Proposed by AI, approved by Tomas Reyes/]);
 });

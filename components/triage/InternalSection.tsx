@@ -159,7 +159,7 @@ export function InternalSection({
           >
             <button
               type="button"
-              className="notice"
+              className="urgent"
               aria-expanded={shown === "urgency"}
               onClick={() => setShown(shown === "urgency" ? null : "urgency")}
             >
@@ -227,7 +227,7 @@ export function InternalSection({
         ) : (
           <ol data-testid="internal-thread">
             {internal.comments.map((entry) => (
-              <li key={entry.id} className="message" data-role={entry.authorRole}>
+              <li key={entry.id} className="note" data-role={entry.authorRole}>
                 <Avatar name={entry.authorName} />
                 <div className="copy">
                   <div className="tagline">

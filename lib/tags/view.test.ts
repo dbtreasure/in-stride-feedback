@@ -4,7 +4,6 @@ import {
   cardJobState,
   jobStateDetail,
   jobStateLabel,
-  reviewProgress,
   sameTagName,
   suggestionStatusLabel,
   tagProvenance,
@@ -71,7 +70,7 @@ describe("who put a tag on a report", () => {
   });
 });
 
-describe("review progress beside the tags", () => {
+describe("suggestion status and tag names beside the tags", () => {
   const job = (state: CardJob["state"]): CardJob => ({
     id: "j",
     state,
@@ -87,12 +86,6 @@ describe("review progress beside the tags", () => {
     expect(suggestionStatusLabel(job("failed"))).toBe("Suggestions failed");
     expect(suggestionStatusLabel(job("done"))).toBe("Suggestions ready");
     expect(suggestionStatusLabel(null)).toBe("No AI suggestions");
-  });
-
-  it("counts what waits for a person apart from what is confirmed", () => {
-    expect(reviewProgress({ proposals: 2, tags: 1 })).toBe("2 suggestions awaiting review · 1 tag confirmed");
-    expect(reviewProgress({ proposals: 1, tags: 0 })).toBe("1 suggestion awaiting review · No tags confirmed");
-    expect(reviewProgress({ proposals: 0, tags: 2 })).toBe("Nothing awaiting review · 2 tags confirmed");
   });
 
   it("matches a typed tag name whatever its case and spacing", () => {

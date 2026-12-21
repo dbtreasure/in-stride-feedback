@@ -64,22 +64,52 @@ export function accountLabel(monthlyRecurringRevenueCents: number | null): strin
   return monthlyRecurringRevenueCents === 0 ? "Trial, no paid revenue" : "Paid customer";
 }
 
-/** One sentence on how the report came about, from what was recorded. */
+/** The longest stretch of the attorney's own request quoted in "What happened". */
+const MAX_REQUEST_CHARS = 180;
+
+function shortened(text: string): string {
+  const tidy = text.trim().replace(/\s+/g, " ");
+  return tidy.length <= MAX_REQUEST_CHARS ? tidy : `${tidy.slice(0, MAX_REQUEST_CHARS - 1).trimEnd()}…`;
+}
+
+/**
+ * What the attorney had asked for when Esquire asked for feedback: their last
+ * message before the reply that earned the feedback prompt. Null when the
+ * conversation marks no such reply, or nothing of theirs precedes it.
+ */
+export function requestBehindPrompt(
+  excerpt: readonly { role: string; content: string; earnedPrompt: boolean }[],
+): string | null {
+  const earned = excerpt.findIndex((message) => message.earnedPrompt);
+  if (earned === -1) return null;
+  const request = excerpt.slice(0, earned).findLast((message) => message.role === "user");
+  return request ? shortened(request.content) : null;
+}
+
+/**
+ * A sentence or two on the work the report is about, from what was recorded:
+ * the task, what the attorney asked for, and where the report came from. The
+ * rating leads the card and is not repeated here. Nothing is inferred: a
+ * report with no task says only how it arrived.
+ */
 export function whatHappened(report: {
   source: ReportSource;
   taskTitle: string | null;
   customerName: string | null;
-  rating: ReportRating | null;
+  /** The attorney's request, from `requestBehindPrompt`. */
+  request: string | null;
 }): string {
   const who = report.customerName;
-  const rating = report.rating === null ? null : ratingLabel(report.rating);
   if (report.source === "email") {
-    return `This report arrived by email, ${who ? `from ${who}` : "attributed to nobody"}, with ${rating ? `the rating ${rating}` : "no rating"}.`;
+    return `This report arrived by email, ${who ? `from ${who}` : "attributed to nobody"}. It is not tied to a task in Esquire.`;
   }
   const subject = who ?? "Someone not attributed";
   if (report.source === "form") {
-    return `${subject} opened the feedback form in Esquire and chose ${rating ?? "no rating"}.`;
+    return `${subject} sent this from the feedback form in Esquire, not in answer to a feedback prompt. It is not tied to a task.`;
   }
   const work = report.taskTitle ? `“${report.taskTitle}”` : "a task";
-  return `${subject} rated ${work} ${rating ?? "without a rating"} when Esquire asked about it.`;
+  if (report.request === null) {
+    return `${subject} was working with Esquire on ${work} when Esquire asked for feedback.`;
+  }
+  return `${subject} asked Esquire: “${report.request}” Esquire answered with ${work} and then asked for feedback.`;
 }

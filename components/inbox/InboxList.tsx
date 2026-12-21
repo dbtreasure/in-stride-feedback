@@ -4,7 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useId, useState, type ReactNode } from "react";
 import type { InboxRow } from "@/lib/inbox/rows";
-import { rowsFor, triageStatusLabel, type InboxFilter } from "@/lib/inbox/view";
+import { rowsFor, triageStatusLabel } from "@/lib/inbox/view";
+import { useInboxView } from "./InboxView";
 import { firmLabel } from "@/lib/triage/card-view";
 
 /** How many rows show before "Show all": ten beside the report, two stacked above it. */
@@ -27,7 +28,9 @@ export function InboxList({
   footer?: ReactNode;
 }) {
   const pathname = usePathname();
-  const [filter, setFilter] = useState<InboxFilter>("recent");
+  const view = useInboxView();
+  const filter = view?.filter ?? "recent";
+  const setFilter = view?.setFilter ?? (() => {});
   const [expanded, setExpanded] = useState(false);
   const listId = useId();
 
@@ -67,20 +70,17 @@ export function InboxList({
               <small>
                 <span data-testid="inbox-report-reference">{row.reference}</span> ·{" "}
                 {firmLabel(row.firmName)} · {triageStatusLabel(row.needsTriage)}
-                {row.escalated && (
-                  <>
-                    {" · "}
-                    <span
-                      className="notice"
-                      role="note"
-                      aria-label="Urgent review requested"
-                      data-testid="inbox-urgent"
-                    >
-                      Urgent review
-                    </span>
-                  </>
-                )}
               </small>
+              {row.escalated && (
+                <span
+                  className="urgent-flag"
+                  role="note"
+                  aria-label="Urgent review requested"
+                  data-testid="inbox-urgent"
+                >
+                  Urgent review
+                </span>
+              )}
             </Link>
           </li>
         ))}

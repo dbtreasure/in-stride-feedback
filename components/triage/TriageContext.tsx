@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import type { ReportContext } from "@/lib/inbox/rows";
-import { accountLabel, whatHappened } from "@/lib/inbox/view";
+import { accountLabel, requestBehindPrompt, whatHappened } from "@/lib/inbox/view";
 import {
   customerLabel,
   firmLabel,
@@ -114,7 +114,7 @@ export function TriageContext({
             source: context.source,
             taskTitle: context.taskTitle,
             customerName: card.customerName,
-            rating: card.rating,
+            request: requestBehindPrompt(card.excerpt),
           })}
         </p>
         <div className="bar">

@@ -124,6 +124,7 @@ export function TagPicker({
             id={`${listId}-${option.key}`}
             role="option"
             aria-selected={index === marked}
+            aria-label={option.label}
             // Keeps the field focused, so choosing does not close the list first.
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => choose(option)}

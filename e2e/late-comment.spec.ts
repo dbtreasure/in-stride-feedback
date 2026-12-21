@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import {
   actAs,
+  addTag,
   currentConversationId,
   enterEsquire,
   queryDatabase,
@@ -68,7 +69,8 @@ test("a late comment is reassessed on the same report and the approved tag stays
   await expect(tagging.getByTestId("tagging-job-state")).toHaveAttribute("data-state", "done");
   await expect(card.getByTestId("triage-card-comment")).not.toContainText(COMMENT);
   await expect(proposals).toHaveText([/Slow.*From the rating alone\./, /Praise.*From the rating alone\./]);
-  await tagging.getByRole("button", { name: "Approve Slow" }).click();
+  // Typing a suggested label in the picker approves that suggestion alone.
+  await addTag(tagging, "Slow");
   await expect(tags).toHaveText([/Slow.*Proposed by AI, approved by Tomas Reyes/]);
 
   // Only now does the attorney add her comment, in her own words.

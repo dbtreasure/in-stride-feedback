@@ -126,19 +126,6 @@ export function suggestionStatusLabel(job: CardJob | null): string {
   return job === null ? "No AI suggestions" : SUGGESTION_STATUS_LABELS[job.state];
 }
 
-/** What still waits for a person, apart from what a person has confirmed. */
-export function reviewProgress(counts: { proposals: number; tags: number }): string {
-  const waiting =
-    counts.proposals === 0
-      ? "Nothing awaiting review"
-      : `${counts.proposals} ${counts.proposals === 1 ? "suggestion" : "suggestions"} awaiting review`;
-  const confirmed =
-    counts.tags === 0
-      ? "No tags confirmed"
-      : `${counts.tags} ${counts.tags === 1 ? "tag" : "tags"} confirmed`;
-  return `${waiting} · ${confirmed}`;
-}
-
 /** The longest name a staff member may give a new tag. */
 export const MAX_TAG_NAME_CHARS = 40;
 

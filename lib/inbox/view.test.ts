@@ -5,6 +5,7 @@ import {
   reportTitle,
   rowsFor,
   triageStatusLabel,
+  requestBehindPrompt,
   whatHappened,
 } from "./view";
 
@@ -74,21 +75,59 @@ describe("the account line", () => {
 });
 
 describe("what happened", () => {
-  it("names the task and the feedback prompt for a prompted report", () => {
-    expect(
-      whatHappened({ source: "prompt", taskTitle: "Evidence matrix", customerName: "Maya Chen", rating: "not_good" }),
-    ).toBe("Maya Chen rated “Evidence matrix” Not good when Esquire asked about it.");
+  const excerpt = [
+    { role: "user", content: "Review these five files\n and build an evidence matrix.", earnedPrompt: false },
+    { role: "assistant", content: "Evidence matrix: three files reviewed.", earnedPrompt: true },
+    { role: "user", content: "Why are two missing?", earnedPrompt: false },
+  ];
+
+  it("finds what the attorney asked for before the reply that earned the prompt", () => {
+    expect(requestBehindPrompt(excerpt)).toBe("Review these five files and build an evidence matrix.");
   });
 
-  it("says a form report was sent from the feedback form", () => {
-    expect(
-      whatHappened({ source: "form", taskTitle: null, customerName: "Maya Chen", rating: "fine" }),
-    ).toBe("Maya Chen opened the feedback form in Esquire and chose Fine.");
+  it("finds no request when no reply earned a prompt or nothing precedes it", () => {
+    expect(requestBehindPrompt(excerpt.map((message) => ({ ...message, earnedPrompt: false })))).toBeNull();
+    expect(requestBehindPrompt(excerpt.slice(1))).toBeNull();
+    expect(requestBehindPrompt([])).toBeNull();
   });
 
-  it("does not name a sender or a rating an emailed report lacks", () => {
+  it("shortens a long request", () => {
+    const long = requestBehindPrompt([
+      { role: "user", content: "word ".repeat(100), earnedPrompt: false },
+      { role: "assistant", content: "Done.", earnedPrompt: true },
+    ]);
+    expect(long).toHaveLength(180);
+    expect(long?.endsWith("…")).toBe(true);
+  });
+
+  it("tells the task and the request of a prompted report, without repeating the rating", () => {
     expect(
-      whatHappened({ source: "email", taskTitle: null, customerName: null, rating: null }),
-    ).toBe("This report arrived by email, attributed to nobody, with no rating.");
+      whatHappened({
+        source: "prompt",
+        taskTitle: "Evidence matrix",
+        customerName: "Maya Chen",
+        request: "Review these five files and build an evidence matrix.",
+      }),
+    ).toBe(
+      "Maya Chen asked Esquire: “Review these five files and build an evidence matrix.” Esquire answered with “Evidence matrix” and then asked for feedback.",
+    );
+  });
+
+  it("names only the task when the request is not recorded", () => {
+    expect(
+      whatHappened({ source: "prompt", taskTitle: "Evidence matrix", customerName: "Maya Chen", request: null }),
+    ).toBe("Maya Chen was working with Esquire on “Evidence matrix” when Esquire asked for feedback.");
+  });
+
+  it("says plainly that a form report is tied to no task", () => {
+    expect(whatHappened({ source: "form", taskTitle: null, customerName: "Maya Chen", request: null })).toBe(
+      "Maya Chen sent this from the feedback form in Esquire, not in answer to a feedback prompt. It is not tied to a task.",
+    );
+  });
+
+  it("does not name a sender an emailed report lacks", () => {
+    expect(whatHappened({ source: "email", taskTitle: null, customerName: null, request: null })).toBe(
+      "This report arrived by email, attributed to nobody. It is not tied to a task in Esquire.",
+    );
   });
 });

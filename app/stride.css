@@ -7,13 +7,13 @@
 .stride-context {
   /* The approved design is light, whatever the OS prefers. */
   color-scheme: light;
-  --ink: light-dark(#202925, #e5ede9);
-  --flat: light-dark(#fff, #181d1b);
-  --quiet: light-dark(#f6f8f7, #202824);
-  --edge: light-dark(#dae1dc, #3b4841);
-  --faint: light-dark(#586760, #afc0b8);
-  --focus: light-dark(#e4f2ea, #1f4031);
-  --accent: light-dark(#14674b, #88d9b6);
+  --ink: #202925;
+  --flat: #fff;
+  --quiet: #f6f8f7;
+  --edge: #dae1dc;
+  --faint: #586760;
+  --focus: #e4f2ea;
+  --accent: #14674b;
   --pad: 20px;
 
   /* The frame fills the window under the persona switcher; the list and the
@@ -204,7 +204,7 @@
 
 /* Selection is neutral, apart from the status and from urgency. */
 .stride-context aside li a[aria-current] {
-  background: light-dark(#e2e6e7, #363e40);
+  background: #e2e6e7;
   color: var(--ink);
   box-shadow: inset 3px 0 var(--ink);
 }
@@ -260,9 +260,19 @@
   padding-top: 14px;
 }
 
-.stride-context .notice {
-  color: light-dark(#994015, #ffc395);
+.stride-context .urgent,
+.stride-context .urgent-flag {
+  color: #994015;
   font-weight: 550;
+}
+
+/* The list's urgent cue: one intact line of its own under the row's facts. */
+.stride-context .urgent-flag {
+  display: inline-flex;
+  flex: none;
+  justify-self: start;
+  white-space: nowrap;
+  font-size: 12px;
 }
 
 /* The report's lead. */
@@ -326,16 +336,16 @@
 .stride-context .task .dim,
 .stride-context .task .status {
   line-height: 1.5;
-}
-
-.stride-context .task .status {
   font-size: 12px;
   color: var(--faint);
 }
 
-.stride-context .task .group {
-  display: grid;
-  gap: 6px;
+.stride-context .task .chips {
+  gap: 9px;
+}
+
+.stride-context .task .chips ul {
+  display: contents;
 }
 
 .stride-context .chip {
@@ -348,10 +358,13 @@
   line-height: 1.5;
 }
 
-/* A suggestion is not yet a tag: outlined until a person approves it. */
-.stride-context .chip-proposed {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--edge);
+.stride-context .task label.chip {
+  cursor: pointer;
+}
+
+.stride-context .task input[type="checkbox"] {
+  margin: 0 5px 0 0;
+  accent-color: var(--accent);
 }
 
 .stride-context .chip-remove {
@@ -368,26 +381,31 @@
   color: var(--ink);
 }
 
-.stride-context .row {
-  display: flex;
-  gap: 9px;
-  padding: 3px 0;
-  align-items: center;
-  flex-wrap: wrap;
-  overflow-wrap: anywhere;
+/* Confirmed: the tags as one plain line, as the walkthrough shows them. */
+.stride-context .task .plain {
+  gap: 0;
 }
 
-.stride-context .row .why {
-  flex: 1 1 12rem;
-  min-width: 0;
+.stride-context .task .plain li + li::before {
+  content: " · ";
+  white-space: pre;
 }
 
-.stride-context .row .bar {
-  gap: 6px;
+.stride-context a.button {
+  display: inline-block;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: inherit;
+  text-decoration: none;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--flat);
+  padding: 7px 11px;
 }
 
-.stride-context .row button {
-  padding: 4px 10px;
+.stride-context a.button:hover {
+  border-color: var(--accent);
 }
 
 .stride-context .picker {
@@ -412,7 +430,7 @@
   background: var(--flat);
   border: 1px solid var(--edge);
   border-radius: 9px;
-  box-shadow: 0 4px 18px light-dark(#17281e26, #0008);
+  box-shadow: 0 4px 18px #17281e26;
 }
 
 .stride-context .picker [role="listbox"] li {
@@ -430,7 +448,6 @@
   color: var(--accent);
 }
 
-.stride-context .tagging-error,
 .stride-context .notice-box {
   margin: 0;
   padding: 8px 12px;
@@ -541,7 +558,7 @@
   left: 0;
   width: min(230px, calc(100% + 55px));
   max-width: 68cqw;
-  box-shadow: 0 4px 18px light-dark(#17281e26, #0008);
+  box-shadow: 0 4px 18px #17281e26;
   background: var(--ink);
   color: var(--flat);
   padding: 10px 12px;
@@ -584,7 +601,7 @@
 }
 
 /* Private discussion. */
-.stride-context .message {
+.stride-context .note {
   display: flex;
   gap: 10px;
   padding: 12px 0;
@@ -653,12 +670,12 @@
   color: var(--ink);
   font: inherit;
   border-radius: 14px;
-  box-shadow: 0 12px 52px light-dark(#152d2333, #0009);
+  box-shadow: 0 12px 52px #152d2333;
   overscroll-behavior: contain;
 }
 
 .stride-context .report-window::backdrop {
-  background: light-dark(#11241e66, #050b09aa);
+  background: #11241e66;
 }
 
 .stride-context .report-window .report-top {
@@ -745,7 +762,7 @@
 .stride-context .workspace-nav a[aria-current] {
   background: var(--flat);
   border-color: var(--edge);
-  box-shadow: 0 1px 2px light-dark(#2133270b, #0003);
+  box-shadow: 0 1px 2px #2133270b;
 }
 
 /* Narrow: a compact list stacked above the report, the rest one tap away. */
@@ -798,10 +815,12 @@
 
 @media (pointer: coarse) {
   .stride-context button,
+  .stride-context a.button,
   .stride-context .workspace-nav a {
     min-height: 44px;
   }
 
+  .stride-context a.button,
   .stride-context .workspace-nav a {
     display: inline-flex;
     align-items: center;
@@ -816,7 +835,19 @@
 /* On In Stride screens the page around the frame is plain, as in the
    walkthrough, and the demo persona switcher sits above it. */
 body:has(.stride-context) {
+  /* Light whatever the OS prefers: the shared variables are pinned to their
+     light values here, so the persona switcher and notices stay light too. */
   color-scheme: light;
+  --bg: #fff;
+  --surface: #fff;
+  --text: #202925;
+  --muted: #586760;
+  --border: #dae1dc;
+  --error-bg: #fdecea;
+  --error-border: #b3261e;
+  --setup-bg: #fff6d9;
+  --setup-border: #8a6100;
+  color: #202925;
   background: #fff;
 }
 
