@@ -126,7 +126,7 @@ describe("work items on the Kanban (real Postgres)", () => {
     expect(items.get(`report:${alone.reference}`)).toMatchObject({
       kind: "report",
       groupId: null,
-      title: "Two files were skipped.",
+      title: "Two files were skipped",
       counts: { reports: 1, firms: 1, monthlyRecurringRevenueCents: 0 },
       internalUpvotes: 0,
       lane: "needs_decision",

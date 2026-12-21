@@ -151,7 +151,12 @@ export function Board({
   const visible = items.filter(
     (item) => (group === null || item.groupId === group) && matchesQuery(item, query),
   );
-  const inLane = (lane: BoardLane) => visible.filter((item) => item.lane === lane);
+  // Within a lane, work with an urgent review request comes first.
+  const isUrgent = (item: WorkItem) => item.reports.some((report) => report.urgent);
+  const inLane = (lane: BoardLane) => {
+    const own = visible.filter((item) => item.lane === lane);
+    return [...own.filter(isUrgent), ...own.filter((item) => !isUrgent(item))];
+  };
   const completed = inLane("completed");
   const drafts = items.filter((item) => item.draft).length;
   const filtered = group !== null || query.trim() !== "";

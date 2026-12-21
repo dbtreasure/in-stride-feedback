@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { InternalSection } from "@/components/triage/InternalSection";
 import { ReceiptSection } from "@/components/triage/ReceiptSection";
 import { ReportWatcher } from "@/components/triage/ReportWatcher";
@@ -5,6 +6,8 @@ import { TaggingSection } from "@/components/triage/TaggingSection";
 import { TriageCard } from "@/components/triage/TriageCard";
 import { TriageContext } from "@/components/triage/TriageContext";
 import { getDb } from "@/lib/db/client";
+import { getCardGrouping } from "@/lib/groups/store";
+import type { CardGrouping } from "@/lib/groups/view";
 import type { PersonaRole } from "@/lib/db/schema";
 import {
   getChangeToken,
@@ -26,6 +29,7 @@ type Loaded =
       context: ReportContext;
       tagging: CardTagging | null;
       receipt: CardReceipt | null;
+      grouping: CardGrouping | null;
       token: string | null;
     }
   | { status: "missing" }
@@ -36,7 +40,7 @@ async function load(reference: string): Promise<Loaded> {
     const db = getDb();
     // Read first: a change that lands while the rest is read is then noticed.
     const token = await getChangeToken(db, reference).catch(() => null);
-    const [card, context, tagging, receipt] = await Promise.all([
+    const [card, context, tagging, receipt, grouping] = await Promise.all([
       getTriageCard(db, reference),
       getReportContext(db, reference),
       // The report stays readable even if its tags cannot be loaded.
@@ -48,9 +52,13 @@ async function load(reference: string): Promise<Loaded> {
         console.error("[triage] could not load the card's receipt", error);
         return null;
       }),
+      getCardGrouping(db, reference).catch((error: unknown) => {
+        console.error("[triage] could not load the card's grouping", error);
+        return null;
+      }),
     ]);
     return card && context
-      ? { status: "found", card, context, tagging, receipt, token }
+      ? { status: "found", card, context, tagging, receipt, grouping, token }
       : { status: "missing" };
   } catch (error) {
     console.error("[triage] could not load the triage card", error);
@@ -104,10 +112,11 @@ function Found({
   loaded: Extract<Loaded, { status: "found" }>;
   viewer: { personaId: string; role: PersonaRole };
 }) {
-  const { card, context, tagging, receipt, token } = loaded;
+  const { card, context, tagging, receipt, grouping, token } = loaded;
   // What follows tag review: context, the staff row and discussion, then the receipt.
   const rest = (
     <>
+      <GroupingLine grouping={grouping} />
       <TriageContext card={card} context={context} />
       <InternalSection
         reference={card.reference}
@@ -138,5 +147,38 @@ function Found({
         </>
       )}
     </TriageCard>
+  );
+}
+
+/**
+ * Where the report stands among the feedback groups, with the way there: its
+ * approved group on the board, or the group review while a proposal waits.
+ */
+function GroupingLine({ grouping }: { grouping: CardGrouping | null }) {
+  if (!grouping) return null;
+  const { placement, proposal } = grouping;
+  if (placement) {
+    return (
+      <p className="dim grouping" data-testid="report-grouping">
+        {placement.group ? (
+          <>
+            Grouped under <Link href={`/kanban?group=${placement.group.id}`}>{placement.group.title}</Link>
+          </>
+        ) : (
+          "Stands alone, in no feedback group."
+        )}
+      </p>
+    );
+  }
+  if (!proposal) return null;
+  return (
+    <p className="dim grouping" data-testid="report-grouping">
+      {proposal.state === "held"
+        ? "Held for individual review."
+        : proposal.group
+          ? `AI suggests the group “${proposal.group.title}”.`
+          : "AI suggests this report stands alone."}{" "}
+      <Link href="/inbox/groups">Review suggested groups</Link>
+    </p>
   );
 }

@@ -49,6 +49,25 @@ async function referenceOf(emailId: string): Promise<string> {
   return rows[0]?.reference as string;
 }
 
+/**
+ * Screenshots of the open report at the two widths, light and with the OS set
+ * to dark, kept with the run's results for comparison with the approved
+ * design. The window is tall enough to show the whole report, and nothing
+ * runs off its side.
+ */
+async function capture(page: Page, name: string): Promise<void> {
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 1700 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: `e2e/.results/inbox-screens/actual-${name}-${width}-${colorScheme}.png` });
+    }
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize({ width: 1280, height: 720 });
+}
+
 /** The Inbox row of a report: the one headed by its reference, not a row that links to it. */
 const row = (page: Page, reference: string) =>
   page
@@ -118,6 +137,11 @@ test("an emailed report and an unknown sender's report appear in the Inbox as wh
   await expect(unknownRow.getByTestId("report-rating")).toHaveText("No rating");
   await expect(unknownRow.getByTestId("unknown-sender")).toContainText("Unknown sender");
   await expect(unknownRow).toContainText("No firm");
+  // Each is titled by the start of its own message.
+  await expect(knownRow.locator(".rtitle")).toHaveText(
+    `${marker} every heading in my Word export came out as…`,
+  );
+  await expect(unknownRow.locator(".rtitle")).toHaveText(`${marker} our downloads are blocked`);
   // Nothing in the row credits an attorney with the unknown sender's words.
   await expect(unknownRow).not.toContainText(/attorney/i);
 
@@ -142,6 +166,8 @@ test("an emailed report and an unknown sender's report appear in the Inbox as wh
   await expect(page.getByTestId("triage-card-excerpt")).toHaveCount(0);
   await expect(page.getByText("No conversation with this report")).toBeVisible();
   await expect(page.getByTestId("receipt-state")).toHaveText("No receipt");
+  await expect(page.getByTestId("triage-card-title")).toHaveText(`${marker} our downloads are blocked`);
+  await capture(page, "email-unknown-sender");
 
   // The follow-up's card links to the original, whose card lists the follow-up.
   await page.goto(`/inbox/${followUpReference}`);
@@ -158,6 +184,7 @@ test("an emailed report and an unknown sender's report appear in the Inbox as wh
   await expect(page.getByTestId("email-subject")).toHaveText("The export lost my headings");
   await expect(page.getByTestId("follow-ups").getByRole("link")).toHaveText([followUpReference]);
   await expect(page.getByTestId("triage-card-comment").locator("b")).toHaveCount(0);
+  await capture(page, "email-known-sender");
 
   // The provider repeats the first event: still one report for that email.
   const body = JSON.stringify({ type: "email.received", data: { email_id: known.emailId } });

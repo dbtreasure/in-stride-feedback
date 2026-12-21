@@ -25,7 +25,7 @@ export function StrideFrame({ role, children }: { role: PersonaRole; children: R
         <span className="dim" aria-hidden="true">
           /
         </span>{" "}
-        {WORKSPACE[role]} <StaffNav />
+        <span className="workspace">{WORKSPACE[role]}</span> <StaffNav role={role} />
       </header>
       {children}
     </div>

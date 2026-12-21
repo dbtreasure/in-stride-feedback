@@ -19,14 +19,42 @@ test.afterEach(async ({ page }) => {
   await scriptTagger(page, { release: true });
 });
 
-/** The attorney sends one rating from the feedback form, in a conversation of its own. Returns its reference. */
-async function sendFormReport(page: Page, rating: "terrible" | "fine" | "great"): Promise<string> {
+/**
+ * The attorney sends one rating from the feedback form, in a conversation of
+ * its own, with a comment when one is given. Returns its reference.
+ */
+async function sendFormReport(
+  page: Page,
+  rating: "terrible" | "fine" | "great",
+  comment?: string,
+): Promise<string> {
+  const conversationId = crypto.randomUUID();
   const response = await page.request.post("/api/reports", {
-    data: { submissionKey: crypto.randomUUID(), rating, conversationId: crypto.randomUUID() },
+    data: { submissionKey: crypto.randomUUID(), rating, conversationId },
   });
   expect(response.status()).toBe(201);
   const body = (await response.json()) as { report: { reference: string } };
+  if (comment !== undefined) {
+    const commented = await page.request.post("/api/reports/comment", {
+      data: { reference: body.report.reference, conversationId, comment, basis: "own" },
+    });
+    expect(commented.status()).toBe(201);
+  }
   return body.report.reference;
+}
+
+/** Whether the element's box lies wholly inside the window. */
+async function inWindow(target: Locator): Promise<boolean> {
+  const box = await target.boundingBox();
+  const size = target.page().viewportSize();
+  return (
+    box !== null &&
+    size !== null &&
+    box.x >= 0 &&
+    box.y >= 0 &&
+    box.x + box.width <= size.width &&
+    box.y + box.height <= size.height
+  );
 }
 
 /** The attorney is prompted about a task, rates it and comments. Returns the reference. */
@@ -85,8 +113,10 @@ test("staff move between Inbox and Kanban on every In Stride screen; the attorne
     // The board has the whole workspace: the Inbox list is not beside it.
     await expect(page.getByTestId("inbox-report")).toHaveCount(0);
 
+    // Back in the Inbox, on the report that was open when it was left.
     await nav.getByRole("link", { name: "Inbox" }).click();
-    await expect(page).toHaveURL(/\/inbox$/);
+    await expect(page).toHaveURL(new RegExp(`/inbox/${reference}$`));
+    await expect(page.getByTestId("triage-card-reference")).toHaveText(reference);
     await expect(page.getByTestId("inbox-report").first()).toBeVisible();
   }
 });
@@ -171,8 +201,10 @@ test("the report leads with title, customer, rating, quote and wording source, t
   const internal = page.getByTestId("internal");
   const section = (name: string) => card.getByRole("region", { name, exact: true });
 
-  // The lead: title from the task, then who, the rating, her words and their source.
-  await expect(card.getByRole("heading", { level: 2 })).toHaveText("Evidence matrix");
+  // The lead: a title from her own words, then who, the rating, her words and their source.
+  await expect(card.getByRole("heading", { level: 2 })).toHaveText(
+    "Two of the five files were skipped without a word",
+  );
   await expect(card.getByTestId("triage-card-customer")).toHaveText("Maya Chen");
   await expect(card.getByTestId("triage-card-firm")).toHaveText("Northline Legal");
   await expect(card.getByTestId("triage-card-rating")).toHaveText("Not good");
@@ -748,4 +780,227 @@ test("Next report follows the list as it is filtered, and is absent when there i
   await addTag(tagging, "Slow");
   await expect(tagging.getByRole("heading", { name: "Labels confirmed" })).toBeVisible();
   await expect(next).toHaveCount(0);
+});
+
+test("reports are titled by the sender's own words, in the list and on the report, with the reference beside", async ({
+  page,
+}) => {
+  await enterEsquire(page);
+  await scriptTagger(page);
+  const long = await sendFormReport(
+    page,
+    "terrible",
+    "Every heading in my Word export came out as plain body text and the outline was empty. Please look.",
+  );
+  const short = await sendFormReport(page, "fine", "The matrix skipped Amendment No. 2.");
+  const silent = await sendFormReport(page, "great");
+
+  await actAs(page, "Triager");
+  const rows = page.getByTestId("inbox-report");
+  const row = (reference: string) => rows.filter({ hasText: reference });
+  const title = page.getByTestId("triage-card-title");
+  const expected: [string, string][] = [
+    [long, "Every heading in my Word export came out as plain body text…"],
+    [short, "The matrix skipped Amendment No. 2"],
+    // No words of its own: where it came from and its rating, nothing invented.
+    [silent, "Feedback form report · Great"],
+  ];
+  for (const [reference, words] of expected) {
+    await expect(row(reference).locator(".rtitle")).toHaveText(words);
+    await expect(row(reference).getByTestId("inbox-report-reference")).toHaveText(reference);
+    await row(reference).getByRole("link").click();
+    await expect(page.getByTestId("triage-card-reference")).toHaveText(reference);
+    await expect(title).toHaveText(words);
+  }
+  // No two of them share a title.
+  const titles = await Promise.all(expected.map(([reference]) => row(reference).locator(".rtitle").innerText()));
+  expect(new Set(titles).size).toBe(3);
+});
+
+for (const [width, height] of [
+  [390, 844],
+  [1280, 800],
+] as const) {
+  test(`Next report starts the new report at its title, in view and focused, at ${width}x${height}`, async ({
+    page,
+  }) => {
+    await enterEsquire(page);
+    await scriptTagger(page);
+    const older = await sendFormReport(page, "fine", "The older report, about a slow export.");
+    const newer = await sendFormReport(page, "great", "The newer report, about a missing file.");
+    await page.setViewportSize({ width, height });
+    await actAs(page, "Triager");
+    await page.goto(`/inbox/${newer}`);
+    const tagging = page.getByTestId("tagging");
+    const title = page.getByTestId("triage-card-title");
+    await expect(title).toHaveText("The newer report, about a missing file");
+    // Opening a report does not move focus to its title.
+    await expect(title).not.toBeFocused();
+
+    await addTag(tagging, "Slow");
+    const next = tagging.getByRole("link", { name: "Next report →" });
+    await expect(next).toHaveAttribute("href", `/inbox/${older}`);
+    // Work down the report first, so the page is scrolled as it is in use.
+    await page.getByTestId("internal").getByLabel("Add an internal comment").scrollIntoViewIfNeeded();
+    await next.click();
+
+    await expect(page).toHaveURL(new RegExp(`/inbox/${older}$`));
+    await expect(title).toHaveText("The older report, about a slow export");
+    await expect(title).toBeFocused();
+    await expect.poll(() => inWindow(title)).toBe(true);
+    // The quote under it shows too, and the way back to the list is still there.
+    await expect.poll(() => inWindow(page.getByTestId("triage-card-comment"))).toBe(true);
+    await expect(page.getByTestId("inbox-list").locator('a[aria-current="page"]')).toContainText(older);
+    if (width >= 1280) {
+      await expect.poll(() => inWindow(page.getByTestId("inbox-list").locator('a[aria-current="page"]'))).toBe(true);
+    }
+
+    // A change on the open report does not take focus back to the title.
+    await page.getByTestId("internal").getByLabel("Add an internal comment").fill("Still typing");
+    await addTag(tagging, "Slow");
+    await expect(page.getByTestId("internal").getByLabel("Add an internal comment")).toHaveValue("Still typing");
+    await expect(title).not.toBeFocused();
+  });
+}
+
+test("the way to the group review shows without scrolling a long list at 1280x720", async ({ page }) => {
+  await enterEsquire(page);
+  await scriptTagger(page);
+  for (let count = 0; count < 11; count += 1) {
+    await sendFormReport(page, "fine", `Report ${count + 1} of a long list.`);
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await actAs(page, "Triager");
+  const sidebar = page.getByRole("complementary", { name: "Reports" });
+  const link = page.getByTestId("inbox-groups-link");
+  // The list is longer than the sidebar, and has not been scrolled.
+  const scroll = await sidebar.evaluate((aside) => ({
+    hidden: aside.scrollHeight - aside.clientHeight,
+    top: aside.scrollTop,
+  }));
+  expect(scroll.hidden).toBeGreaterThan(0);
+  expect(scroll.top).toBe(0);
+  await expect(link).toBeVisible();
+  expect(await inWindow(link)).toBe(true);
+  // It is what a click at its middle reaches, and no row is hidden behind it for good.
+  const reached = await link.evaluate((anchor) => {
+    const box = anchor.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return hit !== null && anchor.contains(hit);
+  });
+  expect(reached).toBe(true);
+  await sidebar.evaluate((aside) => aside.scrollTo(0, aside.scrollHeight));
+  const last = await page.getByTestId("inbox-report").filter({ visible: true }).last().boundingBox();
+  const foot = await link.boundingBox();
+  expect(last && foot && last.y + last.height <= foot.y).toBe(true);
+  await link.click();
+  await expect(page).toHaveURL(/\/inbox\/groups$/);
+});
+
+test("at 390 wide the persona switcher is one row and a tag's × is an easy target", async ({ page }) => {
+  await enterEsquire(page);
+  await scriptTagger(page);
+  const reference = await sendFormReport(page, "fine", "A report to tag at phone width.");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await actAs(page, "Triager");
+  await page.goto(`/inbox/${reference}`);
+
+  const personas = page.getByRole("group", { name: "Demo persona" }).getByRole("button");
+  const tops = await personas.evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().top));
+  expect(tops).toHaveLength(3);
+  expect(new Set(tops.map((top) => Math.round(top))).size).toBe(1);
+
+  const tagging = page.getByTestId("tagging");
+  await addTag(tagging, "Slow");
+  await addTag(tagging, "Praise");
+  const remove = tagging.getByRole("button", { name: /^Remove tag / });
+  await expect(remove).toHaveCount(2);
+  const boxes = await remove.evaluateAll((buttons) =>
+    buttons.map((button) => {
+      const box = button.getBoundingClientRect();
+      return { left: box.left, right: box.right, top: box.top, width: box.width, height: box.height };
+    }),
+  );
+  for (const box of boxes) {
+    expect(box.width).toBeGreaterThanOrEqual(24);
+    expect(box.height).toBeGreaterThanOrEqual(24);
+  }
+  // The two targets do not touch each other.
+  const [first, second] = boxes;
+  if (!first || !second) throw new Error("two tags were expected");
+  expect(first.top !== second.top || second.left - first.right >= 8 || first.left - second.right >= 8).toBe(true);
+  await remove.first().click();
+  await expect(remove).toHaveCount(1);
+});
+
+test("coming back to the Inbox returns to the report last open, and a named report still wins", async ({
+  page,
+}) => {
+  await enterEsquire(page);
+  await scriptTagger(page);
+  const chosen = await sendFormReport(page, "fine", "The report the triager is working on.");
+  const other = await sendFormReport(page, "great", "Another report, named in a link.");
+  const newest = await sendFormReport(page, "terrible", "The newest report in the Inbox.");
+  await actAs(page, "Triager");
+  const reference = page.getByTestId("triage-card-reference");
+  const current = page.getByTestId("inbox-list").locator('a[aria-current="page"]');
+  const nav = page.getByRole("navigation", { name: "In Stride" });
+
+  // With nothing remembered, the Inbox opens on the newest report.
+  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(reference).toHaveText(newest);
+
+  await page.getByTestId("inbox-report").filter({ hasText: chosen }).getByRole("link").click();
+  await expect(reference).toHaveText(chosen);
+
+  // From the board.
+  await nav.getByRole("link", { name: "Kanban" }).click();
+  await expect(page).toHaveURL(/\/kanban$/);
+  await nav.getByRole("link", { name: "Inbox" }).click();
+  await expect(page).toHaveURL(new RegExp(`/inbox/${chosen}$`));
+  await expect(reference).toHaveText(chosen);
+  await expect(current).toContainText(chosen);
+
+  // From the group review.
+  await page.getByTestId("inbox-groups-link").click();
+  await expect(page).toHaveURL(/\/inbox\/groups$/);
+  await nav.getByRole("link", { name: "Inbox" }).click();
+  await expect(page).toHaveURL(new RegExp(`/inbox/${chosen}$`));
+  await expect(reference).toHaveText(chosen);
+
+  // From Esquire, by way of the persona switcher.
+  await actAs(page, "Attorney");
+  await expect(page).toHaveURL(/\/$/);
+  await actAs(page, "Triager");
+  await expect(page).toHaveURL(new RegExp(`/inbox/${chosen}$`));
+  await expect(reference).toHaveText(chosen);
+
+  // A report named in the address is the one shown, and becomes the one remembered.
+  await page.goto(`/inbox/${other}`);
+  await expect(reference).toHaveText(other);
+  await expect(page).toHaveURL(new RegExp(`/inbox/${other}$`));
+  await page.goto("/kanban");
+  await page.goto("/inbox");
+  await expect(page).toHaveURL(new RegExp(`/inbox/${other}$`));
+  await expect(reference).toHaveText(other);
+
+  // Choosing Inbox while on a report asks for the Inbox itself, newest first,
+  // and that is then what coming back returns to.
+  await nav.getByRole("link", { name: "Inbox" }).click();
+  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(reference).toHaveText(newest);
+  await nav.getByRole("link", { name: "Kanban" }).click();
+  await expect(page).toHaveURL(/\/kanban$/);
+  await nav.getByRole("link", { name: "Inbox" }).click();
+  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(reference).toHaveText(newest);
+
+  // Each role has its own: the product owner is not taken to the triager's report.
+  await page.goto(`/inbox/${chosen}`);
+  await expect(reference).toHaveText(chosen);
+  await actAs(page, "Product owner");
+  await expect(page).toHaveURL(/\/kanban$/);
+  await nav.getByRole("link", { name: "Inbox" }).click();
+  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(reference).toHaveText(newest);
 });

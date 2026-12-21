@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
+import { ArrivalFocus } from "@/components/inbox/InboxView";
 import { EmailSection } from "@/components/inbound/EmailSection";
 import type { ReportContext } from "@/lib/inbox/rows";
-import { reportTitle, sourceLabel, triageStatusLabel } from "@/lib/inbox/view";
+import { sourceLabel, triageStatusLabel } from "@/lib/inbox/view";
+import { reportTitle } from "@/lib/reports/title";
 import {
   authorshipLabel,
   commentLabel,
@@ -56,8 +58,15 @@ export function TriageCard({
           </div>
           {notice}
         </div>
-        <h2 id={headingId} data-testid="triage-card-title">
-          {reportTitle({ taskTitle: context?.taskTitle ?? null, source: card.source })}
+        <ArrivalFocus reference={card.reference} headingId={headingId} />
+        <h2 id={headingId} tabIndex={-1} data-testid="triage-card-title">
+          {reportTitle({
+            comment: card.comment,
+            emailSubject: card.emailSubject,
+            taskTitle: context?.taskTitle ?? null,
+            source: card.source,
+            rating: card.rating,
+          })}
         </h2>
         <span className="dim">
           <span data-testid="triage-card-customer">{customerLabel(card.customerName)}</span> ·{" "}

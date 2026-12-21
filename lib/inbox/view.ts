@@ -7,12 +7,6 @@ import { ratingLabel } from "@/lib/triage/card-view";
  * card. Plain functions over data already loaded; nothing here is invented.
  */
 
-const SOURCE_TITLES: Record<ReportSource, string> = {
-  prompt: "Feedback prompt report",
-  form: "Feedback form report",
-  email: "Email report",
-};
-
 const SOURCE_LABELS: Record<ReportSource, string> = {
   prompt: "Feedback prompt",
   form: "Feedback form",
@@ -22,14 +16,6 @@ const SOURCE_LABELS: Record<ReportSource, string> = {
 /** Where a report came from, as the card's top line names it. */
 export function sourceLabel(source: ReportSource): string {
   return SOURCE_LABELS[source];
-}
-
-/**
- * A report has no title of its own. It is shown under the title of the task
- * it is about; a report about no task is named by where it came from.
- */
-export function reportTitle(report: { taskTitle: string | null; source: ReportSource }): string {
-  return report.taskTitle ?? SOURCE_TITLES[report.source];
 }
 
 /**

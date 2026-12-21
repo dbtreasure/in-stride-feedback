@@ -139,6 +139,7 @@ export default async function KanbanPage({
                       <Destination
                         key={open.item.key}
                         itemKey={open.item.key}
+                        kind={open.item.kind}
                         lane={open.item.lane}
                       />
                     ) : (

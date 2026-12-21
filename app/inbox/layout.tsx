@@ -35,7 +35,7 @@ export default async function InboxLayout({ children }: { children: ReactNode })
     <StrideFrame role={visitor.persona.role}>
       <div className="layout">
         <InboxView rows={rows}>
-          <InboxList rows={rows} proposedGroups={proposedGroups} />
+          <InboxList rows={rows} proposedGroups={proposedGroups} role={visitor.persona.role} />
           {children}
         </InboxView>
       </div>

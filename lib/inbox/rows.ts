@@ -13,7 +13,8 @@ import {
   type ReportSource,
 } from "@/lib/db/schema";
 import { listInboxReports } from "./list";
-import { needsTriage, reportTitle } from "./view";
+import { reportTitle } from "@/lib/reports/title";
+import { needsTriage } from "./view";
 
 const REFERENCE_PATTERN = /^ESQ-[0-9A-HJKMNP-TV-Z]{8}$/;
 
@@ -46,6 +47,7 @@ export async function listInboxRows(db: Db): Promise<InboxRow[]> {
     .select({
       reference: reports.reference,
       taskTitle: tasks.title,
+      emailSubject: reports.emailSubject,
       tagCount: sql<number>`(select count(*)::int from ${reportTags} where ${reportTags.reportId} = ${reports.id})`,
       undecidedProposalCount: sql<number>`(select count(*)::int from ${tagProposals} where ${tagProposals.reportId} = ${reports.id} and ${tagProposals.status} = 'proposed')`,
     })
@@ -58,7 +60,13 @@ export async function listInboxRows(db: Db): Promise<InboxRow[]> {
     const fact = byReference.get(report.reference);
     return {
       reference: report.reference,
-      title: reportTitle({ taskTitle: fact?.taskTitle ?? null, source: report.source }),
+      title: reportTitle({
+        comment: report.comment,
+        emailSubject: fact?.emailSubject ?? null,
+        taskTitle: fact?.taskTitle ?? null,
+        source: report.source,
+        rating: report.rating,
+      }),
       firmName: report.firmName,
       rating: report.rating,
       comment: report.comment,

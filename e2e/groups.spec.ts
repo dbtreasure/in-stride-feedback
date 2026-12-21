@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
 import { WORD_REPORTS, seedWordReports } from "../lib/demo/word-reports.mjs";
-import { actAs, enterEsquire, queryDatabase, scriptGrouper } from "./support/app";
+import { actAs, addTag, enterEsquire, queryDatabase, scriptGrouper, scriptTagger } from "./support/app";
 import { e2eDatabaseUrl } from "./support/env.mjs";
 
 // Feedback group proposals and approval, run against the actual app with the
@@ -217,6 +217,22 @@ test("a triager holds one report back, approves each group, and every original s
   await expect(lost.getByTestId("group-status")).toHaveText("Approved group");
   await expect(lost.getByTestId("group-counts")).toHaveText("8 reports · 7 firms");
   expect(await membership(HEADINGS)).toEqual([{ reports: 8, firms: 7 }]);
+  // The approved group says so in sight while the other still awaits review,
+  // and its title opens it on the board.
+  await expect(lost.getByTestId("group-approved")).toBeVisible();
+  await expect(stuck.getByTestId("group-approved")).toHaveCount(0);
+  await expect(page.getByTestId("group-review-state")).toHaveText(
+    "Suggested grouping · Awaiting approval · 1 group approved",
+  );
+  const [approvedGroup] = await queryDatabase<{ id: string }>(
+    "select id from feedback_groups where title = $1",
+    [HEADINGS],
+  );
+  await expect(lost.getByRole("heading").getByRole("link", { name: HEADINGS })).toHaveAttribute(
+    "href",
+    `/kanban?group=${approvedGroup?.id}`,
+  );
+  await expect(stuck.getByRole("heading").getByRole("link")).toHaveCount(0);
   // The excluded report is still listed, held for review, and in no group.
   await expect(lost.getByTestId("group-row")).toHaveCount(9);
   await expect(row(page, HELD)).toHaveAttribute("data-state", "held");
@@ -266,3 +282,163 @@ test("a triager holds one report back, approves each group, and every original s
   await expect(page).toHaveURL(/\/inbox\/groups$/);
   await expect(stuck.getByTestId("group-counts")).toHaveText("2 reports · 2 firms");
 });
+
+for (const width of [1280, 390]) {
+  test(`from the Inbox at ${width} wide a triager finds the suggested group, reviews its urgent report in full, approves it and finds it again`, async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    await enterEsquire(page);
+    await scriptTagger(page);
+    const token = `journey-${width}-${crypto.randomUUID().slice(0, 8)}`;
+    const title = `Export stalls (${token})`;
+    const REASON = "The client files on Friday.";
+    await scriptGrouper(page, {
+      rules: [{ commentIncludes: [token], step: { group: title, reason: "Scripted: the same stall." } }],
+    });
+    const sent: string[] = [];
+    for (const words of ["first", "second", "third"]) {
+      const conversationId = crypto.randomUUID();
+      const response = await page.request.post("/api/reports", {
+        data: { submissionKey: crypto.randomUUID(), rating: "terrible", conversationId },
+      });
+      expect(response.status()).toBe(201);
+      const { report } = (await response.json()) as { report: { reference: string } };
+      const commented = await page.request.post("/api/reports/comment", {
+        data: {
+          reference: report.reference,
+          conversationId,
+          comment: `The export stalled a ${words} time. Marker ${token}`,
+          basis: "own",
+        },
+      });
+      expect(commented.status()).toBe(201);
+      sent.push(report.reference);
+    }
+    const [urgent, excluded, plain] = sent as [string, string, string];
+
+    await page.setViewportSize({ width, height: 844 });
+    await actAs(page, "Triager");
+    await expect(page).toHaveURL(/\/inbox$/);
+    expect(
+      (await page.request.post(`/api/inbox/reports/${urgent}/escalation`, { data: { reason: REASON } })).status(),
+    ).toBeLessThan(300);
+
+    // The real job proposes the group as the Inbox is used.
+    await expect
+      .poll(
+        async () =>
+          // Each look at the review is a use of the Inbox, which starts a job that is due.
+          (await page.request.get("/api/inbox/groups")).ok() &&
+          (
+            await queryDatabase<{ open: number }>(
+              `select count(*)::int as open from group_proposals p join feedback_groups g on g.id = p.group_id
+                where g.title = $1 and p.status = 'proposed'`,
+              [title],
+            )
+          )[0]?.open,
+        { timeout: 60_000 },
+      )
+      .toBe(3);
+    // The Inbox itself names the way in, counting every group that awaits review.
+    const [waiting] = await queryDatabase<{ groups: number }>(
+      "select count(*)::int as groups from feedback_groups where status = 'proposed'",
+    );
+    const groups = waiting?.groups ?? 0;
+    expect(groups).toBeGreaterThanOrEqual(1);
+    const counted = (count: number) =>
+      count === 0 ? "Feedback groups →" : `Review ${count} suggested ${count === 1 ? "group" : "groups"} →`;
+    await page.reload();
+    const link = page.getByRole("link", { name: counted(groups), exact: true });
+    await expect(link).toBeVisible();
+    // It is reached without scrolling sideways.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    const box = await link.boundingBox();
+    expect(box && box.x >= 0 && box.x + box.width <= width).toBe(true);
+    await link.click();
+    await expect(page).toHaveURL(/\/inbox\/groups$/);
+
+    // One navigation, the Inbox list still beside or above the review.
+    await expect(page.getByRole("navigation")).toHaveCount(1);
+    await expect(page.getByRole("link", { name: "Kanban", exact: true })).toHaveCount(1);
+    await expect(page.getByRole("heading", { name: "In Stride", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("complementary", { name: "Reports" })).toBeVisible();
+
+    const proposed = group(page, title);
+    await expect(proposed.getByTestId("group-row")).toHaveCount(3);
+    await expect(proposed.getByTestId("group-approved")).toHaveCount(0);
+    await expect(proposed.getByRole("heading").getByRole("link")).toHaveCount(0);
+    // Each row is titled by the start of the report's own words, as in the Inbox.
+    await expect(row(page, urgent)).toContainText("The export stalled a first time");
+    await expect(row(page, urgent)).not.toContainText(token);
+    await expect(
+      page.getByTestId("inbox-report").filter({ hasText: urgent }).locator(".rtitle"),
+    ).toHaveText("The export stalled a first time");
+    // The urgent report is marked on its row, as in the Inbox list; the others are not.
+    await expect(row(page, urgent).getByTestId("inbox-urgent")).toHaveText("Urgent review");
+    await expect(row(page, excluded).getByTestId("inbox-urgent")).toHaveCount(0);
+    await expect(row(page, plain).getByTestId("inbox-urgent")).toHaveCount(0);
+
+    // Hold one report back, then open the urgent one: the whole working report.
+    await proposed.getByRole("checkbox", { name: new RegExp(`Include report ${excluded} `) }).uncheck();
+    const opener = row(page, urgent).getByTestId("group-row-link");
+    await opener.click();
+    const overlay = page.getByTestId("report-overlay");
+    await expect(overlay.getByTestId("triage-card-reference")).toHaveText(urgent);
+    await expect(overlay.getByTestId("triage-card-comment")).toContainText("stalled a first time");
+    await expect(overlay.getByTestId("internal-escalation-reason")).toContainText(REASON);
+    const edge = await overlay.boundingBox();
+    expect(edge && edge.x >= 0 && edge.x + edge.width <= width).toBe(true);
+    // It is worked on there: a tag and a private comment save from inside it.
+    const tagging = overlay.getByTestId("tagging");
+    await addTag(tagging, "Slow");
+    await expect(tagging.getByRole("button", { name: "Remove tag Slow", exact: true })).toBeVisible();
+    await overlay.getByLabel("Add an internal comment").fill("Checked from the group review.");
+    await overlay.getByRole("button", { name: "Add private comment" }).click();
+    await expect(overlay.getByTestId("internal-thread").getByRole("listitem")).toHaveCount(1);
+    expect(
+      await queryDatabase(
+        `select t.label from report_tags rt join tags t on t.id = rt.tag_id join reports r on r.id = rt.report_id
+          where r.reference = $1`,
+        [urgent],
+      ),
+    ).toEqual([{ label: "Slow" }]);
+    await page.screenshot({ path: `e2e/.results/group-screens/actual-journey-report-${width}.png` });
+
+    // Closing returns to the row, with the exclusion as it was left.
+    await overlay.getByRole("button", { name: "Close report" }).click();
+    await expect(overlay).not.toBeVisible();
+    await expect(page).toHaveURL(/\/inbox\/groups$/);
+    await expect(opener).toBeFocused();
+    await expect(
+      proposed.getByRole("checkbox", { name: new RegExp(`Include report ${excluded} `) }),
+    ).not.toBeChecked();
+
+    await proposed.getByRole("button", { name: `Approve group: ${title}` }).click();
+    await expect(proposed.getByTestId("group-approved")).toBeVisible();
+    await expect(proposed.getByTestId("group-counts")).toHaveText("2 reports · 1 firm");
+    await expect(row(page, urgent).getByTestId("inbox-urgent")).toHaveText("Urgent review");
+    const [saved] = await queryDatabase<{ id: string }>("select id from feedback_groups where title = $1", [title]);
+    await expect(proposed.getByRole("heading").getByRole("link", { name: title })).toHaveAttribute(
+      "href",
+      `/kanban?group=${saved?.id}`,
+    );
+    await page.screenshot({ path: `e2e/.results/group-screens/actual-journey-approved-${width}.png` });
+
+    // Back in the Inbox the count is gone, the approved group is still a click away,
+    // and a grouped report names its group.
+    await page.getByRole("navigation", { name: "In Stride" }).getByRole("link", { name: "Inbox" }).click();
+    await expect(page).toHaveURL(/\/inbox(\/ESQ-[0-9A-Z]+)?$/);
+    await expect(link).toHaveCount(0);
+    const back = page.getByRole("link", { name: counted(groups - 1), exact: true });
+    await expect(back).toBeVisible();
+    await page.goto(`/inbox/${plain}`);
+    await expect(page.getByTestId("report-grouping").getByRole("link", { name: title })).toHaveAttribute(
+      "href",
+      `/kanban?group=${saved?.id}`,
+    );
+    await back.click();
+    await expect(group(page, title).getByTestId("group-approved")).toBeVisible();
+    await expect(row(page, excluded)).toHaveAttribute("data-state", "held");
+  });
+}

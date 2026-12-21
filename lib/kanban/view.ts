@@ -1,5 +1,6 @@
 import type { PlacementLane } from "@/lib/db/schema";
 import type { GroupCounts } from "@/lib/groups/view";
+import { summaryTitle } from "@/lib/reports/title";
 
 /**
  * The Kanban's lanes, in board order. A work item nobody has placed is in
@@ -33,6 +34,16 @@ export const LANE_LABEL: Record<BoardLane, string> = {
   in_progress: "In progress",
   completed: "Completed",
 };
+
+/**
+ * What the product owner's decision does, said on its button: Backlog and To
+ * do stage the group or the report as planned work; the other two lanes only
+ * save where it sits inside In Stride.
+ */
+export function decisionLabel(kind: "group" | "report", lane: OwnerLane): string {
+  if (lane === "backlog" || lane === "to_do") return `Stage ${kind} for ${LANE_LABEL[lane]}`;
+  return `Save in ${LANE_LABEL[lane]} · Internal only`;
+}
 
 export function isOwnerLane(value: unknown): value is OwnerLane {
   return OWNER_LANES.some((lane) => lane === value);
@@ -111,25 +122,20 @@ export function parseWorkItemKey(key: unknown): WorkItemRef | null {
   return null;
 }
 
-const MAX_TITLE_CHARS = 90;
 
 /**
  * The title of a report that stands alone: the start of the attorney's
  * comment, else its task's title, else its reference.
  *
- * This is the one place the board titles a report. A shared title function
- * for reports is being added under lib/ for the Inbox; swap this body for a
- * call to it when both are merged.
+ * The words come from the shared report title (lib/reports/title.ts), so the
+ * board, the Inbox and the group review name a report alike.
  */
 export function standAloneTitle(report: {
   reference: string;
   taskTitle: string | null;
   comment: string | null;
 }): string {
-  const clean = (text: string | null) => (text ?? "").replace(/\s+/g, " ").trim();
-  const text = clean(report.comment) || clean(report.taskTitle);
-  if (!text) return `Report ${report.reference}`;
-  return text.length > MAX_TITLE_CHARS ? `${text.slice(0, MAX_TITLE_CHARS - 1).trimEnd()}…` : text;
+  return summaryTitle(report) ?? `Report ${report.reference}`;
 }
 
 const plural = (count: number, one: string, many = `${one}s`) =>

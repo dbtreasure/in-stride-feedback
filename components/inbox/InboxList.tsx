@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useId, useState, type ReactNode } from "react";
+import type { PersonaRole } from "@/lib/db/schema";
 import type { InboxRow } from "@/lib/inbox/rows";
 import { rowsFor, triageStatusLabel } from "@/lib/inbox/view";
-import { useInboxView } from "./InboxView";
+import { useInboxView, useLastReport } from "./InboxView";
 import { UNKNOWN_SENDER_LABEL, firmLabel } from "@/lib/triage/card-view";
 
 /** How many rows show before "Show all": ten beside the report, two stacked above it. */
@@ -21,8 +22,11 @@ const NARROW_LIMIT = 2;
 export function InboxList({
   rows,
   proposedGroups,
+  role,
   footer,
 }: {
+  /** The staff role looking at the list: each remembers its own last report. */
+  role: PersonaRole;
   /** Feedback groups AI has proposed that no staff member has approved yet. */
   proposedGroups: number;
   /** Every report, newest first. Null when the list could not be loaded. */
@@ -38,6 +42,7 @@ export function InboxList({
   const listId = useId();
 
   const all = rows ?? [];
+  useLastReport(pathname, all, role);
   // The Inbox itself shows the newest report; a report's own address shows that one.
   const selected = pathname === "/inbox" ? all[0]?.reference : pathname.split("/")[2];
   const shown = rowsFor(all, filter);
@@ -132,7 +137,7 @@ export function InboxList({
           {expanded ? "Show recent reports" : `Show all ${shown.length} in inbox`}
         </button>
       )}
-      <div className="rule">
+      <div className="rule groups">
         <Link className="groups-link" href="/inbox/groups" data-testid="inbox-groups-link">
           {proposedGroups > 0
             ? `Review ${proposedGroups} suggested ${proposedGroups === 1 ? "group" : "groups"} →`

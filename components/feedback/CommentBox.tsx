@@ -58,6 +58,35 @@ export function CommentBox({
       live.current = false;
     };
   }, []);
+
+  const box = useRef<HTMLDivElement>(null);
+  const actions = useRef<HTMLDivElement>(null);
+  /**
+   * Brings the question, the field and "Send comment" into view together
+   * when part of them is out of it; where there is not room for all three,
+   * the field and its Send win. It moves no focus, and does nothing when they
+   * already show.
+   */
+  function showWhole() {
+    box.current?.scrollIntoView({ block: "nearest" });
+    actions.current?.scrollIntoView({ block: "nearest" });
+  }
+  // While the attorney is in the field, a window that shrinks (a phone's
+  // keyboard opening) must not leave "Send comment" under the chat composer.
+  useEffect(() => {
+    const follow = () => {
+      if (!box.current?.contains(document.activeElement)) return;
+      box.current.scrollIntoView({ block: "nearest" });
+      actions.current?.scrollIntoView({ block: "nearest" });
+    };
+    const viewport = window.visualViewport;
+    window.addEventListener("resize", follow);
+    viewport?.addEventListener("resize", follow);
+    return () => {
+      window.removeEventListener("resize", follow);
+      viewport?.removeEventListener("resize", follow);
+    };
+  }, []);
   const fieldId = useId();
   const hintId = useId();
 
@@ -116,7 +145,7 @@ export function CommentBox({
   }
 
   return (
-    <div className="comment-box">
+    <div className="comment-box" ref={box} onFocus={showWhole}>
       <label htmlFor={fieldId}>{COMMENT_QUESTIONS[rating]}</label>
       {offered && (
         <small id={hintId} className="hint">
@@ -126,7 +155,10 @@ export function CommentBox({
       <textarea
         id={fieldId}
         value={text}
-        onChange={(event) => onChange(event.target.value)}
+        onChange={(event) => {
+          onChange(event.target.value);
+          showWhole();
+        }}
         onKeyDown={onKeyDown}
         placeholder={offering ? offered : ""}
         aria-describedby={offered ? hintId : undefined}
@@ -139,7 +171,7 @@ export function CommentBox({
           <strong>Not sent.</strong> {phase.message}
         </p>
       )}
-      <div className="comment-actions">
+      <div className="comment-actions" ref={actions}>
         <button
           type="button"
           className="button button-primary"
