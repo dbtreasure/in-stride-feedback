@@ -1,5 +1,6 @@
 import type { PlacementLane, RankingProfile } from "@/lib/db/schema";
 import type { GroupCounts } from "@/lib/groups/view";
+import { REFERENCE_PATTERN } from "@/lib/reports/reference";
 import { sourceTitle, summaryTitle } from "@/lib/reports/title";
 
 /**
@@ -152,7 +153,6 @@ export function reportKey(reference: string): string {
 export type WorkItemRef = { kind: "group"; groupId: string } | { kind: "report"; reference: string };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const REFERENCE_PATTERN = /^ESQ-[0-9A-HJKMNP-TV-Z]{8}$/;
 
 /** What a work item key names, or null when it is not a key. */
 export function parseWorkItemKey(key: unknown): WorkItemRef | null {

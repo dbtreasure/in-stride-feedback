@@ -13,10 +13,9 @@ import {
 } from "@/lib/db/schema";
 import { PROPOSE_TAGS_JOB } from "@/lib/jobs/kinds";
 import type { Tx } from "@/lib/jobs/runner";
+import { REFERENCE_PATTERN } from "@/lib/reports/reference";
 import { STAFF_TAG_DESCRIPTION, normalizeTagLabel, staffTagId, tagLabelKey } from "./label";
 import { cardJob, type CardTagging } from "./view";
-
-const REFERENCE_PATTERN = /^ESQ-[0-9A-HJKMNP-TV-Z]{8}$/;
 
 /** At most this many proposals are kept from one AI answer. */
 export const MAX_PROPOSALS = 5;

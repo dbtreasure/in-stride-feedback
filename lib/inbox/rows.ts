@@ -13,10 +13,9 @@ import {
   type ReportSource,
 } from "@/lib/db/schema";
 import { listInboxReports } from "./list";
+import { REFERENCE_PATTERN } from "@/lib/reports/reference";
 import { reportTitle } from "@/lib/reports/title";
 import { needsTriage } from "./view";
-
-const REFERENCE_PATTERN = /^ESQ-[0-9A-HJKMNP-TV-Z]{8}$/;
 
 /** One row of the Inbox list. Plain data, safe to hand to the browser. */
 export type InboxRow = {

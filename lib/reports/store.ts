@@ -22,10 +22,8 @@ import {
 import { PROPOSE_GROUP_JOB, PROPOSE_TAGS_JOB } from "@/lib/jobs/kinds";
 import { enqueueJob } from "@/lib/jobs/runner";
 import { queueReceipt } from "@/lib/receipts/store";
+import { REFERENCE_ALPHABET, REFERENCE_LENGTH, REFERENCE_PATTERN } from "./reference";
 
-// Crockford base32: no I, L, O or U, so references survive being read aloud.
-const REFERENCE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
-const REFERENCE_PATTERN = /^ESQ-[0-9A-HJKMNP-TV-Z]{8}$/;
 const SUBMISSION_KEY_PATTERN = /^[A-Za-z0-9_-]{8,100}$/;
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -43,7 +41,7 @@ export class InvalidReportInputError extends Error {
 
 export function newReference(): string {
   let id = "";
-  for (let i = 0; i < 8; i += 1) {
+  for (let i = 0; i < REFERENCE_LENGTH; i += 1) {
     id += REFERENCE_ALPHABET[randomInt(REFERENCE_ALPHABET.length)];
   }
   return `ESQ-${id}`;
