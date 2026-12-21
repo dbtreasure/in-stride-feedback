@@ -36,6 +36,7 @@ function workItem(key: string, title: string, attorneyIds: readonly string[], ov
     kind: attorneyIds.length > 1 ? "group" : "report",
     groupId: null,
     title,
+    fullTitle: title,
     reports: [],
     counts: countsFor(attorneyIds),
     internalUpvotes: 0,

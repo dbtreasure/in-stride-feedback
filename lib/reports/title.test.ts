@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_REPORT_TITLE_CHARS, reportTitle, summaryTitle } from "./title";
+import { MAX_REPORT_TITLE_CHARS, cutAtWord, reportTitle, sourceTitle, summaryTitle } from "./title";
 
 describe("a report's title", () => {
   it("is the first sentence of the sender's comment", () => {
@@ -53,5 +53,31 @@ describe("a report's title", () => {
     expect(reportTitle({ comment: "Too slow.", taskTitle: "Brief", source: "prompt", rating: "not_good" })).toBe(
       "Too slow",
     );
+  });
+});
+
+describe("a report's own wording in full", () => {
+  const MISSED = "I didn’t realize two files were skipped until I checked the results myself.";
+
+  it("is the whole first sentence, as written, however long the short title allows", () => {
+    expect(MISSED.length).toBeGreaterThan(MAX_REPORT_TITLE_CHARS);
+    expect(sourceTitle({ comment: MISSED, taskTitle: "Review" })).toBe(MISSED);
+    expect(sourceTitle({ comment: `${MISSED} It was Amendment No. 2.`, taskTitle: null })).toBe(MISSED);
+    expect(summaryTitle({ comment: MISSED, taskTitle: null })).toBe(
+      "I didn’t realize two files were skipped until I checked the…",
+    );
+  });
+
+  it("follows the short title's order: comment, email subject, task", () => {
+    expect(sourceTitle({ comment: " ", emailSubject: "Export  problem", taskTitle: "Review" })).toBe("Export problem");
+    expect(sourceTitle({ comment: null, taskTitle: "Review the lease" })).toBe("Review the lease");
+    expect(sourceTitle({ comment: null, emailSubject: null, taskTitle: null })).toBeNull();
+  });
+
+  it("is cut at a word, with nothing added, only when it passes a real limit", () => {
+    expect(cutAtWord("Two files were skipped.", 180)).toBe("Two files were skipped.");
+    expect(cutAtWord("alpha beta gamma", 10)).toBe("alpha beta");
+    expect(cutAtWord("alpha beta gamma", 12)).toBe("alpha beta");
+    expect(cutAtWord("abcdefghijkl", 5)).toBe("abcde");
   });
 });

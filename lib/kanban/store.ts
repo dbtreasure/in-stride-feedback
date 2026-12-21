@@ -26,6 +26,7 @@ import {
   groupKey,
   parseWorkItemKey,
   reportKey,
+  standAloneFullTitle,
   standAloneTitle,
   type BoardLane,
   type BoardViewer,
@@ -120,6 +121,7 @@ export async function listWorkItems(db: Db, viewer: BoardViewer): Promise<WorkIt
     kind: WorkItem["kind"],
     groupId: string | null,
     title: string,
+    fullTitle: string,
     own: readonly string[],
     counts: GroupCounts,
   ): WorkItem => ({
@@ -127,6 +129,7 @@ export async function listWorkItems(db: Db, viewer: BoardViewer): Promise<WorkIt
     kind,
     groupId,
     title,
+    fullTitle,
     reports: own.map((reference) => ({
       reference,
       firmName: detailOf.get(reference)?.firmName ?? null,
@@ -147,22 +150,24 @@ export async function listWorkItems(db: Db, viewer: BoardViewer): Promise<WorkIt
     ...groups
       .filter((group) => group.references.length > 0)
       .map((group) =>
-        item(groupKey(group.id), "group", group.id, group.title, group.references, group.counts),
+        item(groupKey(group.id), "group", group.id, group.title, group.title, group.references, group.counts),
       ),
-    ...alone.map((report) =>
-      item(
+    ...alone.map((report) => {
+      const words = {
+        reference: report.reference,
+        taskTitle: detailOf.get(report.reference)?.taskTitle ?? null,
+        comment: detailOf.get(report.reference)?.comment ?? null,
+      };
+      return item(
         reportKey(report.reference),
         "report",
         null,
-        standAloneTitle({
-          reference: report.reference,
-          taskTitle: detailOf.get(report.reference)?.taskTitle ?? null,
-          comment: detailOf.get(report.reference)?.comment ?? null,
-        }),
+        standAloneTitle(words),
+        standAloneFullTitle(words),
         [report.reference],
         report.counts,
-      ),
-    ),
+      );
+    }),
   ];
 }
 

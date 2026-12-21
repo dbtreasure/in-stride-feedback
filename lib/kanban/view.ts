@@ -1,6 +1,6 @@
 import type { PlacementLane, RankingProfile } from "@/lib/db/schema";
 import type { GroupCounts } from "@/lib/groups/view";
-import { summaryTitle } from "@/lib/reports/title";
+import { sourceTitle, summaryTitle } from "@/lib/reports/title";
 
 /**
  * The Kanban's lanes, in board order. A work item nobody has placed is in
@@ -96,7 +96,13 @@ export type WorkItem = {
   kind: "group" | "report";
   /** The feedback group's id. Null for a report that stands alone. */
   groupId: string | null;
+  /** The title the board shows. For a report that stands alone it is a short one. */
   title: string;
+  /**
+   * The title in full: a group's own title, or a stand-alone report's own
+   * wording unshortened. This, never the short one, is offered outside In Stride.
+   */
+  fullTitle: string;
   /** The original reports, oldest first. */
   reports: WorkItemReport[];
   /** Reports, distinct firms and those firms' revenue. Internal upvotes are no part of them. */
@@ -169,6 +175,15 @@ export function standAloneTitle(report: {
   comment: string | null;
 }): string {
   return summaryTitle(report) ?? `Report ${report.reference}`;
+}
+
+/** The same title unshortened: the report's own wording in full, else its reference. */
+export function standAloneFullTitle(report: {
+  reference: string;
+  taskTitle: string | null;
+  comment: string | null;
+}): string {
+  return sourceTitle(report) ?? `Report ${report.reference}`;
 }
 
 const plural = (count: number, one: string, many = `${one}s`) =>

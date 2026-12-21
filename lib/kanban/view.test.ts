@@ -17,6 +17,7 @@ const item = (over: Partial<WorkItem> = {}): WorkItem => ({
   kind: "report",
   groupId: null,
   title: "Evidence review skipped two files",
+  fullTitle: "Evidence review skipped two files",
   reports: [{ reference: "ESQ-0123ABCD", firmName: "Northline Legal", customerName: "Maya Chen", urgent: false }],
   counts: { reports: 1, firms: 1, monthlyRecurringRevenueCents: 0 },
   internalUpvotes: 0,
