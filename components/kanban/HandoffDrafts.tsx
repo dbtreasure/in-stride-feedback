@@ -236,8 +236,24 @@ export function HandoffDrafts({
                 </p>
               )}
               {(error || active.error) && (
-                <p className="kb-notice" role="alert" data-testid="handoff-error" data-status={error ? "error" : active.status}>
+                <p
+                  id="kb-handoff-warning"
+                  className="kb-notice"
+                  role="alert"
+                  data-testid="handoff-error"
+                  data-status={error ? "error" : active.status}
+                >
                   {error ?? active.error}
+                  {/* Said here, above the fields and the Retry action, so it is read before either. */}
+                  {!error && active.status === "unconfirmed" && (
+                    <>
+                      {" "}
+                      <span data-testid="handoff-edits-warning">
+                        If it was created, it keeps its original title and priority and your edits here will not be
+                        applied.
+                      </span>
+                    </>
+                  )}
                 </p>
               )}
               <div className="kb-drafttabs">
@@ -348,6 +364,7 @@ export function HandoffDrafts({
                 ) : (
                   <button
                     type="button"
+                    aria-describedby={error || active.error ? "kb-handoff-warning" : undefined}
                     className="kb-control kb-primary"
                     disabled={busy || !available || untitled !== undefined}
                     onClick={() => void confirm()}
@@ -362,9 +379,7 @@ export function HandoffDrafts({
               </div>
               <small>
                 {attempted
-                  ? active.status === "unconfirmed"
-                    ? "Retry checks Linear first. If this issue already exists it is linked as Linear holds it: edits made here since are not sent."
-                    : "Retry checks Linear first, so a second issue is never created."
+                  ? "Retry checks Linear first, so a second issue is never created."
                   : `Creates ${issues(open.length)} in Linear · ${destination}. Until then drafts are saved in In Stride only.`}
               </small>
             </>
