@@ -115,6 +115,7 @@ test("either staff role can manually group, split a pair, archive and restore", 
   await page.getByRole("button", { name: "Archive", exact: true }).click();
   await expect(page.getByText("No matching reports")).toBeVisible();
   await page.getByRole("link", { name: "Archived reports" }).click();
+  await expect(page.getByRole("heading", { name: "Archived reports", exact: true })).toBeVisible();
   await page.getByLabel("Search reports").fill("paragraph numbering case");
   await expect(page.getByTestId("inbox-report")).toHaveCount(2);
   await page.getByLabel("Select all visible").check();
