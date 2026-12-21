@@ -1,6 +1,7 @@
 import type {
   CommentSource,
   MessageRole,
+  PersonaRole,
   ReportRating,
   TriggerOutcome,
 } from "@/lib/db/schema";
@@ -26,7 +27,50 @@ export type TriageCardView = {
   excerpt: TriageCardMessage[];
   /** The trigger recorded before the attorney responded. Null when no feedback prompt led to the report. */
   trigger: TriageCardTrigger | null;
+  /** Staff discussion and support on the card. Never part of anything an attorney is sent. */
+  internal: InternalView;
 };
+
+/**
+ * The internal material on a triage card: the staff thread, the internal
+ * upvotes and the escalation, if a triager has asked for one.
+ */
+export type InternalView = {
+  /** Internal comments, oldest first: one thread per card. */
+  comments: InternalCommentView[];
+  upvotes: InternalUpvotesView;
+  /** Null until a triager escalates. It carries no priority. */
+  escalation: EscalationView | null;
+};
+
+export type InternalCommentView = {
+  id: string;
+  authorName: string;
+  authorRole: PersonaRole;
+  body: string;
+  /** ISO 8601 time the comment was added. */
+  createdAt: string;
+};
+
+/** Staff support, counted apart from every customer demand figure. */
+export type InternalUpvotesView = {
+  tally: number;
+  /** Who upvoted, in the order they did. */
+  voters: { personaId: string; name: string }[];
+};
+
+export type EscalationView = {
+  /** The name of the triager who asked. */
+  requestedBy: string;
+  reason: string;
+  /** ISO 8601 time of the request. */
+  createdAt: string;
+};
+
+/** "1 internal upvote", "2 internal upvotes": never a bare number that could pass for demand. */
+export function upvoteTallyLabel(tally: number): string {
+  return `${tally} internal ${tally === 1 ? "upvote" : "upvotes"}`;
+}
 
 export type TriageCardMessage = {
   id: string;
@@ -129,4 +173,15 @@ export function createdLabel(createdAt: string): string {
   if (Number.isNaN(date.getTime())) return "Time unknown";
   const two = (value: number) => String(value).padStart(2, "0");
   return `${date.getUTCDate()} ${MONTHS[date.getUTCMonth()]} ${date.getUTCFullYear()}, ${two(date.getUTCHours())}:${two(date.getUTCMinutes())} UTC`;
+}
+
+const STAFF_ROLE_LABELS: Record<PersonaRole, string> = {
+  attorney: "Attorney",
+  triager: "Triager",
+  product_owner: "Product owner",
+};
+
+/** The role beside an internal comment's author. */
+export function authorRoleLabel(role: PersonaRole): string {
+  return STAFF_ROLE_LABELS[role];
 }
