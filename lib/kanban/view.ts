@@ -63,6 +63,29 @@ export type WorkItemReport = {
 };
 
 /**
+ * The Linear issue a work item is linked to, as Linear returned it (ticket
+ * 12). Shown to every staff member. Present only once Linear confirmed the
+ * issue; never for a draft or a failed attempt.
+ */
+export type LinearLink = {
+  /** Such as CORE-141. */
+  identifier: string;
+  /** Opens the issue in Linear. */
+  url: string;
+  /** The issue's status in Linear when last read, in Linear's own words. Null if never read. */
+  stateName: string | null;
+  /** The issue's title and priority as Linear holds them. Scale: 0 none, 1 urgent, 2 high, 3 medium, 4 low. */
+  title: string;
+  priority: number;
+  /**
+   * The product owner's later edits that Linear does not hold: the issue had
+   * already been created when they were made. Shown to the product owner
+   * only; null otherwise.
+   */
+  unapplied: { title: string; priority: number } | null;
+};
+
+/**
  * A work item as the board shows it to one viewer: an approved feedback group
  * or a report that stands alone, with its demand figures, its internal
  * upvotes kept apart from them, and where it stands.
@@ -93,6 +116,11 @@ export type WorkItem = {
   savedLane: BoardLane;
   /** True once delivery status owns the lane: the board cannot move the item. */
   locked: boolean;
+  /**
+   * The linked Linear issue. Null, or left out, while there is none. A linked
+   * item is always `locked`: Linear owns its lane from then on.
+   */
+  linear?: LinearLink | null;
   /**
    * The place an applied prioritization profile gave the item (1 is first).
    * Null when no profile placed it, or the owner has placed it by hand since.
@@ -178,6 +206,9 @@ export function matchesQuery(item: WorkItem, query: string): boolean {
   if (!wanted) return true;
   const haystack = [
     item.title,
+    // The linked issue as Linear holds it: its identifier and its own title.
+    item.linear?.identifier ?? "",
+    item.linear?.title ?? "",
     ...item.reports.flatMap((report) => [report.reference, report.firmName ?? "", report.customerName ?? ""]),
   ]
     .join(" ")
@@ -195,10 +226,12 @@ export function boardSummary(items: readonly WorkItem[], viewer: BoardViewer): s
   const waiting = items.filter((item) => item.lane === "needs_decision").length;
   const held = items.filter((item) => item.lane === "not_now").length;
   const drafts = items.filter((item) => item.draft).length;
+  const linked = items.filter((item) => item.linear).length;
   return [
     `${waiting} awaiting a decision`,
     held > 0 ? `${held} saved internally` : "",
     drafts > 0 ? plural(drafts, "draft") : "",
+    linked > 0 ? `${linked} linked` : "",
   ]
     .filter(Boolean)
     .join(" · ");

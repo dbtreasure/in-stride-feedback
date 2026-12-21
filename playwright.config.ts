@@ -49,6 +49,10 @@ export default defineConfig({
       TEST_INBOX_EMAIL: E2E_TEST_INBOX,
       INBOUND_EMAIL_ADDRESS: E2E_INBOUND_ADDRESS,
       RESEND_API_KEY: "",
+      // Linear is the fake: blanked so no key in .env.local can ever be used.
+      LINEAR_API_KEY: "",
+      LINEAR_TEAM_ID: "",
+      LINEAR_PROJECT_ID: "",
       // A fixed test value, not a secret: the checks sign their own webhooks.
       RESEND_WEBHOOK_SECRET: E2E_WEBHOOK_SECRET,
     },

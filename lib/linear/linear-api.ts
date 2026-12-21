@@ -1,0 +1,189 @@
+// Server only. The real Linear adapter: plain `fetch` against Linear's GraphQL
+// API. No SDK: three small operations do not earn a dependency.
+//
+// UNVERIFIED against the live service: this has only ever run against a
+// stubbed fetch. No test and no part of the app's checks calls Linear; the
+// opt-in live check (ticket 16) is the first thing that will.
+//
+// Checked against Linear's published documentation and schema on 2026-12-20
+// (linear.app/developers/graphql and packages/sdk/src/schema.graphql in
+// github.com/linear/linear):
+//   - the endpoint is `POST https://api.linear.app/graphql`
+//   - a personal API key goes in `Authorization: <key>`, with no "Bearer"
+//   - errors come back in an `errors` array, possibly with HTTP 200
+//   - `issueCreate(input: IssueCreateInput!)` answers `IssuePayload`
+//     (`success`, `issue`); the input takes `teamId: String!` and optional
+//     `id` ("The identifier in UUID v4 format. If none is provided, the
+//     backend will generate one."), `title`, `description` (Markdown),
+//     `priority: Int` (0 none, 1 urgent, 2 high, 3 medium, 4 low),
+//     `projectId` and `stateId`
+//   - `Issue` has `id`, `identifier`, `url`, `title`, `priority` (a Float on
+//     the same 0 to 4 scale) and `state: WorkflowState!`;
+//     `WorkflowState.type` is one of triage, backlog, unstarted, started,
+//     completed, canceled, duplicate
+//   - `issues(filter: IssueFilter, first: Int, includeArchived: Boolean)` and
+//     `workflowStates(filter: WorkflowStateFilter, first: Int)` exist, and
+//     `IssueFilter.id` matches the issue's UUID
+//
+// Assumed, not found in what was read:
+//   - `Issue.description` is the Markdown description, null when empty
+//   - a 4xx answer, or an `errors` array on the mutation, means the issue was
+//     not created (treated as a definite rejection); a network failure, a
+//     timeout, a 5xx or an unreadable answer leaves that unknown
+//   - `IssueFilter.id` accepts `{ in: [...] }`
+//   - `WorkflowStateFilter` accepts `{ team: { id: { eq: ... } } }`, and
+//     `WorkflowState` has a numeric `position` ordering statuses of one type
+//   - what Linear answers when `issueCreate` repeats an id. The app does not
+//     depend on it: it looks the id up before any second attempt.
+import type { LinearConfig } from "./config";
+import {
+  LinearRejectedError,
+  isLinearPriority,
+  isLinearStateType,
+  type LinearIssue,
+  type LinearPort,
+  type NewLinearIssue,
+} from "./port";
+
+const ENDPOINT = "https://api.linear.app/graphql";
+const TIMEOUT_MS = 15_000;
+
+const ISSUE_FIELDS = "id identifier url title description priority state { name type }";
+
+const CREATE = `mutation InStrideIssueCreate($input: IssueCreateInput!) {
+  issueCreate(input: $input) { success issue { ${ISSUE_FIELDS} } }
+}`;
+
+const FIND = `query InStrideIssues($ids: [ID!], $first: Int!) {
+  issues(filter: { id: { in: $ids } }, first: $first, includeArchived: true) { nodes { ${ISSUE_FIELDS} } }
+}`;
+
+const STATES = `query InStrideWorkflowStates($teamId: ID!) {
+  workflowStates(filter: { team: { id: { eq: $teamId } } }, first: 100) { nodes { id type position } }
+}`;
+
+const field = (value: unknown, name: string): unknown =>
+  typeof value === "object" && value !== null && name in value
+    ? (value as Record<string, unknown>)[name]
+    : undefined;
+
+function toIssue(node: unknown): LinearIssue | null {
+  const id = field(node, "id");
+  const identifier = field(node, "identifier");
+  const url = field(node, "url");
+  const state = field(node, "state");
+  const stateName = field(state, "name");
+  const stateType = field(state, "type");
+  const title = field(node, "title");
+  const description = field(node, "description") ?? "";
+  const priority = field(node, "priority");
+  if (
+    typeof id !== "string" ||
+    typeof identifier !== "string" ||
+    identifier === "" ||
+    typeof url !== "string" ||
+    !/^https:\/\//.test(url) ||
+    typeof stateName !== "string" ||
+    !isLinearStateType(stateType) ||
+    typeof title !== "string" ||
+    typeof description !== "string" ||
+    !isLinearPriority(priority)
+  ) {
+    return null;
+  }
+  return { id, identifier, url, title, description, priority, stateName, stateType };
+}
+
+export function createLinearApi(
+  config: Pick<LinearConfig, "apiKey" | "teamId" | "projectId"> & {
+    /** For tests. The global fetch when left out. */
+    fetch?: typeof fetch;
+  },
+): LinearPort {
+  const doFetch = config.fetch ?? fetch;
+
+  /**
+   * One GraphQL call. Resolves with `data` only when Linear reported no
+   * error. Throws `LinearRejectedError` when Linear answered and refused;
+   * anything else thrown means the outcome is not known.
+   */
+  async function call(query: string, variables: Record<string, unknown>): Promise<unknown> {
+    let response: Response;
+    try {
+      response = await doFetch(ENDPOINT, {
+        method: "POST",
+        headers: { Authorization: config.apiKey, "Content-Type": "application/json" },
+        body: JSON.stringify({ query, variables }),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    } catch {
+      // The cause is left out: it can carry the request, and so the key.
+      throw new Error("Linear could not be reached, or did not answer in time.");
+    }
+    const answer: unknown = await response.json().catch(() => null);
+    const errors = field(answer, "errors");
+    const refused = Array.isArray(errors) && errors.length > 0;
+    if (refused || (response.status >= 400 && response.status < 500)) {
+      throw new LinearRejectedError(`Linear refused the request (${response.status}).`);
+    }
+    if (!response.ok || answer === null) {
+      throw new Error(`Linear did not give a usable answer (${response.status}).`);
+    }
+    return field(answer, "data");
+  }
+
+  /** The team's first status of the type the planned status stands for, if it has one. */
+  async function stateIdFor(status: NewLinearIssue["status"]): Promise<string | null> {
+    const wanted = status === "to_do" ? "unstarted" : "backlog";
+    const nodes = field(field(await call(STATES, { teamId: config.teamId }), "workflowStates"), "nodes");
+    if (!Array.isArray(nodes)) return null;
+    const matches = nodes
+      .filter((node: unknown) => field(node, "type") === wanted && typeof field(node, "id") === "string")
+      .sort((a: unknown, b: unknown) => Number(field(a, "position") ?? 0) - Number(field(b, "position") ?? 0));
+    return (field(matches[0], "id") as string | undefined) ?? null;
+  }
+
+  return {
+    async createIssue(issue: NewLinearIssue): Promise<LinearIssue> {
+      // Read before anything is created: a failure here created nothing.
+      let stateId: string | null;
+      try {
+        stateId = await stateIdFor(issue.status);
+      } catch {
+        throw new LinearRejectedError("Linear's statuses could not be read, so no issue was sent.");
+      }
+      const data = await call(CREATE, {
+        input: {
+          id: issue.id,
+          teamId: config.teamId,
+          projectId: config.projectId,
+          title: issue.title,
+          description: issue.description,
+          priority: issue.priority,
+          // Without a matching status Linear places the issue itself.
+          ...(stateId ? { stateId } : {}),
+        },
+      });
+      const payload = field(data, "issueCreate");
+      const created = toIssue(field(payload, "issue"));
+      if (field(payload, "success") !== true || !created) {
+        throw new Error("Linear's answer carried no issue.");
+      }
+      if (created.id !== issue.id) {
+        throw new Error("Linear returned an issue with a different id from the one sent.");
+      }
+      return created;
+    },
+
+    async findIssues(ids: readonly string[]): Promise<LinearIssue[]> {
+      if (ids.length === 0) return [];
+      const data = await call(FIND, { ids: [...ids], first: Math.min(ids.length, 250) });
+      const nodes = field(field(data, "issues"), "nodes");
+      if (!Array.isArray(nodes)) throw new Error("Linear's answer carried no list of issues.");
+      return nodes.flatMap((node: unknown) => {
+        const issue = toIssue(node);
+        return issue && ids.includes(issue.id) ? [issue] : [];
+      });
+    },
+  };
+}

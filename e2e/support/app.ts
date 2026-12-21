@@ -149,3 +149,63 @@ export async function scriptGrouper(
   });
   expect(response.status()).toBe(200);
 }
+
+/** A scripted answer for the fake Linear's next creation; see lib/linear/fake-linear.ts. */
+export interface LinearStep {
+  fail?: boolean;
+  timeoutAfterSuccess?: boolean;
+}
+
+/** An issue the fake Linear holds, with exactly what it was sent. */
+export interface FakeLinearIssue {
+  id: string;
+  identifier: string;
+  url: string;
+  title: string;
+  description: string;
+  priority: number;
+  stateName: string;
+  stateType: string;
+  received: { id: string; title: string; description: string; priority: number; status: string };
+}
+
+/**
+ * Scripts the fake Linear: `steps` answer the next creations in order, after
+ * which every creation succeeds. `reset` first empties it; `unavailable`
+ * makes every call fail, lookups included; `state` moves an issue to a status
+ * of that type, as work in Linear would. No call is made to Linear.
+ */
+export async function scriptLinear(
+  page: Page,
+  script: {
+    steps?: LinearStep[];
+    reset?: boolean;
+    unavailable?: boolean;
+    state?: { issue: string; state: "backlog" | "unstarted" | "started" | "completed" | "canceled" };
+  } = {},
+): Promise<void> {
+  const response = await page.request.post("/api/test/providers", {
+    data: {
+      ...(script.reset ? { resetLinear: true } : {}),
+      ...(script.steps ? { linear: script.steps } : {}),
+      ...(script.unavailable === undefined ? {} : { linearUnavailable: script.unavailable }),
+      ...(script.state ? { linearState: script.state } : {}),
+      linearIssues: true,
+    },
+  });
+  expect(response.status()).toBe(200);
+}
+
+/** What the fake Linear holds, every payload it was sent (refused ones included), and every call made to it by name. */
+export async function fakeLinearState(
+  page: Page,
+): Promise<{ issues: FakeLinearIssue[]; received: FakeLinearIssue["received"][]; calls: string[] }> {
+  const response = await page.request.post("/api/test/providers", { data: { linearIssues: true } });
+  expect(response.status()).toBe(200);
+  const body = (await response.json()) as {
+    linearIssues: FakeLinearIssue[];
+    linearReceived: FakeLinearIssue["received"][];
+    linearCalls: string[];
+  };
+  return { issues: body.linearIssues, received: body.linearReceived, calls: body.linearCalls };
+}

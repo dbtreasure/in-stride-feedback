@@ -3,6 +3,9 @@ import { redirect } from "next/navigation";
 import { Refused } from "@/components/in-stride/Refused";
 import { StrideFrame } from "@/components/in-stride/StrideFrame";
 import { Board } from "@/components/kanban/Board";
+import { HandoffStart } from "@/components/kanban/HandoffSelection";
+import { savedHandoffKeys } from "@/lib/linear/eligibility";
+import { LinearMark } from "@/components/kanban/LinearMark";
 import {
   Destination,
   OriginalPicker,
@@ -19,6 +22,9 @@ import {
   type BoardReport,
 } from "@/lib/kanban/store";
 import { LANE_LABEL, type BoardViewer, type WorkItem } from "@/lib/kanban/view";
+import { refreshLinearStatusSafely } from "@/lib/linear/handoff";
+import { PRIORITY_LABEL, isLinearPriority } from "@/lib/linear/port";
+import { getLinear } from "@/lib/linear/providers";
 import "./kanban.css";
 
 export const dynamic = "force-dynamic";
@@ -30,6 +36,12 @@ const one = (value: string | string[] | undefined) =>
 
 async function loadItems(viewer: BoardViewer): Promise<WorkItem[] | null> {
   try {
+    // Linked issues' status is read from Linear as the board opens. It never
+    // throws and never waits long: with Linear slow, down or not set up the
+    // board opens at the last status it knew.
+    await refreshLinearStatusSafely(getDb(), () => getLinear(process.env), {
+      logError: (message, error) => console.error(message, error),
+    });
     return await listWorkItems(getDb(), viewer);
   } catch (error) {
     console.error("[kanban] could not load the board", error);
@@ -135,7 +147,42 @@ export default async function KanbanPage({
                   reference={open.card.reference}
                 >
                   <div className="kb-stickybar">
-                    {owner && !open.item.locked ? (
+                    {open.item.linear ? (
+                      <>
+                        <LinearMark link={open.item.linear} full />
+                        <small data-testid="report-dialog-lane">
+                          {LANE_LABEL[open.item.lane]} ·{" "}
+                          {
+                            PRIORITY_LABEL[
+                              isLinearPriority(open.item.linear.priority)
+                                ? open.item.linear.priority
+                                : 0
+                            ]
+                          }
+                          {open.item.linear.priority === 0 ? "" : " priority"}
+                        </small>
+                        {open.item.linear.unapplied && (
+                          <p
+                            className="kb-notice kb-report-unapplied"
+                            data-testid="report-dialog-unapplied"
+                          >
+                            Created in Linear as “{open.item.linear.title}”.
+                            Your later edits were not applied: “
+                            {open.item.linear.unapplied.title}” ·{" "}
+                            {
+                              PRIORITY_LABEL[
+                                isLinearPriority(
+                                  open.item.linear.unapplied.priority,
+                                )
+                                  ? open.item.linear.unapplied.priority
+                                  : 0
+                              ]
+                            }
+                            . To change the issue, edit it in Linear.
+                          </p>
+                        )}
+                      </>
+                    ) : owner && !open.item.locked ? (
                       <Destination
                         key={open.item.key}
                         itemKey={open.item.key}
@@ -147,6 +194,17 @@ export default async function KanbanPage({
                         {LANE_LABEL[open.item.lane]}
                         {open.item.locked && " · Follows delivery status"}
                       </small>
+                    )}
+                    {/* Saved in Backlog or To do with no issue yet: create one from here, without
+                        moving it. Always in this place, so a handoff under way outlives the item being linked. */}
+                    {owner && (
+                      <HandoffStart
+                        items={[open.item]}
+                        keys={savedHandoffKeys([open.item])}
+                        label="Create Linear issue…"
+                        testId="report-create-issue"
+                        back="Back to report"
+                      />
                     )}
                   </div>
                   {open.item.reports.length > 1 && (

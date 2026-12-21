@@ -15,15 +15,19 @@ import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-const ROLE = "wh_setup_login_test";
+// Unique to this run: several checkouts run this file against one local
+// server at the same time, and shared names made them drop each other's
+// role and databases mid-test.
+const RUN = `${process.pid}_${Date.now().toString(36)}`;
+const ROLE = `wh_setup_login_${RUN}_test`;
 const FAKE_PASSWORD = "FAKE-PASSWORD-never-print-7731";
 const WRONG_PASSWORD = "WRONG-FAKE-PASSWORD-never-print-4406";
 const TEST_INBOX = "Hosted.Setup.Inbox@in-stride.example";
 const DATABASES = {
-  guarded: "in_stride_feedback_wh_hs_guarded_test",
-  fresh: "in_stride_feedback_wh_hs_fresh_test",
-  words: "in_stride_feedback_wh_hs_words_test",
-  lived: "in_stride_feedback_wh_hs_lived_test",
+  guarded: `in_stride_feedback_wh_hs_guarded_${RUN}_test`,
+  fresh: `in_stride_feedback_wh_hs_fresh_${RUN}_test`,
+  words: `in_stride_feedback_wh_hs_words_${RUN}_test`,
+  lived: `in_stride_feedback_wh_hs_lived_${RUN}_test`,
 };
 
 const journal = JSON.parse(readFileSync("drizzle/meta/_journal.json", "utf8")) as {
