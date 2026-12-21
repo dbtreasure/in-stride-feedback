@@ -1,0 +1,411 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import {
+  LANE_LABEL,
+  boardSummary,
+  demandLabel,
+  isOwnerLane,
+  matchesQuery,
+  originLabel,
+  revenueLabel,
+  upvotesLabel,
+  type BoardLane,
+  type BoardViewer,
+  type OwnerLane,
+  type WorkItem,
+} from "@/lib/kanban/view";
+import { BoardActionsContext, type BoardActions } from "./actions";
+
+/** The lanes drawn as columns. Completed work is listed under the board. */
+const COLUMNS = ["needs_decision", "not_now", "backlog", "to_do", "in_progress"] as const;
+type Column = (typeof COLUMNS)[number];
+
+const EMPTY_TEXT: Record<Column, string> = {
+  needs_decision: "Nothing is waiting for a decision.",
+  not_now: "Hold work here. Nothing is sent on.",
+  backlog: "No items",
+  to_do: "No items",
+  in_progress: "No items",
+};
+
+/** The board's address with this filter, and this report open over it. */
+function boardHref(filter: { group: string | null; query: string }, report: string | null): string {
+  const params = new URLSearchParams();
+  if (filter.group) params.set("group", filter.group);
+  if (filter.query.trim()) params.set("q", filter.query.trim());
+  if (report) params.set("report", report);
+  const search = params.toString();
+  return search ? `/kanban?${search}` : "/kanban";
+}
+
+function Figures({ item }: { item: WorkItem }) {
+  return (
+    <>
+      <small data-testid="work-item-demand">
+        {demandLabel(item.counts)}
+        <br />
+        <span data-testid="work-item-revenue">{revenueLabel(item.counts)}</span>
+      </small>
+      {item.urgent && (
+        <span className="kb-pill" data-testid="work-item-urgent" title="Urgent review requested">
+          Urgent review
+        </span>
+      )}
+      <small data-testid="work-item-upvotes">{upvotesLabel(item.internalUpvotes)}</small>
+    </>
+  );
+}
+
+export function Board({
+  items,
+  viewer,
+  groups,
+  group,
+  initialQuery,
+  openReference,
+  children,
+}: {
+  items: WorkItem[];
+  viewer: BoardViewer;
+  /** The approved feedback groups on the board, for the filter. */
+  groups: { id: string; title: string }[];
+  /** The feedback group the board is filtered to. Null for all work. */
+  group: string | null;
+  initialQuery: string;
+  /** The report open over the board, if any. */
+  openReference: string | null;
+  /** The open report's dialog. */
+  children?: ReactNode;
+}) {
+  const router = useRouter();
+  const owner = viewer === "product_owner";
+  const [query, setQuery] = useState(initialQuery);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [held, setHeld] = useState<{ key: string; from: OwnerLane } | null>(null);
+  const [showCompleted, setShowCompleted] = useState(false);
+  const [dragging, setDragging] = useState<string | null>(null);
+  const [over, setOver] = useState<Column | null>(null);
+  const completedId = useId();
+
+  const filter = useMemo(() => ({ group, query }), [group, query]);
+  const hrefFor = (reference: string | null) => boardHref(filter, reference);
+
+  // When a report closes, focus goes back to the card it was opened from,
+  // without moving the board.
+  const lastOpen = useRef<string | null>(openReference);
+  useEffect(() => {
+    const previous = lastOpen.current;
+    lastOpen.current = openReference;
+    if (previous && !openReference) {
+      document
+        .querySelector<HTMLElement>(`[data-report="${CSS.escape(previous)}"]`)
+        ?.focus({ preventScroll: true });
+    }
+  }, [openReference]);
+
+  const send = useCallback(
+    async (method: "POST" | "DELETE", path: string, body?: unknown): Promise<boolean> => {
+      setBusy(true);
+      setError(null);
+      try {
+        const response = await fetch(path, {
+          method,
+          headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        });
+        if (response.ok) return true;
+        const answer = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
+        setError(answer?.error?.message ?? "The board could not be changed right now. Please try again.");
+        return false;
+      } catch {
+        setError("The board could not be changed right now. Please try again.");
+        return false;
+      } finally {
+        setBusy(false);
+      }
+    },
+    [],
+  );
+
+  const move = useCallback(
+    async (key: string, lane: OwnerLane) => {
+      const item = items.find((candidate) => candidate.key === key);
+      if (!item || item.lane === lane) {
+        if (openReference) router.replace(boardHref(filter, null), { scroll: false });
+        return;
+      }
+      if (!(await send("POST", "/api/kanban/placements", { item: key, lane }))) return;
+      setHeld(lane === "not_now" && isOwnerLane(item.lane) ? { key, from: item.lane } : null);
+      if (openReference) router.replace(boardHref(filter, null), { scroll: false });
+      else router.refresh();
+    },
+    [filter, items, openReference, router, send],
+  );
+
+  const actions = useMemo<BoardActions | null>(() => (owner ? { move, busy } : null), [owner, move, busy]);
+
+  const visible = items.filter(
+    (item) => (group === null || item.groupId === group) && matchesQuery(item, query),
+  );
+  const inLane = (lane: BoardLane) => visible.filter((item) => item.lane === lane);
+  const completed = inLane("completed");
+  const drafts = items.filter((item) => item.draft).length;
+  const filtered = group !== null || query.trim() !== "";
+  const groupTitle = groups.find((candidate) => candidate.id === group)?.title;
+
+  function onQuery(value: string) {
+    setQuery(value);
+    // Kept in the address so the filter survives a report opening, closing and a reload.
+    window.history.replaceState(null, "", boardHref({ group, query: value }, openReference));
+  }
+
+  function onDrop(event: DragEvent, lane: Column) {
+    event.preventDefault();
+    setOver(null);
+    const key = dragging;
+    setDragging(null);
+    if (key && isOwnerLane(lane)) void move(key, lane);
+  }
+
+  const droppable = (lane: Column) => owner && dragging !== null && isOwnerLane(lane);
+
+  function card(item: WorkItem) {
+    const first = item.reports[0];
+    if (!first) return null;
+    if (owner) {
+      const movable = !item.locked;
+      return (
+        <Link
+          key={item.key}
+          href={hrefFor(first.reference)}
+          scroll={false}
+          className={`kb-ticket${item.draft ? " kb-proposed" : ""}`}
+          data-testid="work-item"
+          data-key={item.key}
+          data-report={first.reference}
+          data-draft={item.draft ? "true" : undefined}
+          aria-haspopup="dialog"
+          draggable={movable}
+          onDragStart={(event) => {
+            if (!movable) return;
+            event.dataTransfer.effectAllowed = "move";
+            event.dataTransfer.setData("text/plain", item.key);
+            setDragging(item.key);
+          }}
+          onDragEnd={() => {
+            setDragging(null);
+            setOver(null);
+          }}
+        >
+          <span className="kb-origin">{originLabel(item)}</span>
+          <strong>{item.title}</strong>
+          <Figures item={item} />
+        </Link>
+      );
+    }
+    return (
+      <section key={item.key} className="kb-unit" data-testid="work-item" data-key={item.key}>
+        <div className="kb-unit-head">
+          <span className="kb-origin">{item.kind === "group" ? "Approved group" : "Single report"}</span>
+          <strong>{item.title}</strong>
+          <Figures item={item} />
+        </div>
+        {item.reports.map((report) => (
+          <Link
+            key={report.reference}
+            href={hrefFor(report.reference)}
+            scroll={false}
+            className="kb-evidence-row"
+            data-report={report.reference}
+            aria-haspopup="dialog"
+            aria-label={`Report ${report.reference} · ${report.firmName ?? "No firm"}${report.urgent ? " · Urgent review requested" : ""}`}
+          >
+            <span>{report.reference}</span>
+            {report.firmName ?? "No firm"}
+            {report.urgent && <em className="kb-flag">Urgent</em>}
+          </Link>
+        ))}
+      </section>
+    );
+  }
+
+  return (
+    <BoardActionsContext.Provider value={actions}>
+      <div className="kb-tools">
+        <div className="kb-scope-head">
+          <h2>{owner && !filtered ? "Decide what’s next" : (groupTitle ?? "All work")}</h2>
+          <p className="kb-dim" data-testid="board-summary" aria-live="polite">
+            {boardSummary(visible, viewer)}
+          </p>
+        </div>
+        <div className="kb-scope-actions">
+          <input
+            className="kb-query"
+            type="search"
+            aria-label="Search the board"
+            placeholder="Search reports or firms"
+            maxLength={100}
+            value={query}
+            onChange={(event) => onQuery(event.target.value)}
+          />
+          {groups.length > 0 && (
+            <select
+              className="kb-control kb-area"
+              aria-label="Filter board by feedback group"
+              value={group ?? ""}
+              onChange={(event) =>
+                router.replace(boardHref({ group: event.target.value || null, query }, null), { scroll: false })
+              }
+            >
+              <option value="">All work</option>
+              {groups.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.title}
+                </option>
+              ))}
+            </select>
+          )}
+          {filtered && (
+            <button
+              type="button"
+              className="kb-plain"
+              onClick={() => {
+                setQuery("");
+                router.replace("/kanban", { scroll: false });
+              }}
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="kb-lanes" data-testid="board-lanes">
+        <div className="kb-source">In Stride · Feedback</div>
+        <div className="kb-source">Planned and in delivery</div>
+        {items.length > 0 && visible.length === 0 ? (
+          <div className="kb-no-match" data-testid="board-no-match">
+            No work items match these filters.
+          </div>
+        ) : (
+          COLUMNS.map((lane, column) => {
+            const own = inLane(lane);
+            return (
+              <section
+                key={lane}
+                className={`kb-lane${over === lane ? " kb-over" : ""}`}
+                data-col={column}
+                data-lane={lane}
+                data-testid="board-lane"
+                aria-label={LANE_LABEL[lane]}
+                onDragOver={(event) => {
+                  if (!droppable(lane)) return;
+                  event.preventDefault();
+                  setOver(lane);
+                }}
+                onDragLeave={(event) => {
+                  if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(null);
+                }}
+                onDrop={(event) => onDrop(event, lane)}
+              >
+                <h3>
+                  <span className="kb-dot" />
+                  {LANE_LABEL[lane]} <span className="kb-n">{own.length}</span>
+                </h3>
+                {own.map(card)}
+                {own.length === 0 && (
+                  <div className="kb-empty">
+                    {items.length === 0 && lane === "needs_decision"
+                      ? "No work items yet. Approve a feedback group, or let a report stand alone, in the Inbox."
+                      : EMPTY_TEXT[lane]}
+                  </div>
+                )}
+                {lane === "in_progress" && <span className="kb-hint">Follows delivery status</span>}
+              </section>
+            );
+          })
+        )}
+      </div>
+
+      <footer className="kb-footer">
+        <button
+          type="button"
+          className="kb-plain"
+          aria-expanded={showCompleted}
+          aria-controls={completedId}
+          onClick={() => setShowCompleted((shown) => !shown)}
+        >
+          {showCompleted ? "▾" : "▸"} Recently completed · {completed.length}
+        </button>
+        <small className="kb-help" data-testid="board-help">
+          {error && (
+            <span className="kb-error" role="alert">
+              {error}{" "}
+            </span>
+          )}
+          {owner && held && (
+            <>
+              Saved in Not now. Nothing was sent on.{" "}
+              <button
+                type="button"
+                className="kb-plain"
+                disabled={busy}
+                onClick={async () => {
+                  if (await send("POST", "/api/kanban/placements", { item: held.key, lane: held.from })) {
+                    setHeld(null);
+                    router.refresh();
+                  }
+                }}
+              >
+                Undo
+              </button>
+            </>
+          )}
+          {owner && drafts > 0 && (
+            <button
+              type="button"
+              className="kb-plain"
+              disabled={busy}
+              onClick={async () => {
+                if (await send("DELETE", "/api/kanban/drafts")) {
+                  setHeld(null);
+                  router.refresh();
+                }
+              }}
+            >
+              Discard drafts
+            </button>
+          )}
+          {!error && !(owner && (held || drafts > 0)) &&
+            (owner ? "Drag a card, or open it to choose a destination." : "Open a report to review its evidence.")}
+        </small>
+      </footer>
+      <div className="kb-finished" id={completedId} hidden={!showCompleted} data-testid="board-completed">
+        {showCompleted && completed.length === 0 && <small>No completed work yet.</small>}
+        {showCompleted &&
+          completed.map((item) => {
+            const first = item.reports[0];
+            return first ? (
+              <Link
+                key={item.key}
+                href={hrefFor(first.reference)}
+                scroll={false}
+                className="kb-control"
+                data-testid="work-item"
+                data-key={item.key}
+                data-report={first.reference}
+                aria-haspopup="dialog"
+              >
+                ✓ {item.title}
+              </Link>
+            ) : null;
+          })}
+      </div>
+      {children}
+    </BoardActionsContext.Provider>
+  );
+}

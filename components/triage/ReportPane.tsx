@@ -6,7 +6,11 @@ import { TriageCard } from "@/components/triage/TriageCard";
 import { TriageContext } from "@/components/triage/TriageContext";
 import { getDb } from "@/lib/db/client";
 import type { PersonaRole } from "@/lib/db/schema";
-import { getChangeToken, getReportContext, type ReportContext } from "@/lib/inbox/rows";
+import {
+  getChangeToken,
+  getReportContext,
+  type ReportContext,
+} from "@/lib/inbox/rows";
 import { startDueJobs } from "@/lib/jobs/app";
 import { getCardReceipt } from "@/lib/receipts/store";
 import type { CardReceipt } from "@/lib/receipts/view";
@@ -46,7 +50,8 @@ async function load(reference: string): Promise<Loaded> {
       }),
     ]);
     return card && context
-      ? { status: "found", card, context, tagging, receipt, token } : { status: "missing" };
+      ? { status: "found", card, context, tagging, receipt, token }
+      : { status: "missing" };
   } catch (error) {
     console.error("[triage] could not load the triage card", error);
     return { status: "failed" };
@@ -60,27 +65,35 @@ async function load(reference: string): Promise<Loaded> {
 export async function ReportPane({
   reference,
   viewer,
+  as: Element = "main",
 }: {
   reference: string;
   /** The staff persona looking at the report. */
   viewer: { personaId: string; role: PersonaRole };
+  /** "div" when the report opens inside another screen, which has its own main. */
+  as?: "main" | "div";
 }) {
   const loaded = await load(reference);
   // Opening a report is using the Inbox: jobs that are due start after the response.
   startDueJobs();
 
   return (
-    <main key={reference}>
+    <Element
+      key={reference}
+      className={Element === "div" ? "report-pane" : undefined}
+    >
       {loaded.status === "failed" && (
         <div className="notice-box" role="alert">
           The report could not be loaded right now. Reload to try again.
         </div>
       )}
       {loaded.status === "missing" && (
-        <p className="dim">There is no report with the reference {reference}.</p>
+        <p className="dim">
+          There is no report with the reference {reference}.
+        </p>
       )}
       {loaded.status === "found" && <Found loaded={loaded} viewer={viewer} />}
-    </main>
+    </Element>
   );
 }
 
@@ -96,7 +109,11 @@ function Found({
   const rest = (
     <>
       <TriageContext card={card} context={context} />
-      <InternalSection reference={card.reference} initial={card.internal} viewer={viewer} />
+      <InternalSection
+        reference={card.reference}
+        initial={card.internal}
+        viewer={viewer}
+      />
       <ReceiptSection receipt={receipt} />
     </>
   );
@@ -104,7 +121,9 @@ function Found({
     <TriageCard
       card={card}
       context={context}
-      notice={token && <ReportWatcher reference={card.reference} token={token} />}
+      notice={
+        token && <ReportWatcher reference={card.reference} token={token} />
+      }
     >
       {tagging ? (
         <TaggingSection reference={card.reference} initial={tagging}>

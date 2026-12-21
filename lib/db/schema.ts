@@ -706,3 +706,65 @@ export const groupProposals = pgTable(
 export type FeedbackGroup = typeof feedbackGroups.$inferSelect;
 export type ReportGrouping = typeof reportGroupings.$inferSelect;
 export type GroupProposal = typeof groupProposals.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// The Kanban: where a work item stands on the internal roadmap (ticket 10).
+// ---------------------------------------------------------------------------
+
+/**
+ * The lanes a placement can name. A work item with no placement is in Needs
+ * decision. A product owner chooses the first three; `in_progress` and
+ * `completed` are set only from delivery status (the linked Linear issue's,
+ * from ticket 12), never from the board.
+ */
+export const PLACEMENT_LANES = ["not_now", "backlog", "to_do", "in_progress", "completed"] as const;
+export type PlacementLane = (typeof PLACEMENT_LANES)[number];
+export const placementLane = pgEnum("placement_lane", PLACEMENT_LANES);
+
+/**
+ * Where a work item stands: a feedback group or a report that stands alone
+ * (exactly one owner). `savedLane` is the confirmed placement every staff
+ * member sees. `draftLane` is a placement the product owner has made but not
+ * confirmed: only the product owner is ever shown it. A row has at least one
+ * of the two; a work item with neither has no row.
+ */
+export const workItemPlacements = pgTable(
+  "work_item_placements",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    groupId: uuid("group_id")
+      .unique()
+      .references(() => feedbackGroups.id, { onDelete: "cascade" }),
+    reportId: uuid("report_id")
+      .unique()
+      .references(() => reports.id, { onDelete: "cascade" }),
+    savedLane: placementLane("saved_lane"),
+    draftLane: placementLane("draft_lane"),
+    /** The product owner who last placed it. */
+    placedBy: text("placed_by")
+      .notNull()
+      .references(() => personas.id),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      "work_item_placements_one_owner",
+      sql`(${table.groupId} is null) <> (${table.reportId} is null)`,
+    ),
+    check(
+      "work_item_placements_has_lane",
+      sql`${table.savedLane} is not null or ${table.draftLane} is not null`,
+    ),
+    check(
+      "work_item_placements_draft_is_planned",
+      sql`${table.draftLane} is null or ${table.draftLane} in ('backlog', 'to_do')`,
+    ),
+  ],
+);
+
+export type WorkItemPlacement = typeof workItemPlacements.$inferSelect;

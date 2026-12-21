@@ -71,6 +71,13 @@
       "when": 1797815113468,
       "tag": "0009_feedback_groups",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797816035933,
+      "tag": "0010_kanban_placements",
+      "breakpoints": true
     }
   ]
 }
