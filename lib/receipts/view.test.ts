@@ -41,7 +41,7 @@ describe("what the triage card says about a receipt", () => {
     expect(everything).not.toMatch(/reached|\bread\b|opened|(in|to) (an|the|their|your) inbox|their inbox/);
   });
 
-  it("says plainly when nothing was sent and why", () => {
+  it("distinguishes skipped sends from unconfirmed acceptance", () => {
     expect(receiptStateDetail(receipt({ state: "not_sent", notSentReason: "no_test_inbox" }))).toBe(
       "No test inbox is configured, so no receipt was sent.",
     );
@@ -49,7 +49,7 @@ describe("what the triage card says about a receipt", () => {
       receiptStateDetail(receipt({ state: "not_sent", notSentReason: "no_inbound_address" })),
     ).toBe("No address for follow-up email is configured, so no receipt was sent.");
     expect(receiptStateDetail(receipt({ state: "failed", failedAttempts: 5 }))).toBe(
-      "The receipt could not be handed to the email provider in 5 attempts. Nothing was sent.",
+      "We could not confirm whether the email provider accepted this receipt.",
     );
   });
 

@@ -1,10 +1,10 @@
 // Server only. A report's receipt (see GLOSSARY.md): the one row that says
 // how far its thank-you email has got. Staff only; never read for an attorney.
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, notExists, sql } from "drizzle-orm";
 import type { Db } from "@/lib/db/client";
 import { jobs, receipts, reports, type Receipt, type ReceiptNotSentReason } from "@/lib/db/schema";
 import { SEND_RECEIPT_JOB } from "@/lib/jobs/kinds";
-import { enqueueJob, type Tx } from "@/lib/jobs/runner";
+import { enqueueJob, STALE_ATTEMPT_MS, type Tx } from "@/lib/jobs/runner";
 import { MAX_ATTEMPTS } from "@/lib/jobs/schedule";
 import type { CardReceipt } from "./view";
 
@@ -24,7 +24,7 @@ export async function queueReceipt(db: Db | Tx, reportId: string): Promise<boole
     .onConflictDoNothing({ target: receipts.reportId })
     .returning({ id: receipts.id });
   if (!receipt) return false;
-  await enqueueJob(db, { kind: SEND_RECEIPT_JOB, reportId });
+  await enqueueJob(db, { kind: SEND_RECEIPT_JOB, reportId, payload: { firstSendAt: null } });
   return true;
 }
 
@@ -64,6 +64,31 @@ export async function markReceiptNotSent(
     .where(and(eq(receipts.reportId, input.reportId), eq(receipts.state, "queued")))
     .returning({ id: receipts.id });
   return changed.length > 0;
+}
+
+/**
+ * Check for an unknown provider ID and an outstanding send in one snapshot,
+ * before applying the event. If acceptance commits during this check, we
+ * either ask for redelivery or see the ID on the subsequent update.
+ */
+export async function receiptAcceptancePending(db: Db, providerEmailId: string, now: Date) {
+  const known = db.select({ id: receipts.id }).from(receipts)
+    .where(eq(receipts.providerEmailId, providerEmailId));
+  const [sending] = await db
+    .select({ id: jobs.id })
+    .from(jobs)
+    .innerJoin(receipts, eq(receipts.reportId, jobs.reportId))
+    .where(and(
+      eq(jobs.kind, SEND_RECEIPT_JOB),
+      eq(jobs.state, "running"),
+      // Explicit null means we haven't reached the sender. Legacy jobs lack the field.
+      sql`${jobs.payload}->'firstSendAt' is distinct from 'null'::jsonb`,
+      gt(jobs.claimedAt, new Date(now.getTime() - STALE_ATTEMPT_MS)),
+      eq(receipts.state, "queued"),
+      notExists(known),
+    ))
+    .limit(1);
+  return sending !== undefined;
 }
 
 /**

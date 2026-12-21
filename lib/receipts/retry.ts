@@ -12,8 +12,8 @@ export function canRetryReceipt(
   // New jobs explicitly record that no request has started. Older jobs lack
   // the field, so the earliest possible send is when the job was created.
   if (firstSendAt === null) return true;
-  const first = firstSendAt === undefined ? job.createdAt.getTime()
-    : typeof firstSendAt === "string" ? Date.parse(firstSendAt) : NaN;
+  if (firstSendAt !== undefined && typeof firstSendAt !== "string") return false;
+  const first = firstSendAt === undefined ? job.createdAt.getTime() : Date.parse(firstSendAt);
   const age = now.getTime() - first;
   return age >= 0 && age < SAFE_RETRY_MS;
 }

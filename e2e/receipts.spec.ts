@@ -263,7 +263,7 @@ test("the receipt section reads quietly in each state at desktop and narrow widt
   );
   await expect(state).toHaveText("Failed");
   await expect(detail).toHaveText(
-    "The receipt could not be handed to the email provider in 5 attempts. Nothing was sent.",
+    "We could not confirm whether the email provider accepted this receipt.",
   );
   await expect(page.getByTestId("receipt-error")).toHaveText(
     "Last error: Fake email provider: scripted failure.",

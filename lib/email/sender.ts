@@ -5,8 +5,7 @@ export interface EmailMessage {
   text: string;
   html: string;
   /**
-   * Names the thing being sent, so the provider sends it once however often
-   * the send is repeated.
+   * Identifies retries within the provider's deduplication window.
    */
   idempotencyKey: string;
 }
@@ -19,7 +18,8 @@ export interface EmailAccepted {
 /**
  * The seam for the email provider. The app has a real adapter (Resend) and a
  * controllable fake. Resolving means the provider accepted the email for
- * sending, never that it was delivered. Throwing means it did not accept it.
+ * sending, never that it was delivered. A thrown error can also mean the
+ * provider accepted the message but its response was lost.
  */
 export interface EmailSender {
   send(message: EmailMessage): Promise<EmailAccepted>;

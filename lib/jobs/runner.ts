@@ -19,9 +19,12 @@ export interface JobContext {
   now: Date;
 }
 
+/** Stop automatic retries when another attempt would be unsafe. */
+export class NonRetryableJobError extends Error {}
+
 /**
- * Does one kind of work. Throwing fails the attempt, which is retried on the
- * schedule. A handler may run more than once for the same job (a runner can
+ * Throwing fails the attempt. The runner retries on schedule unless the
+ * handler throws NonRetryableJobError. A job may run more than once (a runner can
  * die mid-attempt), so what it writes must be safe to repeat.
  *
  * It may return values to merge into the job's payload when the attempt
@@ -139,7 +142,9 @@ async function attempt(db: Db, handlers: JobHandlers, job: Job, fixedNow: Date |
       .where(stillMine(job));
   } catch (error) {
     const now = fixedNow ?? new Date();
-    const outcome = afterFailedAttempt(job.attempts, now);
+    const outcome = error instanceof NonRetryableJobError
+      ? { state: "failed" as const }
+      : afterFailedAttempt(job.attempts, now);
     await db
       .update(jobs)
       .set({
