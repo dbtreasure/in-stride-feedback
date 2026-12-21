@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Refused } from "@/components/in-stride/Refused";
 import { ROLE_LABEL, STAFF_ROLES, hasRole } from "@/lib/access/persona";
 import { currentVisitor } from "@/lib/access/server";
 import { getDb } from "@/lib/db/client";
 import { listReports, type ListedReport } from "@/lib/reports/store";
+import "./triage.css";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Inbox — In Stride (demo)" };
@@ -88,7 +90,13 @@ export default async function InboxPage() {
                 {reports.map((report) => (
                   <tr key={report.reference} data-testid="inbox-report">
                     <th scope="row">
-                      <code>{report.reference}</code>
+                      <Link
+                        className="report-link"
+                        href={`/inbox/${report.reference}`}
+                        title="Open the triage card"
+                      >
+                        <code>{report.reference}</code>
+                      </Link>
                     </th>
                     <td>{report.attorneyName ?? "Not attributed"}</td>
                     <td>{report.firmName ?? "No firm"}</td>

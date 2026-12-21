@@ -1,7 +1,10 @@
+import type { ReactNode } from "react";
 import {
   authorshipLabel,
   commentLabel,
   createdLabel,
+  customerLabel,
+  firmLabel,
   ratingLabel,
   roleLabel,
   whyEsquireAsked,
@@ -14,7 +17,17 @@ import {
  * the conversation excerpt and the reason Esquire asked. Presentation only:
  * the caller decides who may see it and loads the view.
  */
-export function TriageCard({ card }: { card: TriageCardView }) {
+export function TriageCard({
+  card,
+  children,
+}: {
+  card: TriageCardView;
+  /**
+   * Sections later work adds below the report's source context: tags, job
+   * state, feedback group, internal comments and upvotes.
+   */
+  children?: ReactNode;
+}) {
   const headingId = `triage-card-${card.reference}`;
   const authorship = authorshipLabel(card.commentAuthorship);
   const why = whyEsquireAsked(card.trigger);
@@ -30,9 +43,9 @@ export function TriageCard({ card }: { card: TriageCardView }) {
           · <time dateTime={card.createdAt}>{createdLabel(card.createdAt)}</time>
         </p>
         <h2 id={headingId}>
-          <span data-testid="triage-card-customer">{card.customerName}</span>
+          <span data-testid="triage-card-customer">{customerLabel(card.customerName)}</span>
           <span className="triage-card-firm" data-testid="triage-card-firm">
-            {card.firmName}
+            {firmLabel(card.firmName)}
           </span>
         </h2>
         <p className="triage-card-rating">
@@ -100,6 +113,8 @@ export function TriageCard({ card }: { card: TriageCardView }) {
         )}
         <p data-testid="triage-card-trigger-reason">{why.reason}</p>
       </section>
+
+      {children}
     </article>
   );
 }

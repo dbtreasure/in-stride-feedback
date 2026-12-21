@@ -1,0 +1,21 @@
+/* The triage card's own page and the Inbox's way into it. The card itself is
+   styled with the other shared components in app/globals.css. */
+
+.triage-page {
+  max-width: 760px;
+}
+
+.triage-back {
+  margin: 0 0 12px;
+  font-size: 0.9rem;
+}
+
+.triage-back a,
+.report-link {
+  color: var(--accent);
+  text-underline-offset: 2px;
+}
+
+.report-link code {
+  color: inherit;
+}
