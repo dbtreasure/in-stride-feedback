@@ -9,9 +9,11 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
+    "check": "npm run lint && npm run typecheck && npm test && npm run test:db",
+    "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:db": "vitest run --config vitest.db.config.mts",
+    "test:db": "npm run db:test:prepare && vitest run --config vitest.db.config.mts",
     "test:e2e": "playwright test",
     "test:live": "LIVE_CHECKS=1 vitest run --config vitest.live.config.mts",
     "db:up": "docker compose --env-file .env.local up -d --wait",
@@ -35,13 +37,18 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.66.1",
     "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
+    "@typescript/native": "npm:typescript@^7.1.2",
     "drizzle-kit": "^0.31.11",
-    "typescript": "^7.1.2",
+    "eslint": "^10.17.0",
+    "globals": "^16.5.0",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "typescript-eslint": "^8.76.0",
     "vitest": "^5.1.2"
   }
 }

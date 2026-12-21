@@ -57,7 +57,7 @@ beforeAll(async () => {
   } finally {
     await client.end();
   }
-  const seeded = await handle.db.select({ id: reports.id }).from(reports).where(inArray(reports.reference, words));
+  const seeded = await handle.db.select({ id: reports.id }).from(reports).where(inArray(reports.reference, words)).orderBy(reports.reference);
   made.push(...seeded.map((report) => report.id));
 });
 
