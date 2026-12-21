@@ -21,6 +21,25 @@ const DEFAULT_SUGGESTIONS: CommentSuggestions = {
   great: "Fake suggestion for Great.",
 };
 
+/**
+ * For a prompt raised by a correction or a complaint. It asks about the
+ * original result and may be answered after the corrected one has arrived,
+ * so these describe the original as it was and ask for nothing.
+ */
+const ORIGINAL_RESULT_SUGGESTIONS: CommentSuggestions = {
+  terrible: "The first result left out part of what I asked for and did not say so.",
+  not_good: "The first result left out part of what I asked for.",
+  fine: "The first result was usable, but it left out part of what I asked for.",
+  great: "The first result was useful as it stood.",
+};
+
+function suggestionsFor(outcome: TriggerOutcome): CommentSuggestions | null {
+  if (outcome === "none") return null;
+  return outcome === "correction_begun" || outcome === "complaint"
+    ? ORIGINAL_RESULT_SUGGESTIONS
+    : DEFAULT_SUGGESTIONS;
+}
+
 // Kept on globalThis so every route in the server process shares one script.
 const state = globalThis as typeof globalThis & {
   __fakeClassifierScript?: FakeClassifierStep[];
@@ -48,7 +67,7 @@ export const fakeClassifier: Classifier = {
       taskId: target === "latest" ? (latest?.id ?? null) : null,
       newTaskTitle: target === "new" ? (step.title ?? "Scripted task") : null,
       reason: step.reason ?? `Fake classifier: scripted ${step.outcome}.`,
-      suggestions: step.outcome === "none" ? null : DEFAULT_SUGGESTIONS,
+      suggestions: suggestionsFor(step.outcome),
     };
   },
 };
