@@ -1,0 +1,551 @@
+// Tag proposals and hand tagging against the real local Postgres with the
+// demo data seeded, using the controllable fake for the tagging model.
+// Removes only the reports it made; their jobs, tags and proposals go with them.
+import { randomUUID } from "node:crypto";
+import { eq, inArray } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { findPersona } from "@/lib/access/persona";
+import { fakeTagger, fakeTaggerControl } from "@/lib/ai/fake-tagger";
+import type { Tagger, TaggerInput } from "@/lib/ai/tagger";
+import { connect, type DbHandle } from "@/lib/db/client";
+import { jobs, reports, tagProposals, type Report } from "@/lib/db/schema";
+import { PROPOSE_TAGS_JOB } from "@/lib/jobs/kinds";
+import { enqueueJob, retryJob, runDueJobs, type JobHandlers } from "@/lib/jobs/runner";
+import { setComment, saveRating } from "@/lib/reports/store";
+import { getTriageCard } from "@/lib/triage/store";
+import { createTaggingHandlers } from "./handler";
+import { createProposeTagsHandler } from "./propose-job";
+import { addReportTag, decideTagProposal, getCardTagging, removeReportTag } from "./store";
+import type { CardTagging } from "./view";
+
+let handle: DbHandle;
+const made: string[] = [];
+const start = new Date("2026-12-20T10:00:00.000Z");
+const after = (seconds: number) => new Date(start.getTime() + seconds * 1000);
+
+const handlers: JobHandlers = {
+  [PROPOSE_TAGS_JOB]: createProposeTagsHandler(async () => fakeTagger),
+};
+
+beforeAll(() => {
+  handle = connect(process.env.DATABASE_URL);
+});
+
+beforeEach(() => fakeTaggerControl.reset());
+
+afterAll(async () => {
+  fakeTaggerControl.reset();
+  if (made.length > 0) await handle.db.delete(reports).where(inArray(reports.id, made));
+  await handle.close();
+});
+
+/** A report from the seeded attorney, with its job due from `start`. */
+async function newReport(): Promise<Report> {
+  const { report } = await saveRating(handle.db, {
+    submissionKey: randomUUID(),
+    rating: "not_good",
+    source: "form",
+    conversationId: randomUUID(),
+    attorneyId: findPersona("attorney")?.attorneyId ?? undefined,
+  });
+  made.push(report.id);
+  await handle.db.update(jobs).set({ runAt: start }).where(eq(jobs.reportId, report.id));
+  return report;
+}
+
+/** Uses the Inbox at `now`, the way a request would: runs this report's due jobs. */
+const useInbox = (report: Report, now: Date) =>
+  runDueJobs(handle.db, handlers, { now, reportId: report.id });
+
+const tagging = async (report: Report) =>
+  (await getCardTagging(handle.db, report.reference)) as CardTagging;
+
+const by = (personaId: "triager" | "product_owner", report: Report, tagId: string) => ({
+  reference: report.reference,
+  tagId,
+  personaId,
+});
+
+describe("a report's background job (real Postgres)", () => {
+  it("is written with the report, pending, and only once however often the rating is retried", async () => {
+    const submissionKey = randomUUID();
+    const input = {
+      submissionKey,
+      rating: "fine",
+      source: "form",
+      conversationId: randomUUID(),
+    } as const;
+    const { report } = await saveRating(handle.db, input);
+    made.push(report.id);
+    await saveRating(handle.db, input);
+
+    const written = await handle.db.select().from(jobs).where(eq(jobs.reportId, report.id));
+    expect(written).toHaveLength(1);
+    expect(written[0]).toMatchObject({ kind: PROPOSE_TAGS_JOB, state: "pending", attempts: 0 });
+    expect((await tagging(report)).job).toMatchObject({ state: "pending", attempts: 0, maxAttempts: 5 });
+  });
+});
+
+describe("tag proposals (real Postgres, seeded tag list)", () => {
+  it("shows the model the report's evidence and the seeded tag list", async () => {
+    const report = await newReport();
+    await setComment(handle.db, {
+      reference: report.reference,
+      comment: "The Word file lost every heading.",
+      source: "written",
+    });
+    const shown: TaggerInput[] = [];
+    const recording: Tagger = {
+      async proposeTags(input) {
+        shown.push(input);
+        return { tags: [] };
+      },
+    };
+    await runDueJobs(
+      handle.db,
+      { [PROPOSE_TAGS_JOB]: createProposeTagsHandler(async () => recording) },
+      { now: start, reportId: report.id },
+    );
+
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toMatchObject({
+      source: "form",
+      rating: "not_good",
+      comment: "The Word file lost every heading.",
+      commentAuthorship: "written",
+      trigger: null,
+    });
+    expect(shown[0]?.tags.map((tag) => tag.id)).toEqual([
+      "incomplete_work",
+      "wrong_answer",
+      "word_export",
+      "lost_formatting",
+      "download_blocked",
+      "slow",
+      "feature_request",
+      "praise",
+    ]);
+    expect(shown[0]?.tags[3]).toEqual({
+      id: "lost_formatting",
+      label: "Lost formatting",
+      description: "An exported or delivered document lost headings, styles or layout.",
+    });
+  });
+
+  it("stores what AI proposes apart from the report's tags, with reasons, and drops tags outside the list", async () => {
+    const report = await newReport();
+    fakeTaggerControl.setScript([
+      {
+        tags: [
+          { tagId: "word_export", reason: "The comment is about a Word file." },
+          { tagId: "made_up_by_the_model", reason: "Not in the list." },
+          { tagId: "lost_formatting", reason: "The headings were lost." },
+          { tagId: "word_export", reason: "Said twice." },
+        ],
+      },
+    ]);
+
+    expect(await useInbox(report, start)).toEqual({ ran: 1 });
+
+    const section = await tagging(report);
+    expect(section.tags).toEqual([]);
+    expect(section.proposals).toEqual([
+      { tagId: "word_export", label: "Word export", reason: "The comment is about a Word file." },
+      { tagId: "lost_formatting", label: "Lost formatting", reason: "The headings were lost." },
+    ]);
+    expect(section.job).toMatchObject({ state: "done", attempts: 1, error: null });
+    expect(section.available.map((tag) => tag.id)).toEqual([
+      "incomplete_work",
+      "wrong_answer",
+      "download_blocked",
+      "slow",
+      "feature_request",
+      "praise",
+    ]);
+  });
+
+  it("makes a proposal a tag only when a staff member approves it, and lets them dismiss, add and remove", async () => {
+    const report = await newReport();
+    fakeTaggerControl.setScript([{ tags: [{ tagId: "word_export" }, { tagId: "slow" }] }]);
+    await useInbox(report, start);
+
+    // Approve one proposal, correct the other: dismiss it and add the right tag by hand.
+    expect(
+      await decideTagProposal(handle.db, { ...by("triager", report, "word_export"), decision: "approve" }),
+    ).toEqual({ status: "ok" });
+    expect(
+      await decideTagProposal(handle.db, { ...by("triager", report, "slow"), decision: "dismiss" }),
+    ).toEqual({ status: "ok" });
+    expect(await addReportTag(handle.db, by("product_owner", report, "lost_formatting"))).toEqual({
+      status: "ok",
+    });
+
+    let section = await tagging(report);
+    expect(section.proposals).toEqual([]);
+    expect(section.tags).toEqual([
+      { id: "word_export", label: "Word export", origin: "proposal", addedBy: "Tomas Reyes" },
+      { id: "lost_formatting", label: "Lost formatting", origin: "manual", addedBy: "Ingrid Solberg" },
+    ]);
+    // The dismissed tag is not on the report, and can still be added by hand.
+    expect(section.available.map((tag) => tag.id)).toContain("slow");
+
+    // Repeating a decision or an addition changes nothing.
+    expect(
+      await decideTagProposal(handle.db, { ...by("triager", report, "word_export"), decision: "approve" }),
+    ).toEqual({ status: "ok" });
+    expect(await addReportTag(handle.db, by("triager", report, "lost_formatting"))).toEqual({ status: "ok" });
+    expect((await tagging(report)).tags).toEqual(section.tags);
+
+    expect(await removeReportTag(handle.db, by("triager", report, "lost_formatting"))).toEqual({ status: "ok" });
+    expect(await removeReportTag(handle.db, by("triager", report, "lost_formatting"))).toEqual({ status: "ok" });
+    section = await tagging(report);
+    expect(section.tags.map((tag) => tag.id)).toEqual(["word_export"]);
+  });
+
+  it("refuses a decision with no proposal behind it, a tag outside the list, and an unknown report", async () => {
+    const report = await newReport();
+    expect(
+      await decideTagProposal(handle.db, { ...by("triager", report, "praise"), decision: "approve" }),
+    ).toEqual({ status: "no_proposal" });
+    expect(await addReportTag(handle.db, by("triager", report, "not_a_tag"))).toEqual({
+      status: "unknown_tag",
+    });
+    const nowhere = { reference: "ESQ-00000000", tagId: "praise", personaId: "triager" };
+    expect(await addReportTag(handle.db, nowhere)).toEqual({ status: "not_found" });
+    expect(await removeReportTag(handle.db, nowhere)).toEqual({ status: "not_found" });
+    expect(await decideTagProposal(handle.db, { ...nowhere, decision: "dismiss" })).toEqual({
+      status: "not_found",
+    });
+    expect(await getCardTagging(handle.db, "ESQ-00000000")).toBeNull();
+    expect((await tagging(report)).tags).toEqual([]);
+  });
+
+  it("approves the proposal when a staff member adds by hand a tag AI had proposed", async () => {
+    const report = await newReport();
+    fakeTaggerControl.setScript([{ tags: [{ tagId: "praise" }] }]);
+    await useInbox(report, start);
+
+    await addReportTag(handle.db, by("triager", report, "praise"));
+
+    const section = await tagging(report);
+    expect(section.proposals).toEqual([]);
+    expect(section.tags).toEqual([
+      { id: "praise", label: "Praise", origin: "proposal", addedBy: "Tomas Reyes" },
+    ]);
+  });
+
+  it("never lets a later AI run overrule what a staff member decided", async () => {
+    const report = await newReport();
+    fakeTaggerControl.setScript([
+      { tags: [{ tagId: "word_export" }, { tagId: "slow" }, { tagId: "praise" }, { tagId: "wrong_answer" }] },
+      // The second run changes its mind about everything.
+      {
+        tags: [
+          { tagId: "slow", reason: "Again." },
+          { tagId: "praise", reason: "Again." },
+          { tagId: "lost_formatting", reason: "Again." },
+          { tagId: "download_blocked", reason: "New this time." },
+        ],
+      },
+    ]);
+    await useInbox(report, start);
+    await decideTagProposal(handle.db, { ...by("triager", report, "word_export"), decision: "approve" });
+    await decideTagProposal(handle.db, { ...by("triager", report, "slow"), decision: "dismiss" });
+    await decideTagProposal(handle.db, { ...by("triager", report, "praise"), decision: "approve" });
+    await removeReportTag(handle.db, by("triager", report, "praise"));
+    await addReportTag(handle.db, by("triager", report, "lost_formatting"));
+    // wrong_answer is left undecided.
+
+    await enqueueJob(handle.db, { kind: PROPOSE_TAGS_JOB, reportId: report.id, now: after(60) });
+    await useInbox(report, after(60));
+
+    const section = await tagging(report);
+    // Approved and hand-added tags stand, though the second run left one out.
+    expect(section.tags.map((tag) => tag.id)).toEqual(["word_export", "lost_formatting"]);
+    // Dismissed and removed tags are not proposed again; a tag already on the
+    // report is not proposed; the undecided proposal is replaced.
+    expect(section.proposals).toEqual([
+      { tagId: "download_blocked", label: "Download blocked", reason: "New this time." },
+    ]);
+  });
+
+  it("records on each proposal the evidence version its job carried", async () => {
+    const report = await newReport();
+    await handle.db.update(jobs).set({ payload: { evidenceVersion: 2 } }).where(eq(jobs.reportId, report.id));
+    fakeTaggerControl.setScript([{ tags: [{ tagId: "praise" }] }]);
+    await useInbox(report, start);
+
+    const stored = await handle.db
+      .select({ evidenceVersion: tagProposals.evidenceVersion })
+      .from(tagProposals)
+      .where(eq(tagProposals.reportId, report.id));
+    expect(stored).toEqual([{ evidenceVersion: 2 }]);
+  });
+});
+
+describe("a report whose AI job is pending, failing or failed (real Postgres)", () => {
+  /** The card reads in full and the report can be tagged and untagged by hand. */
+  async function expectTriageableByHand(report: Report, tagId: string) {
+    const card = await getTriageCard(handle.db, report.reference);
+    expect(card).toMatchObject({
+      reference: report.reference,
+      rating: "not_good",
+      customerName: "Maya Chen",
+      firmName: "Northline Legal",
+    });
+    expect(await addReportTag(handle.db, by("triager", report, tagId))).toEqual({ status: "ok" });
+    expect((await tagging(report)).tags.map((tag) => tag.id)).toContain(tagId);
+    expect(await removeReportTag(handle.db, by("triager", report, tagId))).toEqual({ status: "ok" });
+    expect((await tagging(report)).tags.map((tag) => tag.id)).not.toContain(tagId);
+    expect(await addReportTag(handle.db, by("triager", report, tagId))).toEqual({ status: "ok" });
+  }
+
+  it("can be read and tagged by hand before the job has started", async () => {
+    const report = await newReport();
+    expect((await tagging(report)).job).toMatchObject({ state: "pending", attempts: 0 });
+    await expectTriageableByHand(report, "word_export");
+    expect((await tagging(report)).job?.state).toBe("pending");
+  });
+
+  it("can be read and tagged by hand while the AI is held pending, and keeps those tags when it answers", async () => {
+    const report = await newReport();
+    fakeTaggerControl.setScript([
+      { hold: true, tags: [{ tagId: "word_export" }, { tagId: "lost_formatting", reason: "Headings." }] },
+    ]);
+    const running = useInbox(report, start);
+    await expect.poll(() => fakeTaggerControl.holding()).toBe(1);
+
+    expect((await tagging(report)).job).toMatchObject({ state: "pending", attempts: 1 });
+    expect((await tagging(report)).proposals).toEqual([]);
+    await expectTriageableByHand(report, "word_export");
+
+    fakeTaggerControl.release();
+    await running;
+
+    const section = await tagging(report);
+    expect(section.job).toMatchObject({ state: "done", attempts: 1 });
+    expect(section.tags).toEqual([
+      { id: "word_export", label: "Word export", origin: "manual", addedBy: "Tomas Reyes" },
+    ]);
+    // The tag she added by hand meanwhile is not proposed back to her.
+    expect(section.proposals).toEqual([
+      { tagId: "lost_formatting", label: "Lost formatting", reason: "Headings." },
+    ]);
+  });
+
+  it("can be read and tagged by hand while the AI keeps failing, after it has failed, and is proposed for once retried", async () => {
+    const report = await newReport();
+    fakeTaggerControl.setScript([], { fail: true });
+
+    // Failing: the first attempt fails and the job waits thirty seconds.
+    await useInbox(report, start);
+    expect((await tagging(report)).job).toEqual({
+      id: expect.any(String),
+      state: "retrying",
+      attempts: 1,
+      maxAttempts: 5,
+      nextAttemptAt: after(30).toISOString(),
+      error: "Fake tagger: scripted failure.",
+    });
+    await expectTriageableByHand(report, "incomplete_work");
+
+    // Using the Inbox before the wait is over starts nothing.
+    expect(await useInbox(report, after(29))).toEqual({ ran: 0 });
+
+    // A retry held pending is still a retry.
+    fakeTaggerControl.setScript([{ hold: true, fail: true }], { fail: true });
+    const running = useInbox(report, after(30));
+    await expect.poll(() => fakeTaggerControl.holding()).toBe(1);
+    expect((await tagging(report)).job).toMatchObject({ state: "retrying", attempts: 2 });
+    await expectTriageableByHand(report, "slow");
+    fakeTaggerControl.release();
+    await running;
+
+    // Failed: the remaining attempts are used up, each wait double the last.
+    for (const seconds of [90, 210, 450]) await useInbox(report, after(seconds));
+    const failed = (await tagging(report)).job;
+    expect(failed).toMatchObject({
+      state: "failed",
+      attempts: 5,
+      nextAttemptAt: null,
+      error: "Fake tagger: scripted failure.",
+    });
+    expect(await useInbox(report, after(86_400))).toEqual({ ran: 0 });
+    await expectTriageableByHand(report, "wrong_answer");
+    expect((await tagging(report)).proposals).toEqual([]);
+
+    // A staff member retries it by hand once the provider is back.
+    fakeTaggerControl.setScript([{ tags: [{ tagId: "praise" }, { tagId: "slow" }] }]);
+    await retryJob(handle.db, failed?.id ?? "", { now: after(90_000) });
+    expect((await tagging(report)).job).toMatchObject({ state: "pending", attempts: 0, error: null });
+    await useInbox(report, after(90_000));
+
+    const section = await tagging(report);
+    expect(section.job).toMatchObject({ state: "done", attempts: 1, error: null });
+    expect(section.tags.map((tag) => tag.id)).toEqual(["incomplete_work", "wrong_answer", "slow"]);
+    expect(section.proposals.map((proposal) => proposal.tagId)).toEqual(["praise"]);
+  });
+
+  it("fails the attempt, not the runner, when the tagging model cannot be reached at all", async () => {
+    const report = await newReport();
+    const unconfigured: JobHandlers = {
+      [PROPOSE_TAGS_JOB]: createProposeTagsHandler(async () => {
+        throw new Error("OPENAI_API_KEY is not set on the server.");
+      }),
+    };
+    expect(await runDueJobs(handle.db, unconfigured, { now: start, reportId: report.id })).toEqual({ ran: 1 });
+    expect((await tagging(report)).job).toMatchObject({
+      state: "retrying",
+      error: "OPENAI_API_KEY is not set on the server.",
+    });
+    await expectTriageableByHand(report, "praise");
+  });
+});
+
+describe("tagging routes (real Postgres, seeded demo data)", () => {
+  type PersonaId = "attorney" | "triager" | "product_owner";
+  let started = 0;
+
+  function routesAs(personaId: PersonaId) {
+    return createTaggingHandlers({
+      getVisitor: () => ({ access: "granted", persona: findPersona(personaId) }),
+      getDb: () => handle.db,
+      startDueJobs: () => {
+        started += 1;
+      },
+    });
+  }
+
+  function request(report: Report, body?: unknown): [Request, { params: Promise<{ reference: string }> }] {
+    return [
+      new Request(`http://localhost/api/inbox/reports/${report.reference}/tags`, {
+        method: body === undefined ? "GET" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }),
+      { params: Promise.resolve({ reference: report.reference }) },
+    ];
+  }
+
+  const sectionOf = async (response: Response) =>
+    ((await response.json()) as { tagging: CardTagging }).tagging;
+
+  it("lets a triager read the section, decide proposals and tag by hand, answering with the section each time", async () => {
+    const report = await newReport();
+    fakeTaggerControl.setScript([{ tags: [{ tagId: "word_export" }, { tagId: "slow" }] }]);
+    await useInbox(report, start);
+    const routes = routesAs("triager");
+    started = 0;
+
+    const read = await routes.getTagging(...request(report));
+    expect(read.status).toBe(200);
+    expect(read.headers.get("Cache-Control")).toBe("no-store");
+    expect((await sectionOf(read)).proposals.map((p) => p.tagId)).toEqual(["word_export", "slow"]);
+    // Reading the card is using the Inbox: waiting jobs are started after the response.
+    expect(started).toBe(1);
+
+    const approved = await routes.decideProposal(...request(report, { tagId: "word_export", decision: "approve" }));
+    expect(approved.status).toBe(200);
+    expect((await sectionOf(approved)).tags.map((tag) => tag.id)).toEqual(["word_export"]);
+
+    const dismissed = await routes.decideProposal(...request(report, { tagId: "slow", decision: "dismiss" }));
+    expect((await sectionOf(dismissed)).proposals).toEqual([]);
+
+    const added = await routes.addTag(...request(report, { tagId: "lost_formatting" }));
+    expect((await sectionOf(added)).tags.map((tag) => tag.id)).toEqual(["word_export", "lost_formatting"]);
+
+    const removed = await routes.removeTag(...request(report, { tagId: "word_export" }));
+    expect((await sectionOf(removed)).tags).toEqual([
+      { id: "lost_formatting", label: "Lost formatting", origin: "manual", addedBy: "Tomas Reyes" },
+    ]);
+  });
+
+  it("lets the product owner do the same", async () => {
+    const report = await newReport();
+    const added = await routesAs("product_owner").addTag(...request(report, { tagId: "praise" }));
+    expect(added.status).toBe(200);
+    expect((await sectionOf(added)).tags).toEqual([
+      { id: "praise", label: "Praise", origin: "manual", addedBy: "Ingrid Solberg" },
+    ]);
+  });
+
+  it("refuses the attorney every tagging route and changes nothing", async () => {
+    const report = await newReport();
+    fakeTaggerControl.setScript([{ tags: [{ tagId: "praise" }] }]);
+    await useInbox(report, start);
+    const routes = routesAs("attorney");
+    const jobId = (await tagging(report)).job?.id ?? "";
+
+    const responses = [
+      await routes.getTagging(...request(report)),
+      await routes.addTag(...request(report, { tagId: "slow" })),
+      await routes.removeTag(...request(report, { tagId: "slow" })),
+      await routes.decideProposal(...request(report, { tagId: "praise", decision: "approve" })),
+      await routes.retryJob(request(report, {})[0], {
+        params: Promise.resolve({ reference: report.reference, jobId }),
+      }),
+    ];
+    for (const response of responses) {
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({
+        error: { code: "forbidden", message: "The persona you are acting as may not do this." },
+      });
+    }
+    const section = await tagging(report);
+    expect(section.tags).toEqual([]);
+    expect(section.proposals.map((p) => p.tagId)).toEqual(["praise"]);
+  });
+
+  it("answers plainly for a bad body, a tag outside the list, a missing proposal and an unknown report", async () => {
+    const report = await newReport();
+    const routes = routesAs("triager");
+    const codeOf = async (response: Response) =>
+      [response.status, ((await response.json()) as { error: { code: string } }).error.code];
+
+    expect(await codeOf(await routes.addTag(...request(report, { tag: "slow" })))).toEqual([400, "invalid_request"]);
+    expect(await codeOf(await routes.addTag(...request(report, { tagId: "nope" })))).toEqual([400, "unknown_tag"]);
+    expect(
+      await codeOf(await routes.decideProposal(...request(report, { tagId: "slow", decision: "maybe" }))),
+    ).toEqual([400, "invalid_request"]);
+    expect(
+      await codeOf(await routes.decideProposal(...request(report, { tagId: "slow", decision: "approve" }))),
+    ).toEqual([409, "no_proposal"]);
+    const nowhere = { params: Promise.resolve({ reference: "ESQ-00000000" }) };
+    expect(await codeOf(await routes.getTagging(request(report)[0], nowhere))).toEqual([404, "not_found"]);
+    expect(
+      await codeOf(await routes.addTag(request(report, { tagId: "slow" })[0], nowhere)),
+    ).toEqual([404, "not_found"]);
+  });
+
+  it("lets a triager retry a failed job, and only a failed job of that report", async () => {
+    const report = await newReport();
+    const other = await newReport();
+    const routes = routesAs("triager");
+    const retry = (of: Report, jobId: string) =>
+      routes.retryJob(request(of, {})[0], {
+        params: Promise.resolve({ reference: of.reference, jobId }),
+      });
+    const jobId = (await tagging(report)).job?.id ?? "";
+
+    // Pending is not failed.
+    const early = await retry(report, jobId);
+    expect(early.status).toBe(409);
+    expect(((await early.json()) as { error: { code: string } }).error.code).toBe("not_failed");
+
+    fakeTaggerControl.setScript([], { fail: true });
+    for (const seconds of [0, 30, 90, 210, 450]) await useInbox(report, after(seconds));
+    expect((await tagging(report)).job?.state).toBe("failed");
+
+    // Another report's card cannot retry it, nor can a made-up id.
+    expect((await retry(other, jobId)).status).toBe(404);
+    expect((await retry(report, "not-a-job")).status).toBe(404);
+    expect((await tagging(report)).job?.state).toBe("failed");
+
+    started = 0;
+    const retried = await retry(report, jobId);
+    expect(retried.status).toBe(200);
+    expect((await sectionOf(retried)).job).toMatchObject({ state: "pending", attempts: 0, error: null });
+    // The retried job is started after the response.
+    expect(started).toBe(1);
+  });
+});

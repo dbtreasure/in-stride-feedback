@@ -77,3 +77,29 @@ export async function actAs(
     page.getByRole("group", { name: "Demo persona" }).getByRole("button", { name: persona }),
   ).toHaveAttribute("aria-pressed", "true");
 }
+
+/** A scripted answer for the fake tagging model; see lib/ai/fake-tagger.ts. */
+export interface TaggerStep {
+  tags?: { tagId: string; reason?: string }[];
+  fail?: boolean;
+  hold?: boolean;
+}
+
+/**
+ * Scripts the fake tagging model: `steps` answer the next calls in order and
+ * `fallback` answers every call after them. `release` first lets go of any
+ * call being held. With no arguments the fake is back to proposing nothing.
+ */
+export async function scriptTagger(
+  page: Page,
+  script: { steps?: TaggerStep[]; fallback?: TaggerStep; release?: boolean } = {},
+): Promise<void> {
+  const response = await page.request.post("/api/test/providers", {
+    data: {
+      tagger: script.steps ?? [],
+      taggerFallback: script.fallback ?? {},
+      ...(script.release ? { releaseTagger: true } : {}),
+    },
+  });
+  expect(response.status()).toBe(200);
+}

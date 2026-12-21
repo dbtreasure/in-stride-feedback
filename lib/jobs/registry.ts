@@ -1,0 +1,15 @@
+// Server only. Every kind of background job the app runs, with its handler.
+// To add a kind of work: name it in kinds.ts, write its handler beside the
+// code it belongs to, and list it here. The runner needs no change.
+import { getTagger } from "@/lib/ai/providers";
+import { createProposeTagsHandler } from "@/lib/tags/propose-job";
+import { PROPOSE_TAGS_JOB } from "./kinds";
+import type { JobHandlers } from "./runner";
+
+type Env = Readonly<Record<string, string | undefined>>;
+
+export function appJobHandlers(env: Env): JobHandlers {
+  return {
+    [PROPOSE_TAGS_JOB]: createProposeTagsHandler(() => getTagger(env)),
+  };
+}

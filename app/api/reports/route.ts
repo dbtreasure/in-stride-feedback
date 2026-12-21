@@ -6,6 +6,7 @@ import {
 } from "@/lib/access/gate";
 import { getVisitor } from "@/lib/access/persona";
 import { getDb } from "@/lib/db/client";
+import { startDueJobs } from "@/lib/jobs/app";
 import { createReportHandlers } from "@/lib/reports/handler";
 
 export const runtime = "nodejs";
@@ -19,6 +20,8 @@ const handlers = createReportHandlers({
     ),
   getPersona: (request) => getVisitor(process.env, request).persona,
   getDb,
+  // The job written with the report is started once the attorney has her answer.
+  onReportCreated: (report) => startDueJobs(report.id),
 });
 
 export const GET = handlers.GET;

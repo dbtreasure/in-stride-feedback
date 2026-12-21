@@ -1,6 +1,7 @@
 // Server only. Chooses the adapter for each provider from the provider mode.
 import type { Classifier } from "./classifier";
 import { getProviderMode } from "./provider-mode";
+import type { Tagger } from "./tagger";
 
 export class ProvidersRefusedError extends Error {
   constructor(reason: string) {
@@ -29,4 +30,15 @@ export async function getClassifier(env: Env): Promise<Classifier> {
   }
   if (!env.OPENAI_API_KEY?.trim()) throw new MissingProviderConfigError();
   return (await import("./openai-classifier")).openAiClassifier;
+}
+
+/** The tagging model. Throws when providers are refused or the real one is not configured. */
+export async function getTagger(env: Env): Promise<Tagger> {
+  const mode = getProviderMode(env);
+  if (mode.mode === "refused") throw new ProvidersRefusedError(mode.reason);
+  if (mode.mode === "fake") {
+    return (await import("./fake-tagger")).fakeTagger;
+  }
+  if (!env.OPENAI_API_KEY?.trim()) throw new MissingProviderConfigError();
+  return (await import("./openai-tagger")).openAiTagger;
 }

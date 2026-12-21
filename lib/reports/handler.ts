@@ -34,6 +34,12 @@ export interface ReportHandlerDeps {
   getPersona?: (request: Request) => Persona | null;
   /** Throws when the database is not configured. */
   getDb: () => Db;
+  /**
+   * Called once for each report this request created, before the response is
+   * returned. The app uses it to start the report's background jobs after
+   * the response. A retried submission creates nothing and calls nothing.
+   */
+  onReportCreated?: (report: Report) => void;
   logError?: (message: string, error: unknown) => void;
 }
 
@@ -166,6 +172,7 @@ export function createReportHandlers(deps: ReportHandlerDeps) {
         promptId,
         attorneyId: deps.getPersona?.(request)?.attorneyId ?? undefined,
       });
+      if (created) deps.onReportCreated?.(report);
       return json(created ? 201 : 200, { report: view(report) });
     });
   }
