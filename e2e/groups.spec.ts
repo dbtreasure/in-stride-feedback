@@ -50,18 +50,25 @@ async function membership(title: string) {
  * side of the screen at either width.
  */
 async function capture(page: Page, name: string): Promise<void> {
-  for (const width of [1280, 390]) {
-    await page.setViewportSize({ width, height: 900 });
-    const box = await page.getByTestId("group-review").boundingBox();
-    expect(box && box.x >= 0 && box.x + box.width <= width).toBe(true);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    // The review scrolls inside the page, so the window is made tall enough to show all of it.
-    const overflow = await page
-      .locator(".group-review-page")
-      .evaluate((main) => main.scrollHeight - main.clientHeight);
-    await page.setViewportSize({ width, height: 900 + Math.max(0, overflow) });
-    await page.screenshot({ path: `e2e/.results/group-screens/actual-${name}-${width}.png` });
+  for (const colorScheme of ["light", "dark"] as const) {
+    // The design is light whatever the operating system prefers.
+    await page.emulateMedia({ colorScheme });
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      const box = await page.getByTestId("group-review").boundingBox();
+      expect(box && box.x >= 0 && box.x + box.width <= width).toBe(true);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      // The review scrolls inside the page, so the window is made tall enough to show all of it.
+      const overflow = await page
+        .locator(".group-review-page")
+        .evaluate((main) => main.scrollHeight - main.clientHeight);
+      await page.setViewportSize({ width, height: 900 + Math.max(0, overflow) });
+      await page.screenshot({
+        path: `e2e/.results/group-screens/actual-${name}-${width}-${colorScheme}.png`,
+      });
+    }
   }
+  await page.emulateMedia({ colorScheme: "light" });
   await page.setViewportSize({ width: 1280, height: 900 });
 }
 
@@ -155,8 +162,8 @@ test("a triager holds one report back, approves each group, and every original s
   await lost.getByRole("checkbox", { name: `Include report ${HELD} from Hale Law` }).uncheck();
   await expect(page.getByTestId("report-overlay")).not.toBeVisible();
   await expect(lost.getByTestId("group-counts")).toHaveText("8 reports · 7 firms");
-  await expect(lost.getByTestId("group-held")).toHaveText(
-    "1 held for individual review · All 9 originals preserved",
+  await expect(page.getByTestId("review-held")).toHaveText(
+    "1 held for individual review · All 11 originals preserved",
   );
   await expect(row(page, HELD)).toContainText("Held for review");
 
@@ -176,12 +183,18 @@ test("a triager holds one report back, approves each group, and every original s
     await expect(overlay.getByTestId("triage-card-comment")).toHaveText(report.comment);
     await expect(overlay.getByTestId("overlay-grouping")).toContainText("Proposed by AI: Scripted:");
     if (report.reference === HELD) {
-      for (const width of [1280, 390]) {
-        await page.setViewportSize({ width, height: 900 });
-        const box = await overlay.boundingBox();
-        expect(box && box.x >= 0 && box.x + box.width <= width).toBe(true);
-        await page.screenshot({ path: `e2e/.results/group-screens/actual-report-open-${width}.png` });
+      for (const colorScheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme });
+        for (const width of [1280, 390]) {
+          await page.setViewportSize({ width, height: 900 });
+          const box = await overlay.boundingBox();
+          expect(box && box.x >= 0 && box.x + box.width <= width).toBe(true);
+          await page.screenshot({
+            path: `e2e/.results/group-screens/actual-report-open-${width}-${colorScheme}.png`,
+          });
+        }
       }
+      await page.emulateMedia({ colorScheme: "light" });
       await page.setViewportSize({ width: 1280, height: 900 });
     }
     // Close three ways in turn: the back link, Escape and the browser's Back.
@@ -209,6 +222,14 @@ test("a triager holds one report back, approves each group, and every original s
   await expect(row(page, HELD)).toHaveAttribute("data-state", "held");
   await expect(row(page, HELD)).toContainText("Held for review");
   await expect(row(page, references[0] as string)).toHaveAttribute("data-state", "member");
+  // Its checkbox is put away with the decision, and comes back on request, still unticked.
+  const heldBox = lost.getByRole("checkbox", { name: `Include report ${HELD} from Hale Law` });
+  await expect(heldBox).toHaveCount(0);
+  await lost.getByRole("button", { name: `Revisit grouping: ${HEADINGS}` }).click();
+  await expect(heldBox).not.toBeChecked();
+  await expect(lost.getByRole("button", { name: `Approve changes: ${HEADINGS}` })).toBeDisabled();
+  await page.reload();
+  await expect(heldBox).toHaveCount(0);
   // The other group is untouched until it is approved itself.
   await expect(stuck.getByTestId("group-status")).toHaveText("Suggested by AI · Not approved");
   expect(await membership(BLOCKED)).toEqual([{ reports: 0, firms: 0 }]);

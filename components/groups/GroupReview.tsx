@@ -47,6 +47,8 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
   // Checkboxes a triager has changed, by group. An untouched group starts
   // with only its held reports unticked.
   const [overrides, setOverrides] = useState<Record<string, string[]>>({});
+  // Approved groups whose checkboxes a staff member has asked to see again.
+  const [revisiting, setRevisiting] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [opened, setOpened] = useState<Opened | null>(null);
@@ -199,6 +201,7 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
         const { [group.id]: _settled, ...rest } = current;
         return rest;
       });
+      setRevisiting((current) => current.filter((id) => id !== group.id));
     }
   }
 
@@ -207,173 +210,221 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
   const awaiting = allRows.some((row) => row.state === "proposed");
   const openedRow = opened ? allRows.find((row) => row.reference === opened.reference) : undefined;
   const nothing = review.groups.length === 0 && review.standAlone.length === 0;
+  const originals = review.groups.reduce((sum, group) => sum + group.rows.length, 0);
+  const heldBack = review.groups.reduce((sum, group) => {
+    const excluded = new Set(excludedIn(group));
+    return sum + group.rows.filter((row) => row.state !== "member" && excluded.has(row.reference)).length;
+  }, 0);
 
   return (
     <div className="group-review" data-testid="group-review">
-      <header>
-        <p className="gr-cap" data-testid="group-review-state">
-          {awaiting
-            ? "Suggested grouping · Awaiting approval"
-            : nothing
-              ? "Nothing to review yet"
-              : "Grouping reviewed"}
-        </p>
-        <h1>Feedback groups</h1>
-        <p>Open a report to check the details. Uncheck it to review it separately.</p>
+      <header className="gr-header">
+        <span className="gr-logo" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+        </span>
+        <span className="gr-brand">In Stride</span>
+        <span className="gr-dim">/</span> Triage
+        <nav className="gr-workspace-nav" aria-label="Workspace">
+          <a href="/inbox" aria-current="page">
+            Inbox
+          </a>
+          <a href="/kanban">Kanban</a>
+        </nav>
       </header>
+      <div className="gr-main">
+        <div>
+          <p className="gr-cap" data-testid="group-review-state">
+            {awaiting
+              ? "Suggested grouping · Awaiting approval"
+              : nothing
+                ? "Nothing to review yet"
+                : "Approved grouping"}
+          </p>
+          <h1>Feedback groups</h1>
+          <p>
+            {awaiting || nothing
+              ? "Open a report to check the details. Uncheck it to review it separately."
+              : "Open any report to review the original feedback."}
+          </p>
+        </div>
 
-      {waiting && (
-        <p className="gr-waiting" role="status" data-testid="group-review-waiting">
-          AI is still working on {review.waitingJobs}{" "}
-          {review.waitingJobs === 1 ? "report" : "reports"}. Proposals appear here as they arrive.
-        </p>
-      )}
-      {nothing && !waiting && (
-        <p className="gr-empty" data-testid="group-review-empty">
-          No feedback groups yet. Groups appear here when AI proposes them or a staff member makes
-          one.
-        </p>
-      )}
-      {error && (
-        <p className="gr-error" role="alert">
-          {error}
-        </p>
-      )}
+        {waiting && (
+          <p className="gr-dim" role="status" data-testid="group-review-waiting">
+            AI is still working on {review.waitingJobs}{" "}
+            {review.waitingJobs === 1 ? "report" : "reports"}. Proposals appear here as they arrive.
+          </p>
+        )}
+        {nothing && !waiting && (
+          <p className="gr-dim" data-testid="group-review-empty">
+            No feedback groups yet. Groups appear here when AI proposes them or a staff member makes
+            one.
+          </p>
+        )}
+        {error && (
+          <p className="gr-error" role="alert">
+            {error}
+          </p>
+        )}
 
-      {review.groups.map((group) => {
-        const excluded = new Set(excludedIn(group));
-        const open = group.rows.filter((row) => row.state !== "member");
-        const held = open.filter((row) => excluded.has(row.reference)).length;
-        const headingId = `group-${group.id}`;
-        return (
-          <section
-            key={group.id}
-            className="gr-group"
-            aria-labelledby={headingId}
-            data-testid="review-group"
-            data-status={group.status}
-          >
+        {review.groups.map((group) => {
+          const excluded = new Set(excludedIn(group));
+          const open = group.rows.filter((row) => row.state !== "member");
+          const held = open.filter((row) => excluded.has(row.reference)).length;
+          const approved = group.status === "approved";
+          // An approved group shows its decisions; its checkboxes come back
+          // when a staff member revisits it or AI proposes another report.
+          const editing =
+            !approved || revisiting.includes(group.id) || open.some((row) => row.state === "proposed");
+          const headingId = `group-${group.id}`;
+          return (
+            <section
+              key={group.id}
+              className="gr-group"
+              aria-labelledby={headingId}
+              data-testid="review-group"
+              data-status={group.status}
+            >
+              <div className="gr-group-head">
+                <h2 id={headingId}>
+                  {group.title}
+                  <span className="visually-hidden">
+                    {" "}
+                    (
+                    <span data-testid="group-status">
+                      {approved ? "Approved group" : "Suggested by AI · Not approved"}
+                    </span>
+                    )
+                  </span>
+                </h2>
+                <span className="gr-label" data-testid="group-counts">
+                  {countsLabel(editing && open.length > 0 ? previewCounts(group.rows, excluded) : group.counts)}
+                </span>
+              </div>
+              {group.rehearsal && (
+                <p className="gr-dim gr-rehearsal" data-testid="group-rehearsal">
+                  Rehearsal data: preapproved by a seed script, not by AI or staff
+                </p>
+              )}
+              <ul className="gr-rows">
+                {group.rows.map((row) => {
+                  const out = row.state !== "member" && excluded.has(row.reference);
+                  return (
+                    <li
+                      key={row.reference}
+                      className={out ? "gr-membership gr-held" : "gr-membership"}
+                      data-testid="group-row"
+                      data-reference={row.reference}
+                      data-state={row.state}
+                    >
+                      {row.state === "member" || !editing ? (
+                        <span className="gr-included">
+                          <span aria-hidden="true">{out ? "–" : "✓"}</span>
+                          <span className="visually-hidden">
+                            {out ? ROW_STATE_LABEL.held : ROW_STATE_LABEL.member}
+                          </span>
+                        </span>
+                      ) : (
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={!out}
+                            disabled={busy}
+                            aria-label={`Include report ${row.reference} from ${row.firmName ?? "an unknown sender"}`}
+                            onChange={(event) => toggle(group, row.reference, event.target.checked)}
+                          />
+                        </label>
+                      )}
+                      <RowLink row={row} onOpen={openReport}>
+                        {out ? " · Held for review" : ""}
+                      </RowLink>
+                    </li>
+                  );
+                })}
+              </ul>
+              {open.length > 0 && (
+                <div className="gr-bar gr-group-bar">
+                  {editing ? (
+                    <button
+                      type="button"
+                      className="gr-primary"
+                      disabled={busy || (approved && held === open.length)}
+                      aria-label={`${approved ? "Approve changes" : "Approve group"}: ${group.title}`}
+                      onClick={() => void approve(group)}
+                    >
+                      {approved ? "Approve changes" : "Approve group"}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label={`Revisit grouping: ${group.title}`}
+                      onClick={() => setRevisiting((current) => [...current, group.id])}
+                    >
+                      Revisit grouping
+                    </button>
+                  )}
+                </div>
+              )}
+            </section>
+          );
+        })}
+
+        {review.standAlone.length > 0 && (
+          <section className="gr-group" aria-labelledby="group-stand-alone" data-testid="stand-alone">
             <div className="gr-group-head">
-              <h2 id={headingId}>{group.title}</h2>
-              <span className="gr-label" data-testid="group-counts">
-                {countsLabel(open.length > 0 ? previewCounts(group.rows, excluded) : group.counts)}
+              <h2 id="group-stand-alone">Standing alone</h2>
+              <span className="gr-label">
+                {review.standAlone.length} {review.standAlone.length === 1 ? "report" : "reports"}
               </span>
             </div>
-            <p className="gr-status">
-              <span data-testid="group-status">
-                {group.status === "approved" ? "Approved group" : "Suggested by AI · Not approved"}
-              </span>
-              {open.length > 0 && group.status === "approved" && (
-                <> · {countsLabel(group.counts)} in the group now</>
-              )}
-              {group.rehearsal && (
-                <strong className="gr-rehearsal" data-testid="group-rehearsal">
-                  {" "}
-                  · Rehearsal data: preapproved by a seed script, not by AI or staff
-                </strong>
-              )}
-            </p>
             <ul className="gr-rows">
-              {group.rows.map((row) => {
-                const out = row.state !== "member" && excluded.has(row.reference);
-                return (
-                  <li
-                    key={row.reference}
-                    className={out ? "gr-row gr-row-held" : "gr-row"}
-                    data-testid="group-row"
-                    data-reference={row.reference}
-                    data-state={row.state}
-                  >
-                    {row.state === "member" ? (
-                      <span className="gr-check" title={ROW_STATE_LABEL.member}>
-                        <span aria-hidden="true">✓</span>
-                        <span className="visually-hidden">{ROW_STATE_LABEL.member}</span>
-                      </span>
-                    ) : (
-                      <label className="gr-check">
-                        <input
-                          type="checkbox"
-                          checked={!out}
-                          disabled={busy}
-                          aria-label={`Include report ${row.reference} from ${row.firmName ?? "an unknown sender"}`}
-                          onChange={(event) => toggle(group, row.reference, event.target.checked)}
-                        />
-                      </label>
-                    )}
-                    <RowLink row={row} onOpen={openReport}>
-                      {out ? " · Held for review" : ""}
-                    </RowLink>
-                  </li>
-                );
-              })}
-            </ul>
-            {open.length > 0 && (
-              <div className="gr-actions">
-                <p data-testid="group-held">
-                  {held} held for individual review · All {group.rows.length} originals preserved
-                </p>
-                <button
-                  type="button"
-                  className="gr-button gr-button-primary"
-                  disabled={busy || (group.status === "approved" && held === open.length)}
-                  aria-label={`${group.status === "approved" ? "Approve changes" : "Approve group"}: ${group.title}`}
-                  onClick={() => void approve(group)}
+              {review.standAlone.map((row) => (
+                <li
+                  key={row.reference}
+                  className="gr-membership gr-alone"
+                  data-testid="stand-alone-row"
+                  data-reference={row.reference}
+                  data-state={row.state}
                 >
-                  {group.status === "approved" ? "Approve changes" : "Approve group"}
-                </button>
-              </div>
-            )}
-          </section>
-        );
-      })}
-
-      {review.standAlone.length > 0 && (
-        <section className="gr-group" aria-labelledby="group-stand-alone" data-testid="stand-alone">
-          <div className="gr-group-head">
-            <h2 id="group-stand-alone">Standing alone</h2>
-            <span className="gr-label">
-              {review.standAlone.length} {review.standAlone.length === 1 ? "report" : "reports"}
-            </span>
-          </div>
-          <p className="gr-status">In no group. AI&apos;s suggestion counts once you confirm it.</p>
-          <ul className="gr-rows">
-            {review.standAlone.map((row) => (
-              <li
-                key={row.reference}
-                className="gr-row gr-row-alone"
-                data-testid="stand-alone-row"
-                data-reference={row.reference}
-                data-state={row.state}
-              >
-                <span className="gr-check" title={row.state === "member" ? "Stands alone" : "Suggested by AI"}>
-                  <span aria-hidden="true">{row.state === "member" ? "✓" : "·"}</span>
-                  <span className="visually-hidden">
-                    {row.state === "member" ? "Stands alone" : "Suggested by AI, not confirmed"}
+                  <span className="gr-included">
+                    <span aria-hidden="true">{row.state === "member" ? "✓" : "·"}</span>
+                    <span className="visually-hidden">
+                      {row.state === "member" ? "Stands alone" : "Suggested by AI, not confirmed"}
+                    </span>
                   </span>
-                </span>
-                <RowLink row={row} onOpen={openReport} />
-                {row.state !== "member" && (
-                  <button
-                    type="button"
-                    className="gr-button gr-button-small"
-                    disabled={busy}
-                    aria-label={`Confirm ${row.reference} stands alone`}
-                    onClick={() =>
-                      void send(`/api/inbox/reports/${row.reference}/grouping`, { standAlone: true })
-                    }
-                  >
-                    Confirm
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+                  <RowLink row={row} onOpen={openReport} />
+                  {row.state !== "member" && (
+                    <button
+                      type="button"
+                      className="gr-small"
+                      disabled={busy}
+                      aria-label={`Confirm ${row.reference} stands alone`}
+                      onClick={() =>
+                        void send(`/api/inbox/reports/${row.reference}/grouping`, { standAlone: true })
+                      }
+                    >
+                      Confirm
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {review.groups.length > 0 && (
+          <div className="gr-rule">
+            <p data-testid="review-held">
+              {heldBack} held for individual review · All {originals} originals preserved
+            </p>
+          </div>
+        )}
+      </div>
 
       <dialog
         ref={dialog}
-        className="gr-dialog"
+        className="gr-report-window"
         aria-label={opened ? `Report ${opened.reference}` : "Report"}
         data-testid="report-overlay"
         onCancel={(event) => {
@@ -386,18 +437,18 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
         }}
       >
         {opened && (
-          <div className="gr-dialog-body">
-            <div className="gr-dialog-bar">
-              <button type="button" className="gr-back" onClick={closeReport}>
+          <div className="gr-report">
+            <div className="gr-report-top">
+              <button type="button" onClick={closeReport}>
                 ← Feedback groups
               </button>
-              <button type="button" className="gr-close" aria-label="Close report" onClick={closeReport}>
+              <button type="button" className="gr-exit" aria-label="Close report" onClick={closeReport}>
                 ×
               </button>
             </div>
-            {opened.status === "loading" && <p className="gr-status">Loading the report…</p>}
+            {opened.status === "loading" && <p className="gr-dim gr-report-note">Loading the report…</p>}
             {opened.status === "failed" && (
-              <p className="gr-error" role="alert">
+              <p className="gr-error gr-report-note" role="alert">
                 The report {opened.reference} could not be loaded. Close and try again.
               </p>
             )}
@@ -419,7 +470,7 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
                   </section>
                 )}
                 <p>
-                  <a className="gr-link" href={`/inbox/${opened.card.reference}`}>
+                  <a className="gr-area-link" href={`/inbox/${opened.card.reference}`}>
                     Open the full triage card
                   </a>{" "}
                   <span className="hint">to tag, comment, upvote or escalate.</span>
@@ -458,7 +509,7 @@ function RowLink({
     >
       <span className="gr-ref">{row.reference}</span>
       <span className="gr-firm">{row.firmName ?? "Unknown sender"}</span>
-      <span className="gr-summary">
+      <span className="gr-issue-name">
         {rowSummary(row)}
         {row.duplicateOf ? ` · Likely duplicate of ${row.duplicateOf.reference}` : ""}
         {children}
