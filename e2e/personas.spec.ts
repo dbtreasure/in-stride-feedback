@@ -29,9 +29,13 @@ test("each persona lands in its home, and the attorney's report reaches the Inbo
   await expect(page.getByRole("heading", { name: "Inbox", level: 1 })).toBeVisible();
   const row = page.getByTestId("inbox-report").filter({ hasText: reference });
   await expect(row).toHaveCount(1);
-  await expect(row).toContainText("Maya Chen");
   await expect(row).toContainText("Northline Legal");
-  await expect(row).toContainText("Not good");
+  // The newest report is open beside the list, under her name, firm and rating.
+  const card = page.getByTestId("triage-card");
+  await expect(card.getByTestId("triage-card-reference")).toHaveText(reference);
+  await expect(card.getByTestId("triage-card-customer")).toHaveText("Maya Chen");
+  await expect(card.getByTestId("triage-card-firm")).toHaveText("Northline Legal");
+  await expect(card.getByTestId("triage-card-rating")).toHaveText("Not good");
 
   await actAs(page, "Product owner");
   await expect(page).toHaveURL(/\/kanban$/);

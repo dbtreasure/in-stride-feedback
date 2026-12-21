@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { StrideHeader } from "@/components/in-stride/StrideHeader";
 import {
   PERSONAS,
   ROLE_LABEL,
@@ -13,13 +13,16 @@ const PRODUCT: Record<Persona["role"], string> = {
 };
 
 /**
- * The fixed top bar: the persona switcher and, for staff, the two In Stride
- * destinations. Each persona is a plain form button, so switching works
- * before any script loads; the server sets the cookie and redirects.
+ * The fixed top bar: the demo persona switcher and, below it for staff, the
+ * In Stride bar with its two destinations. The switcher belongs to the demo;
+ * the In Stride bar is the product's own navigation. Each persona is a plain
+ * form button, so switching works before any script loads; the server sets
+ * the cookie and redirects.
  */
 export function TopBar({ persona }: { persona: Persona | null }) {
   const staff = persona !== null && STAFF_ROLES.includes(persona.role);
   return (
+    <>
     <header className="topbar">
       <form
         className="topbar-personas"
@@ -47,12 +50,8 @@ export function TopBar({ persona }: { persona: Persona | null }) {
           </button>
         ))}
       </form>
-      {staff && (
-        <nav className="topbar-nav" aria-label="In Stride">
-          <Link href="/inbox">Inbox</Link>
-          <Link href="/kanban">Kanban</Link>
-        </nav>
-      )}
     </header>
+    {staff && <StrideHeader role={persona.role} />}
+    </>
   );
 }

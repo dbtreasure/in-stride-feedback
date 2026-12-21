@@ -1,0 +1,412 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import {
+  actAs,
+  enterEsquire,
+  scriptClassifier,
+  scriptTagger,
+  untilClassified,
+} from "./support/app";
+
+// The staff Inbox as the approved walkthrough lays it out: navigation, the
+// list that stays beside the selected report, and the order of the triage
+// card. Run against the actual app with the fake classifier and tagging
+// model; nothing here is evidence of how a real model behaves.
+
+const COMMENT = "Two of the five files were skipped without a word.";
+
+test.afterEach(async ({ page }) => {
+  await scriptTagger(page, { release: true });
+});
+
+/** The attorney sends one rating from the feedback form, in a conversation of its own. Returns its reference. */
+async function sendFormReport(page: Page, rating: "terrible" | "fine" | "great"): Promise<string> {
+  const response = await page.request.post("/api/reports", {
+    data: { submissionKey: crypto.randomUUID(), rating, conversationId: crypto.randomUUID() },
+  });
+  expect(response.status()).toBe(201);
+  const body = (await response.json()) as { report: { reference: string } };
+  return body.report.reference;
+}
+
+/** The attorney is prompted about a task, rates it and comments. Returns the reference. */
+async function sendPromptedReport(page: Page): Promise<string> {
+  await scriptClassifier(page, [{ outcome: "complete_work", title: "Evidence matrix" }]);
+  await untilClassified(page, () =>
+    page.getByRole("button", { name: "Scenario: complete five-file review" }).click(),
+  );
+  const prompt = page.getByTestId("feedback-prompt");
+  await prompt.getByRole("button", { name: "Not good" }).click();
+  await expect(prompt.getByText("Thanks, your rating is saved.")).toBeVisible();
+  const reference = await prompt.getByTestId("report-reference").innerText();
+  await prompt.getByLabel("What didn't work for you?").fill(COMMENT);
+  await prompt.getByRole("button", { name: "Send comment" }).click();
+  await expect(prompt.getByText("Thanks, we added your comment.")).toBeVisible();
+  return reference;
+}
+
+/** True when `first` comes before `second` in the document. */
+async function precedes(first: Locator, second: Locator): Promise<boolean> {
+  const other = await second.elementHandle();
+  return first.evaluate(
+    (node, later) =>
+      later !== null &&
+      Boolean(node.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING),
+    other,
+  );
+}
+
+test("staff move between Inbox and Kanban on every In Stride screen; the attorney is offered neither", async ({
+  page,
+}) => {
+  await enterEsquire(page);
+  const nav = page.getByRole("navigation", { name: "In Stride" });
+  const reference = await sendFormReport(page, "fine");
+  for (const path of ["/", "/inbox", `/inbox/${reference}`, "/kanban"]) {
+    await page.goto(path);
+    await expect(nav).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Kanban" })).toHaveCount(0);
+  }
+
+  for (const persona of ["Triager", "Product owner"] as const) {
+    await actAs(page, persona);
+    await page.goto("/inbox");
+    await expect(nav.getByRole("link", { name: "Inbox" })).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("link", { name: "Kanban" })).not.toHaveAttribute("aria-current");
+
+    // A report's own address is still the Inbox.
+    await page.goto(`/inbox/${reference}`);
+    await expect(nav.getByRole("link", { name: "Inbox" })).toHaveAttribute("aria-current", "page");
+
+    await nav.getByRole("link", { name: "Kanban" }).click();
+    await expect(page).toHaveURL(/\/kanban$/);
+    await expect(nav.getByRole("link", { name: "Kanban" })).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("link", { name: "Inbox" })).not.toHaveAttribute("aria-current");
+    // The board has the whole workspace: the Inbox list is not beside it.
+    await expect(page.getByTestId("inbox-report")).toHaveCount(0);
+
+    await nav.getByRole("link", { name: "Inbox" }).click();
+    await expect(page).toHaveURL(/\/inbox$/);
+    await expect(page.getByTestId("inbox-report").first()).toBeVisible();
+  }
+});
+
+test("the list stays beside the selected report, marks it, and switches between Recent and Needs triage", async ({
+  page,
+}) => {
+  await enterEsquire(page);
+  await scriptTagger(page);
+  const older = await sendFormReport(page, "fine");
+  const newer = await sendFormReport(page, "great");
+
+  await actAs(page, "Triager");
+  await expect(page).toHaveURL(/\/inbox$/);
+  const rows = page.getByTestId("inbox-report");
+  const row = (reference: string) => rows.filter({ hasText: reference });
+  const card = page.getByTestId("triage-card");
+  const current = page.getByTestId("inbox-list").locator('a[aria-current="page"]');
+
+  // The Inbox opens with the newest report selected beside the list.
+  await expect(card.getByTestId("triage-card-reference")).toHaveText(newer);
+  await expect(current).toHaveCount(1);
+  await expect(current).toContainText(newer);
+  await expect(row(newer)).toContainText("Needs triage");
+
+  // Choosing another report keeps the list and moves the mark.
+  await row(older).getByRole("link").click();
+  await expect(page).toHaveURL(new RegExp(`/inbox/${older}$`));
+  await expect(card.getByTestId("triage-card-reference")).toHaveText(older);
+  await expect(current).toHaveCount(1);
+  await expect(current).toContainText(older);
+  await expect(row(newer)).toHaveCount(1);
+
+  // Tagging it by hand makes it triaged, on its row and in the count.
+  const waiting = page.getByTestId("inbox-needs-triage-count");
+  const before = Number(await waiting.innerText());
+  const tagging = page.getByTestId("tagging");
+  await tagging.getByLabel("Add a tag").selectOption({ label: "Slow" });
+  await tagging.getByRole("button", { name: "Add tag" }).click();
+  await expect(row(older)).toContainText("Triaged");
+  await expect(card.getByTestId("triage-card-status")).toHaveText("Triaged");
+  await expect(waiting).toHaveText(String(before - 1));
+
+  // Needs triage leaves it out; Recent brings it back. The selection holds.
+  const recent = page.getByRole("button", { name: "Recent" });
+  const needs = page.getByRole("button", { name: /^Needs triage/ });
+  await expect(recent).toHaveAttribute("aria-pressed", "true");
+  await needs.click();
+  await expect(needs).toHaveAttribute("aria-pressed", "true");
+  await expect(row(older)).toHaveCount(0);
+  await expect(row(newer)).toHaveCount(1);
+  await expect(card.getByTestId("triage-card-reference")).toHaveText(older);
+
+  // The view chosen survives moving to another report.
+  await row(newer).getByRole("link").click();
+  await expect(card.getByTestId("triage-card-reference")).toHaveText(newer);
+  await expect(needs).toHaveAttribute("aria-pressed", "true");
+  await expect(row(older)).toHaveCount(0);
+  await recent.click();
+  await expect(row(older)).toHaveCount(1);
+  await expect(row(older).locator("a")).not.toHaveAttribute("aria-current");
+});
+
+test("the report leads with title, customer, rating, quote and wording source, then tag review, then context, then private activity", async ({
+  page,
+}) => {
+  await enterEsquire(page);
+  await scriptTagger(page, {
+    steps: [{ tags: [] }],
+    fallback: {
+      tags: [
+        { tagId: "incomplete_work", reason: "The comment says files were skipped." },
+        { tagId: "slow", reason: "From the rating." },
+      ],
+    },
+  });
+  const reference = await sendPromptedReport(page);
+
+  await actAs(page, "Triager");
+  await page.goto(`/inbox/${reference}`);
+  const card = page.getByTestId("triage-card");
+  const tagging = page.getByTestId("tagging");
+
+  // The lead: title from the task, then who, the rating, her words and their source.
+  await expect(card.getByRole("heading", { level: 2 })).toHaveText("Evidence matrix");
+  await expect(card.getByTestId("triage-card-customer")).toHaveText("Maya Chen");
+  await expect(card.getByTestId("triage-card-firm")).toHaveText("Northline Legal");
+  await expect(card.getByTestId("triage-card-rating")).toHaveText("Not good");
+  await expect(card.getByTestId("triage-card-comment")).toHaveText(COMMENT);
+  await expect(card.getByTestId("triage-card-authorship")).toHaveText("Written by the attorney");
+  await expect(card.locator("header")).toContainText("Feedback prompt");
+  expect(await precedes(card.getByTestId("triage-card-title"), card.getByTestId("triage-card-comment"))).toBe(true);
+
+  // Tag review comes next, before any context.
+  await expect(page.getByTestId("tagging-job").getByTestId("tagging-job-state")).toHaveText("Done");
+  const proposals = tagging.getByTestId("tagging-proposals").getByRole("listitem");
+  await expect(proposals).toHaveText([
+    /Incomplete work.*The comment says files were skipped\./,
+    /Slow.*From the rating\./,
+  ]);
+  expect(await precedes(card.getByTestId("triage-card-authorship"), tagging)).toBe(true);
+  expect(await precedes(tagging, card.getByTestId("triage-context"))).toBe(true);
+  expect(await precedes(card.getByTestId("triage-context"), page.getByTestId("internal"))).toBe(true);
+  expect(await precedes(page.getByTestId("internal"), page.getByTestId("tagging-job"))).toBe(true);
+
+  // With suggestions waiting there is no "No tags yet", and no lecture.
+  await expect(tagging.getByRole("heading", { name: "Review suggested tags" })).toBeVisible();
+  await expect(tagging.getByTestId("tagging-no-tags")).toHaveCount(0);
+  await expect(card).not.toContainText("Not tags until you approve them");
+  await expect(tagging.getByRole("button", { name: "Approve Incomplete work" })).toBeVisible();
+  await expect(tagging.getByRole("button", { name: "Dismiss Incomplete work" })).toBeVisible();
+  await expect(tagging.getByLabel("Add a tag")).toBeVisible();
+
+  // Each applied tag is a chip with a compact × named for the tag.
+  await tagging.getByRole("button", { name: "Approve Incomplete work" }).click();
+  await tagging.getByLabel("Add a tag").selectOption({ label: "Praise" });
+  await tagging.getByRole("button", { name: "Add tag" }).click();
+  const chips = tagging.getByTestId("tagging-tags").getByRole("listitem");
+  await expect(chips).toHaveCount(2);
+  for (const name of ["Incomplete work", "Praise"]) {
+    const remove = tagging.getByRole("button", { name: `Remove tag ${name}`, exact: true });
+    await expect(remove).toHaveText("×");
+    const box = await remove.boundingBox();
+    expect(box?.width).toBeLessThanOrEqual(44);
+  }
+  await tagging.getByRole("button", { name: "Remove tag Praise", exact: true }).click();
+  await expect(chips).toHaveText([/Incomplete work/]);
+
+  // Context: three short sections, in order, from what was recorded.
+  const context = card.getByTestId("triage-context");
+  await expect(context.getByRole("heading", { level: 3 })).toHaveText([
+    "What happened",
+    "Why Esquire asked",
+    "Who they are",
+  ]);
+  await expect(context.getByTestId("triage-card-what-happened")).toHaveText(
+    "Maya Chen rated “Evidence matrix” Not good when Esquire asked about it.",
+  );
+  await expect(context.getByTestId("triage-card-trigger-outcome")).toHaveText(
+    "Esquire delivered complete work",
+  );
+  await expect(context.getByTestId("triage-card-who")).toHaveText(
+    "Maya Chen · Northline Legal · Account: Trial, no paid revenue",
+  );
+
+  // The conversation is collapsed until asked for.
+  const transcript = context.getByTestId("triage-card-transcript");
+  const excerpt = context.getByTestId("triage-card-excerpt");
+  await expect(transcript).not.toHaveAttribute("open");
+  await expect(excerpt).toBeHidden();
+  await transcript.locator("summary").click();
+  await expect(excerpt).toBeVisible();
+  await expect(excerpt.getByTestId("triage-card-earned-prompt")).toHaveCount(1);
+
+  // Private activity follows, and says whose it is.
+  const internal = page.getByTestId("internal");
+  await expect(internal.getByRole("heading", { name: "Private discussion · 0" })).toBeVisible();
+  await expect(internal).toContainText("Visible to staff only");
+  await expect(internal).toContainText("Staff support, not customer demand");
+});
+
+test("at 390 wide the Inbox stacks a compact list above the report and nothing is cut off", async ({
+  page,
+}) => {
+  await enterEsquire(page);
+  await scriptTagger(page);
+  const oldest = await sendFormReport(page, "fine");
+  await sendFormReport(page, "great");
+  const newest = await sendFormReport(page, "terrible");
+
+  // The attorney's Feedback button sits clear of the top bar.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/");
+  const feedback = await page.getByRole("button", { name: "Feedback", exact: true }).boundingBox();
+  const bar = await page.getByRole("group", { name: "Demo persona" }).boundingBox();
+  expect(feedback && bar && feedback.y >= bar.y + bar.height).toBe(true);
+
+  await actAs(page, "Triager");
+  await expect(page).toHaveURL(/\/inbox$/);
+  // Staff screens carry no Feedback button to get in the way of the bar.
+  await expect(page.getByRole("button", { name: "Feedback", exact: true })).toHaveCount(0);
+  const nav = page.getByRole("navigation", { name: "In Stride" });
+  await expect(nav.getByRole("link", { name: "Kanban" })).toBeVisible();
+
+  // The list comes first and is compact: two rows until the rest is asked for.
+  const rows = page.getByTestId("inbox-report");
+  const card = page.getByTestId("triage-card");
+  await expect(card.getByTestId("triage-card-reference")).toHaveText(newest);
+  const visibleRows = () => rows.filter({ visible: true }).count();
+  expect(await visibleRows()).toBe(2);
+  const list = await page.getByTestId("inbox-list").boundingBox();
+  const title = await card.getByTestId("triage-card-title").boundingBox();
+  expect(list && title && list.y + list.height <= title.y).toBe(true);
+
+  await page.getByRole("button", { name: /^Show all \d+ in inbox$/ }).click();
+  expect(await visibleRows()).toBeGreaterThanOrEqual(3);
+  await rows.filter({ hasText: oldest }).getByRole("link").click();
+  await expect(card.getByTestId("triage-card-reference")).toHaveText(oldest);
+  await page.getByRole("button", { name: "Show fewer reports" }).click();
+  // Collapsed again, the selected report's row still shows.
+  await expect(rows.filter({ hasText: oldest })).toBeVisible();
+
+  // Nothing runs off the side, and every control of the card can be reached.
+  const overflow = await page.evaluate(() =>
+    [...document.querySelectorAll("body *")]
+      .filter((node) => {
+        const box = node.getBoundingClientRect();
+        return box.width > 0 && (box.right > window.innerWidth + 1 || box.left < -1);
+      })
+      .filter((node) => !node.closest(".visually-hidden"))
+      .map((node) => `${node.tagName}.${node.className}`),
+  );
+  expect(overflow).toEqual([]);
+  const tagging = page.getByTestId("tagging");
+  await tagging.getByLabel("Add a tag").selectOption({ label: "Slow" });
+  await tagging.getByRole("button", { name: "Add tag" }).click();
+  await expect(tagging.getByRole("button", { name: "Remove tag Slow", exact: true })).toBeVisible();
+  const internal = page.getByTestId("internal");
+  await internal.getByLabel("Add an internal comment").fill("Readable at phone width.");
+  await internal.getByRole("button", { name: "Add comment" }).click();
+  await expect(internal.getByTestId("internal-thread").getByRole("listitem")).toHaveCount(1);
+});
+
+test("a late comment shows on the already-open report without a reload, and unsent staff work stays", async ({
+  page,
+  browser,
+}) => {
+  // The attorney is prompted and rates; she has not commented yet.
+  await enterEsquire(page);
+  await scriptClassifier(page, [{ outcome: "complete_work", title: "Evidence matrix" }]);
+  await scriptTagger(page, {
+    steps: [
+      {
+        tags: [
+          { tagId: "slow", reason: "From the rating alone." },
+          { tagId: "praise", reason: "From the rating alone." },
+        ],
+      },
+      {
+        tags: [
+          { tagId: "slow", reason: "Again." },
+          { tagId: "incomplete_work", reason: "The comment says files were skipped." },
+        ],
+      },
+    ],
+  });
+  await untilClassified(page, () =>
+    page.getByRole("button", { name: "Scenario: complete five-file review" }).click(),
+  );
+  const prompt = page.getByTestId("feedback-prompt");
+  await prompt.getByRole("button", { name: "Not good" }).click();
+  await expect(prompt.getByText("Thanks, your rating is saved.")).toBeVisible();
+  const reference = await prompt.getByTestId("report-reference").innerText();
+
+  // A triager, in her own browser, has the rating-only report open.
+  const staffContext = await browser.newContext();
+  const staff = await staffContext.newPage();
+  await enterEsquire(staff);
+  await actAs(staff, "Triager");
+  await staff.getByTestId("inbox-report").filter({ hasText: reference }).getByRole("link").click();
+  await expect(staff).toHaveURL(new RegExp(`/inbox/${reference}$`));
+  const card = staff.getByTestId("triage-card");
+  const tagging = staff.getByTestId("tagging");
+  const internal = staff.getByTestId("internal");
+  const jobState = staff.getByTestId("tagging-job").getByTestId("tagging-job-state");
+  const tags = tagging.getByTestId("tagging-tags").getByRole("listitem");
+  const proposals = tagging.getByTestId("tagging-proposals").getByRole("listitem");
+  const row = staff.getByTestId("inbox-report").filter({ hasText: reference });
+  const needs = staff.getByRole("button", { name: /^Needs triage/ });
+
+  // She approves one suggestion, leaves the other, and is part-way through
+  // three things: the Needs triage view, a tag chosen by hand, and a note.
+  await expect(jobState).toHaveText("Done");
+  await expect(card.getByTestId("triage-card-comment")).toHaveText("No comment");
+  await tagging.getByRole("button", { name: "Approve Slow" }).click();
+  await expect(tags).toHaveText([/Slow.*Proposed by AI, approved by Tomas Reyes/]);
+  await expect(proposals).toHaveText([/Praise.*From the rating alone\./]);
+  await needs.click();
+  await tagging.getByLabel("Add a tag").selectOption({ label: "Lost formatting" });
+  await internal.getByText("Request urgent product review").click();
+  await internal.getByLabel("Why should a product owner look promptly?").fill("Half a reason");
+  const draft = internal.getByLabel("Add an internal comment");
+  await draft.fill("Unsent note about the rating");
+  await expect(draft).toBeFocused();
+  await expect(card.getByTestId("triage-card-updated")).toBeEmpty();
+  await staff.evaluate(() => {
+    (window as unknown as { neverReloaded: boolean }).neverReloaded = true;
+  });
+
+  // Only now does the attorney add her comment, in her own words.
+  await prompt.getByLabel("What didn't work for you?").fill(COMMENT);
+  await prompt.getByRole("button", { name: "Send comment" }).click();
+  await expect(prompt.getByText("Thanks, we added your comment.")).toBeVisible();
+
+  // With no navigation and no reload, the open card catches up and says so.
+  await expect(card.getByTestId("triage-card-comment")).toHaveText(COMMENT, { timeout: 20_000 });
+  await expect(card.getByTestId("triage-card-authorship")).toHaveText("Written by the attorney");
+  await expect(proposals).toHaveText([/Incomplete work.*The comment says files were skipped\./], {
+    timeout: 20_000,
+  });
+  await expect(jobState).toHaveText("Done");
+  await expect(card.getByTestId("triage-card-updated")).toContainText("Updated while open");
+  await expect(row).toContainText(COMMENT);
+
+  // What she decided and what she had not sent are as she left them.
+  await expect(tags).toHaveText([/Slow.*Proposed by AI, approved by Tomas Reyes/]);
+  await expect(draft).toHaveValue("Unsent note about the rating");
+  await expect(draft).toBeFocused();
+  await expect(internal.getByLabel("Why should a product owner look promptly?")).toHaveValue(
+    "Half a reason",
+  );
+  await expect(tagging.getByLabel("Add a tag")).toHaveValue("lost_formatting");
+  await expect(needs).toHaveAttribute("aria-pressed", "true");
+  await expect(row.locator("a")).toHaveAttribute("aria-current", "page");
+  await expect(staff).toHaveURL(new RegExp(`/inbox/${reference}$`));
+  expect(
+    await staff.evaluate(() => (window as unknown as { neverReloaded?: boolean }).neverReloaded),
+  ).toBe(true);
+
+  // The attorney's own browser is told nothing about any of it.
+  expect((await page.request.get(`/api/inbox/reports/${reference}/changes`)).status()).toBe(403);
+
+  await staffContext.close();
+});

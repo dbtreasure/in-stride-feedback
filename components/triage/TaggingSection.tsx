@@ -1,13 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { announceOwnChange } from "@/lib/inbox/own-change";
 import {
   jobStateDetail,
   jobStateLabel,
   tagProvenance,
   type CardTagging,
 } from "@/lib/tags/view";
-import "./tagging.css";
 
 /** How often the section asks again while AI work is still waiting. */
 const REFRESH_MS = 2000;
@@ -15,21 +15,28 @@ const REFRESH_MS = 2000;
 type Change = { path: string; method: "POST" | "DELETE"; body?: unknown };
 
 /**
- * The tagging section of a triage card: the report's tags, what AI proposed,
- * a way to add and remove tags by hand, and the state of the background job.
+ * Tag review on a triage card: the report's tags, what AI suggested with a
+ * way to approve or dismiss each, and a way to add a tag by hand. It sits
+ * directly under the attorney's words; its children (the card's context and
+ * private activity) follow, and the state of the background job that asks AI
+ * comes last, with the rest of the staff-only activity.
  *
  * The hand controls never depend on the job: they work the same while it is
- * pending, retrying, failed or done. Nothing AI proposed is shown as a tag
+ * pending, retrying, failed or done. Nothing AI suggested is shown as a tag
  * until a staff member approves it.
  */
 export function TaggingSection({
   reference,
   initial,
+  children,
 }: {
   reference: string;
+  /** The section as the server last read it. A newer read replaces what is shown. */
   initial: CardTagging;
+  children?: ReactNode;
 }) {
   const [tagging, setTagging] = useState(initial);
+  const [seen, setSeen] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [choice, setChoice] = useState("");
@@ -37,6 +44,13 @@ export function TaggingSection({
   const base = `/api/inbox/reports/${reference}`;
   // A refresh that began before a change must not overwrite that change.
   const version = useRef(0);
+
+  // The server read the report again (it changed while open): show that. The
+  // tag being chosen and any error stay as they are.
+  if (initial !== seen) {
+    setSeen(initial);
+    setTagging(initial);
+  }
 
   const change = useCallback(
     async ({ path, method, body }: Change) => {
@@ -56,6 +70,7 @@ export function TaggingSection({
         if (response.ok && answer?.tagging) {
           version.current += 1;
           setTagging(answer.tagging);
+          announceOwnChange();
         } else {
           setError(answer?.error?.message ?? "That did not work. Please try again.");
         }
@@ -91,140 +106,155 @@ export function TaggingSection({
   const chosen = available.some((tag) => tag.id === choice) ? choice : "";
 
   return (
-    <section className="triage-card-section tagging" aria-label="Tags" data-testid="tagging">
-      <h3>Tags</h3>
-      {tags.length === 0 ? (
-        <p className="triage-card-empty" data-testid="tagging-no-tags">
-          No tags yet
-        </p>
-      ) : (
-        <ul className="tagging-list" data-testid="tagging-tags">
-          {tags.map((tag) => (
-            <li key={tag.id} className="tagging-tag" data-tag={tag.id}>
-              <span className="tagging-chip">{tag.label}</span>
-              <span className="hint">{tagProvenance(tag)}</span>
-              <button
-                type="button"
-                className="button button-quiet tagging-action"
-                disabled={busy}
-                aria-label={`Remove tag ${tag.label}`}
-                onClick={() => change({ path: "tags", method: "DELETE", body: { tagId: tag.id } })}
-              >
-                Remove
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+    <>
+      <section className="triage-task tagging" aria-label="Tags" data-testid="tagging">
+        <h3>{proposals.length > 0 ? "Review suggested tags" : "Tags"}</h3>
 
-      {proposals.length > 0 && (
-        <div className="tagging-proposals" data-testid="tagging-proposals">
-          <h4>Proposed by AI</h4>
-          <p className="hint">Not tags until you approve them.</p>
-          <ul className="tagging-list">
-            {proposals.map((proposal) => (
-              <li key={proposal.tagId} className="tagging-proposal" data-tag={proposal.tagId}>
-                <div>
-                  <span className="tagging-chip tagging-chip-proposed">{proposal.label}</span>
-                  <p className="tagging-reason">{proposal.reason}</p>
-                </div>
-                <div className="tagging-actions">
+        {proposals.length > 0 && (
+          <div className="tagging-proposals" data-testid="tagging-proposals">
+            <h4 className="cap">Suggested tags</h4>
+            <ul>
+              {proposals.map((proposal) => (
+                <li key={proposal.tagId} data-tag={proposal.tagId}>
+                  <p>
+                    <span className="tagging-chip tagging-chip-proposed">{proposal.label}</span>{" "}
+                    <span className="dim">{proposal.reason}</span>
+                  </p>
+                  <span className="tagging-actions">
+                    <button
+                      type="button"
+                      className="primary"
+                      disabled={busy}
+                      aria-label={`Approve ${proposal.label}`}
+                      onClick={() =>
+                        change({
+                          path: "proposals",
+                          method: "POST",
+                          body: { tagId: proposal.tagId, decision: "approve" },
+                        })
+                      }
+                    >
+                      Approve
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      aria-label={`Dismiss ${proposal.label}`}
+                      onClick={() =>
+                        change({
+                          path: "proposals",
+                          method: "POST",
+                          body: { tagId: proposal.tagId, decision: "dismiss" },
+                        })
+                      }
+                    >
+                      Dismiss
+                    </button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {tags.length > 0 && (
+          <ul className="tagging-tags" data-testid="tagging-tags">
+            {tags.map((tag) => (
+              <li key={tag.id} data-tag={tag.id}>
+                <span className="tagging-chip">
+                  {tag.label}
                   <button
                     type="button"
-                    className="button button-primary tagging-action"
+                    className="tagging-remove"
                     disabled={busy}
-                    aria-label={`Approve ${proposal.label}`}
-                    onClick={() =>
-                      change({
-                        path: "proposals",
-                        method: "POST",
-                        body: { tagId: proposal.tagId, decision: "approve" },
-                      })
-                    }
+                    aria-label={`Remove tag ${tag.label}`}
+                    onClick={() => change({ path: "tags", method: "DELETE", body: { tagId: tag.id } })}
                   >
-                    Approve
+                    <span aria-hidden="true">×</span>
                   </button>
-                  <button
-                    type="button"
-                    className="button button-quiet tagging-action"
-                    disabled={busy}
-                    aria-label={`Dismiss ${proposal.label}`}
-                    onClick={() =>
-                      change({
-                        path: "proposals",
-                        method: "POST",
-                        body: { tagId: proposal.tagId, decision: "dismiss" },
-                      })
-                    }
-                  >
-                    Dismiss
-                  </button>
-                </div>
+                </span>{" "}
+                <span className="dim">{tagProvenance(tag)}</span>
               </li>
             ))}
           </ul>
-        </div>
-      )}
+        )}
+        {tags.length === 0 && proposals.length === 0 && (
+          <p className="dim" data-testid="tagging-no-tags">
+            No tags yet
+          </p>
+        )}
 
-      {available.length > 0 && (
-        <form
-          className="tagging-add"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!chosen) return;
-            setChoice("");
-            void change({ path: "tags", method: "POST", body: { tagId: chosen } });
-          }}
-        >
-          <label htmlFor={selectId}>Add a tag</label>
-          <select id={selectId} value={chosen} onChange={(event) => setChoice(event.target.value)}>
-            <option value="">Choose a tag…</option>
-            {available.map((tag) => (
-              <option key={tag.id} value={tag.id} title={tag.description}>
-                {tag.label}
-              </option>
-            ))}
-          </select>
-          <button type="submit" className="button" disabled={busy || !chosen}>
-            Add tag
-          </button>
-        </form>
-      )}
+        {available.length > 0 && (
+          <form
+            className="tagging-add"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!chosen) return;
+              setChoice("");
+              void change({ path: "tags", method: "POST", body: { tagId: chosen } });
+            }}
+          >
+            <label htmlFor={selectId} className="visually-hidden">
+              Add a tag
+            </label>
+            <select id={selectId} value={chosen} onChange={(event) => setChoice(event.target.value)}>
+              <option value="">Add a tag by hand…</option>
+              {available.map((tag) => (
+                <option key={tag.id} value={tag.id} title={tag.description}>
+                  {tag.label}
+                </option>
+              ))}
+            </select>
+            <button type="submit" disabled={busy || !chosen}>
+              Add tag
+            </button>
+          </form>
+        )}
 
-      {error && (
-        <p className="tagging-error" role="alert">
-          {error}
-        </p>
-      )}
+        {job?.state !== "done" && (
+          <p className="dim" aria-live="polite">
+            {jobStateDetail(job)}
+          </p>
+        )}
 
-      <div className="tagging-job" data-testid="tagging-job" data-state={job?.state ?? "none"}>
+        {error && (
+          <p className="tagging-error" role="alert">
+            {error}
+          </p>
+        )}
+      </section>
+
+      {children}
+
+      <section
+        className="triage-background"
+        aria-label="Background work"
+        data-testid="tagging-job"
+        data-state={job?.state ?? "none"}
+      >
         <p>
-          <span className="hint">AI tag proposals</span>{" "}
-          {job && (
-            <strong className="tagging-job-state" data-testid="tagging-job-state">
-              {jobStateLabel(job.state)}
-            </strong>
+          <span className="dim">AI tag suggestions ·</span>{" "}
+          {job ? (
+            <b data-testid="tagging-job-state">{jobStateLabel(job.state)}</b>
+          ) : (
+            <span className="dim">Not asked</span>
+          )}
+          {job?.state === "failed" && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => change({ path: `jobs/${job.id}/retry`, method: "POST" })}
+            >
+              Retry
+            </button>
           )}
         </p>
-        <p className="hint" aria-live="polite">
-          {jobStateDetail(job)}
-        </p>
         {job?.error && (
-          <p className="hint" data-testid="tagging-job-error">
+          <p className="dim" data-testid="tagging-job-error">
             Last error: {job.error}
           </p>
         )}
-        {job?.state === "failed" && (
-          <button
-            type="button"
-            className="button"
-            disabled={busy}
-            onClick={() => change({ path: `jobs/${job.id}/retry`, method: "POST" })}
-          >
-            Retry
-          </button>
-        )}
-      </div>
-    </section>
+      </section>
+    </>
   );
 }

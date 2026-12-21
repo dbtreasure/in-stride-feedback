@@ -73,7 +73,12 @@ test("the missed-files report carries its comment, authorship and context into t
   );
 
   // The excerpt runs up to the message that earned the prompt, and marks it.
-  const messages = card.getByTestId("triage-card-excerpt").getByRole("listitem");
+  // It waits behind a disclosure until a staff member asks for it.
+  const excerpt = card.getByTestId("triage-card-excerpt");
+  await expect(excerpt).toBeHidden();
+  await card.getByText("Show conversation · 4 messages").click();
+  await expect(excerpt).toBeVisible();
+  const messages = excerpt.getByRole("listitem");
   await expect(messages).toHaveCount(4);
   await expect(messages.nth(1)).toContainText("Sources by file: Master Services Agreement");
   await expect(messages.nth(2)).toContainText("Why were those two files skipped?");
@@ -91,7 +96,7 @@ test("the missed-files report carries its comment, authorship and context into t
   );
 
   // The product owner reads the same card, and its data.
-  await page.getByRole("link", { name: "Back to the Inbox" }).click();
+  await page.getByRole("navigation", { name: "In Stride" }).getByRole("link", { name: "Inbox" }).click();
   await expect(page).toHaveURL(/\/inbox$/);
   await actAs(page, "Product owner");
   await page.goto(`/inbox/${reference}`);
@@ -128,6 +133,8 @@ test("a report with a rating and no comment reads correctly on its triage card",
   await page.goto("/inbox/ESQ-00000000");
   await expect(page.getByText("There is no report with the reference ESQ-00000000.")).toBeVisible();
   await expect(page.getByTestId("triage-card")).toHaveCount(0);
-  await page.getByRole("link", { name: "Back to the Inbox" }).click();
+  // The list is still beside it, so the way back is one click.
+  await expect(page.getByTestId("inbox-report").first()).toBeVisible();
+  await page.getByRole("navigation", { name: "In Stride" }).getByRole("link", { name: "Inbox" }).click();
   await expect(page).toHaveURL(/\/inbox$/);
 });

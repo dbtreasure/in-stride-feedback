@@ -18,7 +18,7 @@ async function inboxData(page: Page): Promise<string> {
 }
 
 async function inboxReferences(page: Page): Promise<string[]> {
-  return page.getByTestId("inbox-report").locator("th code").allInnerTexts();
+  return page.getByTestId("inbox-report-reference").allInnerTexts();
 }
 
 test("staff upvote, discuss and escalate a report; customer counts stay put and the attorney is refused", async ({
@@ -70,10 +70,11 @@ test("staff upvote, discuss and escalate a report; customer counts stay put and 
   await expect(thread.first()).toContainText("Tomas Reyes");
   await expect(thread.first()).toContainText(NOTE);
 
+  await internal.getByText("Request urgent product review").click();
   await internal.getByLabel("Why should a product owner look promptly?").fill(REASON);
   await internal.getByRole("button", { name: "Escalate" }).click();
   const escalation = internal.getByTestId("internal-escalation");
-  await expect(escalation).toContainText("Escalated for prompt review by Tomas Reyes");
+  await expect(escalation).toContainText("Urgent review requested by Tomas Reyes");
   await expect(internal.getByTestId("internal-escalation-reason")).toHaveText(REASON);
   await expect(internal.getByRole("button", { name: "Escalate" })).toHaveCount(0);
 
@@ -81,7 +82,7 @@ test("staff upvote, discuss and escalate a report; customer counts stay put and 
   await expect(page.getByTestId("triage-card-comment")).toHaveText("No comment");
 
   // Customer demand has not moved: same reports, same order, same data.
-  await page.getByRole("link", { name: "Back to the Inbox" }).click();
+  await page.getByRole("navigation", { name: "In Stride" }).getByRole("link", { name: "Inbox" }).click();
   await expect(page).toHaveURL(/\/inbox$/);
   expect(await inboxReferences(page)).toEqual(rowsBefore);
   expect(await inboxData(page)).toBe(dataBefore);

@@ -11,23 +11,27 @@ export default async function KanbanPage() {
   const visitor = await currentVisitor();
   if (visitor.access !== "granted") redirect("/");
 
-  const staff = hasRole(visitor, STAFF_ROLES);
-  return (
-    <div className="page page-wide">
-      <header className="masthead">
-        <h1>{staff ? "Kanban" : "In Stride"}</h1>
-        {staff && <p>In Stride · the internal roadmap</p>}
-      </header>
-      <main>
-        {staff ? (
-          <p className="empty">
-            The board is not built yet. Work items will appear here once
-            reports can be triaged and grouped.
-          </p>
-        ) : (
+  if (!hasRole(visitor, STAFF_ROLES)) {
+    return (
+      <div className="page page-wide">
+        <header className="masthead">
+          <h1>In Stride</h1>
+        </header>
+        <main>
           <Refused acting={visitor.persona ? ROLE_LABEL[visitor.persona.role].toLowerCase() : null} />
-        )}
-      </main>
-    </div>
+        </main>
+      </div>
+    );
+  }
+
+  // The board uses the whole workspace: the Inbox list belongs to the Inbox.
+  return (
+    <main className="stride stride-board">
+      <h1>Kanban</h1>
+      <p className="dim">
+        The board is not built yet. Work items will appear here once reports
+        can be triaged and grouped.
+      </p>
+    </main>
   );
 }

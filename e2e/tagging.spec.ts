@@ -53,8 +53,11 @@ test("a triager approves and corrects the tags AI proposed", async ({ page }) =>
   const tagging = await openCardAsTriager(page, reference);
 
   // The job ran after the attorney's response; its proposals are not tags.
-  await expect(tagging.getByTestId("tagging-job-state")).toHaveText("Done");
-  await expect(tagging.getByTestId("tagging-no-tags")).toBeVisible();
+  await expect(page.getByTestId("tagging-job").getByTestId("tagging-job-state")).toHaveText("Done");
+  // With suggestions waiting, the card does not also say "No tags yet".
+  await expect(tagging.getByTestId("tagging-tags")).toHaveCount(0);
+  await expect(tagging.getByTestId("tagging-no-tags")).toHaveCount(0);
+  await expect(tagging).not.toContainText("Not tags until you approve them");
   const proposals = tagging.getByTestId("tagging-proposals").getByRole("listitem");
   await expect(proposals).toHaveCount(2);
   await expect(proposals.nth(0)).toContainText("Word export");
@@ -104,7 +107,7 @@ test("a report stays triageable while its job is held, retrying and failed, and 
   const reference = await sendFormReport(page, "Fine");
   const tagging = await openCardAsTriager(page, reference);
   const card = page.getByTestId("triage-card");
-  const state = tagging.getByTestId("tagging-job-state");
+  const state = page.getByTestId("tagging-job").getByTestId("tagging-job-state");
   const tags = tagging.getByTestId("tagging-tags").getByRole("listitem");
 
   // Pending: the card reads in full and takes a tag by hand.
@@ -120,10 +123,10 @@ test("a report stays triageable while its job is held, retrying and failed, and 
   await scriptTagger(page, { release: true, fallback: { fail: true } });
   await expect(state).toHaveText("Retrying");
   await expect(tagging).toContainText("Attempt 1 of 5 did not succeed.");
-  await expect(tagging.getByTestId("tagging-job-error")).toHaveText(
+  await expect(page.getByTestId("tagging-job").getByTestId("tagging-job-error")).toHaveText(
     "Last error: Fake tagger: scripted failure.",
   );
-  await expect(tagging.getByRole("button", { name: "Retry" })).toHaveCount(0);
+  await expect(page.getByTestId("tagging-job").getByRole("button", { name: "Retry" })).toHaveCount(0);
 
   // The waits (30 seconds, doubling) are skipped by making the job due, as if
   // the time had passed. Using the card is what starts each further attempt.
@@ -161,10 +164,10 @@ test("a report stays triageable while its job is held, retrying and failed, and 
   await scriptTagger(page, {
     fallback: { tags: [{ tagId: "praise", reason: "The attorney was pleased." }] },
   });
-  await tagging.getByRole("button", { name: "Retry" }).click();
+  await page.getByTestId("tagging-job").getByRole("button", { name: "Retry" }).click();
   await expect(state).toHaveText("Done", { timeout: 15_000 });
-  await expect(tagging.getByRole("button", { name: "Retry" })).toHaveCount(0);
-  await expect(tagging.getByTestId("tagging-job-error")).toHaveCount(0);
+  await expect(page.getByTestId("tagging-job").getByRole("button", { name: "Retry" })).toHaveCount(0);
+  await expect(page.getByTestId("tagging-job").getByTestId("tagging-job-error")).toHaveCount(0);
   const proposals = tagging.getByTestId("tagging-proposals").getByRole("listitem");
   await expect(proposals).toHaveText([/Praise.*The attorney was pleased\./]);
 

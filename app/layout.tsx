@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { TopBar } from "@/components/personas/TopBar";
 import { currentVisitor } from "@/lib/access/server";
 import "./globals.css";
+import "./stride.css";
 
 export const metadata: Metadata = {
   title: "Esquire — Legal research assistant (demo)",
