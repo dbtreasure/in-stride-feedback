@@ -13,6 +13,7 @@ import {
 import { track } from "@/lib/analytics/events";
 import { keepFocus } from "@/components/feedback/CommentBox";
 import { PromptCard } from "@/components/feedback/PromptCard";
+import { ChatHeader } from "./ChatHeader";
 import {
   ChatRequestError,
   fetchFeedbackPrompt,
@@ -50,6 +51,15 @@ const EXAMPLES = [
   "Outline the elements of a negligent misrepresentation claim, using an invented case to illustrate each one.",
   "Draft a short research plan for a non-compete dispute between two made-up logistics companies.",
 ];
+
+/**
+ * A scenario's label as its lead-in ("Scenario: ") and its name. The header
+ * shows the name; the lead-in stays in the button's accessible name.
+ */
+function splitScenarioLabel(label: string): [string, string] {
+  const at = label.indexOf(": ");
+  return at < 0 ? ["", label] : [label.slice(0, at + 2), label.slice(at + 2)];
+}
 
 function newId(): string {
   return crypto.randomUUID();
@@ -91,7 +101,8 @@ export function Chat({
 
   useEffect(() => {
     const el = scrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    // An empty chat is read from its top; a conversation follows its end.
+    if (el && messages.length > 0) el.scrollTop = el.scrollHeight;
   }, [messages, phase]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -311,17 +322,45 @@ export function Chat({
   const canRetry = phase.name === "error" && messages.at(-1)?.role === "user";
 
   return (
-    <section className="chat" aria-label="Conversation with the legal research assistant">
-      {!configured && (
-        <div className="notice notice-setup" role="status">
-          <strong>Setup needed.</strong> The server has no{" "}
-          <code>OPENAI_API_KEY</code>, so the assistant cannot answer yet. Copy{" "}
-          <code>.env.example</code> to <code>.env.local</code>, add a
-          development key, and restart the server.
-        </div>
-      )}
+    <section
+      className="esquire chat"
+      aria-label="Conversation with the legal research assistant"
+    >
+      <ChatHeader>
+        {/* The two rehearsal scenarios. Each starts from an empty chat, so
+            they rest once a conversation is under way; the one being played
+            stays marked. */}
+        <ul className="scenarios" aria-label="Rehearsal scenarios">
+          {Object.values(SCENARIOS).map(({ id, label }) => {
+            const [prefix, name] = splitScenarioLabel(label);
+            return (
+              <li key={id}>
+                <button
+                  type="button"
+                  className="button"
+                  aria-pressed={scenario?.id === id}
+                  onClick={() => play({ id, step: 0 })}
+                  disabled={busy || !empty}
+                >
+                  {prefix && <span className="visually-hidden">{prefix}</span>}
+                  <span className="scenario-name">{name}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </ChatHeader>
 
       <div className="transcript" ref={scrollRef} tabIndex={0} aria-label="Messages">
+        {!configured && (
+          <div className="notice notice-setup" role="status">
+            <strong>Setup needed.</strong> The server has no{" "}
+            <code>OPENAI_API_KEY</code>, so the assistant cannot answer yet. Copy{" "}
+            <code>.env.example</code> to <code>.env.local</code>, add a
+            development key, and restart the server.
+          </div>
+        )}
+
         {empty && (
           <div className="welcome">
             <h2>What would you like to research?</h2>
@@ -338,29 +377,19 @@ export function Chat({
                 </li>
               ))}
             </ul>
-            <ul className="examples scenarios" aria-label="Rehearsal scenarios">
-              {Object.values(SCENARIOS).map(({ id, label }) => (
-                <li key={id}>
-                  <button type="button" onClick={() => play({ id, step: 0 })} disabled={busy}>
-                    {label}
-                  </button>
-                </li>
-              ))}
-            </ul>
           </div>
         )}
 
         <ol className="messages" role="log" aria-live="polite" aria-relevant="additions">
           {messages.map((message) => (
-            <li
-              key={message.id}
-              className={`message message-${message.role}${message.prompt ? " message-prompted" : ""}`}
-            >
-              <span className="author">
-                {message.role === "user" ? "You" : "Assistant"}
-              </span>
+            <li key={message.id} className={`message message-${message.role}`}>
+              {message.role === "user" ? (
+                <span className="visually-hidden">You</span>
+              ) : (
+                <b className="author">Esquire</b>
+              )}
               <div className="bubble">{message.content}</div>
-              {message.stopped && <span className="meta">Stopped early</span>}
+              {message.stopped && <small className="meta">Stopped early</small>}
               {message.prompt && (
                 <PromptCard
                   prompt={message.prompt}
@@ -380,7 +409,7 @@ export function Chat({
             hear the finished message once, not every streamed fragment. */}
         {busy && (
           <div className="message message-assistant" aria-hidden="true">
-            <span className="author">Assistant</span>
+            <b className="author">Esquire</b>
             <div className="bubble">
               {draft || (
                 <span className="typing">
@@ -401,7 +430,7 @@ export function Chat({
             <button type="button" className="button" onClick={() => play(scenario)}>
               Continue scenario
             </button>
-            <p className="hint">Next: “{nextScripted.attorney}”</p>
+            <small className="hint">Next: “{nextScripted.attorney}”</small>
           </div>
         )}
 
@@ -422,49 +451,41 @@ export function Chat({
         )}
       </div>
 
-      {openPromptId !== null && hiddenPromptId === openPromptId && (
-        <div className="prompt-reminder">
-          <button
-            type="button"
-            className="button button-quiet"
-            onMouseDown={keepFocus}
-            onClick={showOpenPrompt}
-          >
-            Rate the earlier result
-          </button>
-        </div>
-      )}
+      <div className="chat-foot">
+        {openPromptId !== null && hiddenPromptId === openPromptId && (
+          <div className="prompt-reminder">
+            <button
+              type="button"
+              className="button button-quiet"
+              onMouseDown={keepFocus}
+              onClick={showOpenPrompt}
+            >
+              Rate the earlier result
+            </button>
+          </div>
+        )}
 
-      <form className="composer" onSubmit={onSubmit}>
-        <label htmlFor={inputId} className="visually-hidden">
-          Your question
-        </label>
-        <textarea
-          id={inputId}
-          ref={inputRef}
-          value={input}
-          onChange={(event) => setInput(event.target.value)}
-          onKeyDown={onKeyDown}
-          placeholder={
-            atLimit
-              ? "This conversation is full. Start a new one."
-              : "Ask a research question…"
-          }
-          rows={2}
-          maxLength={CHAT_LIMITS.maxMessageChars}
-          aria-describedby={hintId}
-          disabled={atLimit}
-        />
-        <div className="composer-row">
-          <p id={hintId} className="hint">
-            Enter to send, Shift+Enter for a new line.
-          </p>
-          <div className="actions">
-            {!empty && (
-              <button type="button" className="button button-quiet" onClick={reset}>
-                New conversation
-              </button>
-            )}
+        <form className="composer" onSubmit={onSubmit}>
+          <label htmlFor={inputId} className="visually-hidden">
+            Your question
+          </label>
+          <div className="compose">
+            <textarea
+              id={inputId}
+              ref={inputRef}
+              value={input}
+              onChange={(event) => setInput(event.target.value)}
+              onKeyDown={onKeyDown}
+              placeholder={
+                atLimit
+                  ? "This conversation is full. Start a new one."
+                  : "Ask a research question…"
+              }
+              rows={2}
+              maxLength={CHAT_LIMITS.maxMessageChars}
+              aria-describedby={hintId}
+              disabled={atLimit}
+            />
             {busy ? (
               <button
                 type="button"
@@ -483,8 +504,18 @@ export function Chat({
               </button>
             )}
           </div>
-        </div>
-      </form>
+          <div className="composer-row">
+            <small id={hintId} className="hint">
+              Enter to send, Shift+Enter for a new line.
+            </small>
+            {!empty && (
+              <button type="button" className="button button-quiet" onClick={reset}>
+                New conversation
+              </button>
+            )}
+          </div>
+        </form>
+      </div>
     </section>
   );
 }
