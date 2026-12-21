@@ -1,0 +1,27 @@
+{
+  "object": "email",
+  "id": "56761188-7520-42d8-8898-ff6fc54ce618",
+  "to": ["feedback@in-stride.example"],
+  "from": "Owen Bell <owen.bell@bell-reed.example>",
+  "created_at": "2026-12-20T10:00:00.894Z",
+  "subject": "The export lost my headings",
+  "html": "<p>When I export a memo to Word, every heading comes out as <b>plain text</b>.</p>",
+  "html_format": "data_uri",
+  "text": "When I export a memo to Word, every heading comes out as plain text.",
+  "headers": {
+    "from": "Owen Bell <owen.bell@bell-reed.example>",
+    "return-path": "owen.bell@bell-reed.example",
+    "mime-version": "1.0"
+  },
+  "bcc": [],
+  "cc": [],
+  "reply_to": [],
+  "received_for": ["feedback@in-stride.example"],
+  "authentication": { "spf": "pass", "dkim": "pass", "dmarc": "pass" },
+  "message_id": "<111-222-333@mail.bell-reed.example>",
+  "raw": {
+    "download_url": "https://downloads.invalid/constructed-not-a-real-link",
+    "expires_at": "2026-12-20T11:00:00.894Z"
+  },
+  "attachments": []
+}

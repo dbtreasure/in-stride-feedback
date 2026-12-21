@@ -1,0 +1,16 @@
+{
+  "type": "email.received",
+  "created_at": "2026-12-20T10:00:01.126Z",
+  "data": {
+    "email_id": "56761188-7520-42d8-8898-ff6fc54ce618",
+    "created_at": "2026-12-20T10:00:00.894Z",
+    "from": "Owen Bell <owen.bell@bell-reed.example>",
+    "to": ["feedback@in-stride.example"],
+    "bcc": [],
+    "cc": [],
+    "received_for": ["feedback@in-stride.example"],
+    "message_id": "<111-222-333@mail.bell-reed.example>",
+    "subject": "The export lost my headings",
+    "attachments": []
+  }
+}

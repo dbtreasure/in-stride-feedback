@@ -7,6 +7,7 @@ import {
   InvalidReportInputError,
   isConversationId,
   saveRating,
+  type RatedReport,
 } from "./store";
 
 export type ReportErrorCode =
@@ -58,7 +59,7 @@ function errorResponse(
   return json(status, { error: { code, message } });
 }
 
-function view(report: Report): ReportView {
+function view(report: RatedReport): ReportView {
   return { reference: report.reference, rating: report.rating };
 }
 
