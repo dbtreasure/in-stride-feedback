@@ -1,5 +1,6 @@
 /* The way back to a feedback prompt that has scrolled out of sight: one
-   compact button between the transcript and the composer. */
+   compact button between the transcript and the composer. Its colours and
+   size come with the other Esquire feedback rules in globals.css. */
 
 .prompt-reminder {
   display: flex;
@@ -7,11 +8,9 @@
   margin: -0.25rem 0;
 }
 
-.prompt-reminder .button {
-  min-height: 2rem;
-  padding: 0.25rem 0.75rem;
-  font-size: 0.875rem;
-  color: var(--accent);
-  border-color: var(--border);
+.prompt-reminder .button.button-quiet {
+  padding: 5px 12px;
+  color: var(--fb-act);
+  font-weight: 600;
   border-radius: 999px;
 }

@@ -97,10 +97,12 @@ export function PromptCard({
     }
   }
 
+  // The walkthrough's two questions, with "result" standing for the task:
+  // its title comes from data and is shown beside the question.
   const question =
     prompt.about === "original_work"
-      ? "Before this correction, how was the original result?"
-      : "How did this turn out?";
+      ? "How did the original result go?"
+      : "How useful was this result?";
 
   return (
     <aside
@@ -110,10 +112,37 @@ export function PromptCard({
       data-testid="feedback-prompt"
     >
       <div className="prompt-card-head">
-        <p>
-          <strong>{question}</strong>
-          <span className="hint"> {prompt.taskTitle}</span>
-        </p>
+        <div className="prompt-card-title">
+          {state.name !== "saved" && (
+            <p>
+              <strong>{question}</strong>{" "}
+              <small className="prompt-card-task">{prompt.taskTitle}</small>
+            </p>
+          )}
+          <div role="status" aria-live="polite">
+            {state.name === "saved" && (
+              <>
+                <p>
+                  <strong>
+                    {state.commented && !prompt.report
+                      ? "Thanks, we added your comment."
+                      : "Thanks, your rating is saved."}
+                  </strong>
+                </p>
+                <p className="feedback-saved">
+                  You rated this{" "}
+                  <span data-testid="saved-rating">
+                    {RATINGS.find((r) => r.value === state.report.rating)?.label}
+                  </span>
+                  . Reference{" "}
+                  <span className="reference" data-testid="report-reference">
+                    {state.report.reference}
+                  </span>
+                </p>
+              </>
+            )}
+          </div>
+        </div>
         <button
           type="button"
           className="prompt-card-close"
@@ -129,7 +158,7 @@ export function PromptCard({
       </div>
 
       {state.name !== "saved" && (
-        <div className="ratings ratings-row" role="group" aria-label="Rating">
+        <div className="ratings" role="group" aria-label="Rating">
           {RATINGS.map(({ value, label }) => (
             <button
               key={value}
@@ -147,25 +176,6 @@ export function PromptCard({
 
       <div role="status" aria-live="polite">
         {state.name === "saving" && <p className="hint">Saving your rating…</p>}
-        {state.name === "saved" && (
-          <p>
-            <strong>
-              {state.commented && !prompt.report
-                ? "Thanks, we added your comment."
-                : "Thanks, your rating is saved."}
-            </strong>{" "}
-            <span className="hint">
-              You rated this{" "}
-              <span data-testid="saved-rating">
-                {RATINGS.find((r) => r.value === state.report.rating)?.label}
-              </span>
-              . Reference{" "}
-              <span className="reference" data-testid="report-reference">
-                {state.report.reference}
-              </span>
-            </span>
-          </p>
-        )}
       </div>
 
       {state.name === "saved" && !state.commented && (
