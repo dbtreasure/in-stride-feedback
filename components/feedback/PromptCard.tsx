@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type Ref } from "react";
 import type { PromptView } from "@/lib/conversations/store";
 import type { ReportRating } from "@/lib/db/schema";
 import { ReportRequestError, submitRating } from "@/lib/reports/client";
@@ -41,9 +41,15 @@ function submissionKeyFor(promptId: string): string {
 export function PromptCard({
   prompt,
   conversationId,
+  cardRef,
+  onSettled,
 }: {
   prompt: PromptView;
   conversationId: string;
+  /** The card's element, for a caller that scrolls it into view. */
+  cardRef?: Ref<HTMLElement>;
+  /** Called once the prompt is answered with a rating, or dismissed. */
+  onSettled?: () => void;
 }) {
   const [state, setState] = useState<State>(
     // A prompt that arrives already answered offers no comment box.
@@ -75,6 +81,7 @@ export function PromptCard({
         promptId: prompt.id,
       });
       if (live.current) setState({ name: "saved", report, commented: false });
+      onSettled?.();
     } catch (error) {
       if (!live.current) return;
       setState({
@@ -96,7 +103,12 @@ export function PromptCard({
       : "How did this turn out?";
 
   return (
-    <aside className="prompt-card" aria-label="Feedback on this work" data-testid="feedback-prompt">
+    <aside
+      ref={cardRef}
+      className="prompt-card"
+      aria-label="Feedback on this work"
+      data-testid="feedback-prompt"
+    >
       <div className="prompt-card-head">
         <p>
           <strong>{question}</strong>
@@ -107,7 +119,10 @@ export function PromptCard({
           className="prompt-card-close"
           aria-label="Dismiss feedback prompt"
           onMouseDown={keepFocus}
-          onClick={() => setDismissed(true)}
+          onClick={() => {
+            setDismissed(true);
+            onSettled?.();
+          }}
         >
           ×
         </button>

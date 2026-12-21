@@ -86,6 +86,8 @@ describe("report attribution (real Postgres, seeded demo data)", () => {
         attorneyName: "Maya Chen",
         firmName: "Northline Legal",
         createdAt: expect.any(String),
+        // Staff-only: nobody has escalated it.
+        escalated: false,
       },
     ]);
   });

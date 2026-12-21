@@ -80,7 +80,7 @@ export function InboxList({
                     {" · "}
                     <span
                       className="stride-urgent"
-                      role="img"
+                      role="note"
                       aria-label="Urgent review requested"
                       data-testid="inbox-urgent"
                     >

@@ -10,12 +10,26 @@ const REPLY = "Quokka-reply: agreed, I will look this week.";
 const REASON = "Walrus-reason: the firm's trial ends on Friday.";
 const REFUSAL = "In Stride is for triage and product staff.";
 
-/** The Inbox's data exactly as the server gives it: every report, in order. */
-async function inboxData(page: Page): Promise<string> {
+interface InboxRow {
+  reference: string;
+  escalated: boolean;
+}
+
+async function inboxRows(page: Page): Promise<InboxRow[]> {
   const response = await page.request.get("/api/inbox/reports");
   expect(response.status()).toBe(200);
-  return response.text();
+  return ((await response.json()) as { reports: InboxRow[] }).reports;
 }
+
+/**
+ * The Inbox's customer data as the server gives it: every report, in order.
+ * The staff-only escalation flag is left out; it is checked by itself.
+ */
+async function inboxData(page: Page): Promise<string> {
+  return JSON.stringify((await inboxRows(page)).map((row) => ({ ...row, escalated: null })));
+}
+
+const urgentCue = (page: Page) => page.getByTestId("inbox-urgent");
 
 async function inboxReferences(page: Page): Promise<string[]> {
   return page.getByTestId("inbox-report-reference").allInnerTexts();
@@ -141,4 +155,77 @@ test("staff upvote, discuss and escalate a report; customer counts stay put and 
   await page.goto(`/inbox/${reference}`);
   await expect(tally).toHaveText("2 internal upvotes");
   await expect(thread).toHaveCount(2);
+});
+
+test("the product owner sees which report was escalated from the Inbox list, and only that", async ({
+  page,
+}) => {
+  // Three reports from the attorney; the triager will escalate the middle one.
+  await enterEsquire(page);
+  const references: string[] = [];
+  for (const rating of ["fine", "not_good", "great"]) {
+    const sent = await page.request.post("/api/reports", {
+      data: { submissionKey: crypto.randomUUID(), rating, conversationId: crypto.randomUUID() },
+    });
+    expect(sent.status()).toBe(201);
+    references.push(((await sent.json()) as { report: { reference: string } }).report.reference);
+  }
+  const escalated = references[1] as string;
+
+  await actAs(page, "Triager");
+  await expect(page).toHaveURL(/\/inbox$/);
+  const orderBefore = await inboxReferences(page);
+  const dataBefore = await inboxData(page);
+  const alreadyFlagged = await urgentCue(page).count();
+  const row = page.getByTestId("inbox-report").filter({ hasText: escalated });
+  await expect(row).toHaveCount(1);
+  await expect(row.getByTestId("inbox-urgent")).toHaveCount(0);
+
+  await page.getByRole("link", { name: escalated }).click();
+  const internal = page.getByTestId("internal");
+  await internal.getByLabel("Why should a product owner look promptly?").fill(REASON);
+  await internal.getByRole("button", { name: "Escalate" }).click();
+  await expect(internal.getByTestId("internal-escalation-reason")).toHaveText(REASON);
+
+  // The product owner opens the Inbox and opens no report.
+  await actAs(page, "Product owner");
+  await page.goto("/inbox");
+  await expect(row.getByTestId("inbox-urgent")).toHaveText("Urgent review");
+  await expect(row.getByTestId("inbox-urgent")).toHaveAccessibleName("Urgent review requested");
+  await expect(urgentCue(page)).toHaveCount(alreadyFlagged + 1);
+  for (const quiet of [references[0], references[2]] as string[]) {
+    await expect(
+      page.getByTestId("inbox-report").filter({ hasText: quiet }).getByTestId("inbox-urgent"),
+    ).toHaveCount(0);
+  }
+  await row.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "e2e/.results/qa-inbox-urgent.png" });
+
+  // Why it was escalated, and by whom, is on the private triage card only.
+  await expect(page.getByText(REASON)).toHaveCount(0);
+  expect(await page.content()).not.toMatch(/Walrus|trial ends on Friday/);
+  // The persona switcher names every persona, so who asked is checked on the row.
+  await expect(row).not.toContainText("Tomas Reyes");
+  const rows = await inboxRows(page);
+  expect(rows.filter((r) => references.includes(r.reference) && r.escalated)).toEqual([
+    expect.objectContaining({ reference: escalated }),
+  ]);
+  expect(JSON.stringify(rows)).not.toMatch(/Walrus|trial ends|reason|requestedBy|Tomas Reyes/);
+
+  // The cue marks the row; it does not move it or change what it says.
+  expect(await inboxReferences(page)).toEqual(orderBefore);
+  expect(await inboxData(page)).toBe(dataBefore);
+
+  // The triager sees the same cue. The attorney sees no Inbox at all.
+  await actAs(page, "Triager");
+  await page.goto("/inbox");
+  await expect(row.getByTestId("inbox-urgent")).toBeVisible();
+  await actAs(page, "Attorney");
+  await page.goto("/inbox");
+  await expect(page.getByText(REFUSAL)).toBeVisible();
+  await expect(urgentCue(page)).toHaveCount(0);
+  await expect(page.getByText("Urgent review")).toHaveCount(0);
+  const refused = await page.request.get("/api/inbox/reports");
+  expect(refused.status()).toBe(403);
+  expect(await refused.text()).not.toMatch(/escalat|urgent|Walrus/i);
 });

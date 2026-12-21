@@ -11,6 +11,14 @@ export const E2E_DATABASE_NAME =
 /** Used only by the local test server. Not a secret. */
 export const E2E_ACCESS_CODE = "e2e-only-access-code-not-a-secret";
 
+/**
+ * Email settings of the local test server. The addresses are on a reserved
+ * domain and cannot receive mail; the webhook secret is not a secret.
+ */
+export const E2E_TEST_INBOX = "test-inbox@in-stride.example";
+export const E2E_INBOUND_ADDRESS = "feedback@in-stride.example";
+export const E2E_WEBHOOK_SECRET = `whsec_${Buffer.from("e2e-only-webhook-secret-not-a-secret").toString("base64")}`;
+
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 
 function developmentUrl() {

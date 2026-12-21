@@ -4,7 +4,7 @@ import { actAs, enterEsquire, scriptClassifier, untilClassified } from "./suppor
 // The triage card, run against the actual app with the fake classifier, whose
 // reason and suggested comments are fixed (lib/ai/fake-classifier.ts).
 
-const SUGGESTION_NOT_GOOD = "Fake suggestion for Not good.";
+const SUGGESTION_NOT_GOOD = "The first result left out part of what I asked for.";
 const COMMENT = `${SUGGESTION_NOT_GOOD} Two of the five files were skipped.`;
 
 test("the missed-files report carries its comment, authorship and context into the triage card", async ({

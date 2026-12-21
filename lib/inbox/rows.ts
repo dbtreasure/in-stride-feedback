@@ -12,7 +12,7 @@ import {
   type ReportRating,
   type ReportSource,
 } from "@/lib/db/schema";
-import { listReports } from "@/lib/reports/store";
+import { listInboxReports } from "./list";
 import { needsTriage, reportTitle } from "./view";
 
 const REFERENCE_PATTERN = /^ESQ-[0-9A-HJKMNP-TV-Z]{8}$/;
@@ -34,7 +34,7 @@ export type InboxRow = {
 
 /** Every report as the Inbox lists it, newest first. */
 export async function listInboxRows(db: Db): Promise<InboxRow[]> {
-  const listed = await listReports(db);
+  const listed = await listInboxReports(db);
   if (listed.length === 0) return [];
   const references = listed.map((report) => report.reference);
   const facts = await db
@@ -63,8 +63,7 @@ export async function listInboxRows(db: Db): Promise<InboxRow[]> {
         tagCount: fact?.tagCount ?? 0,
         undecidedProposalCount: fact?.undecidedProposalCount ?? 0,
       }),
-      // The list read carries the flag once it reports escalations; until then no row is marked.
-      escalated: "escalated" in report && report.escalated === true,
+      escalated: report.escalated,
     };
   });
 }
