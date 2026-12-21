@@ -155,6 +155,8 @@ export function Board({
         if (openReference) router.replace(boardHref(filter, null), { scroll: false });
         return;
       }
+      // An earlier "saved" or "discarded" confirmation no longer describes the board.
+      setNotice(null);
       if (!(await send("POST", "/api/kanban/placements", { item: key, lane }))) return;
       setHeld(lane === "not_now" && isOwnerLane(item.lane) ? { key, from: item.lane } : null);
       if (openReference) router.replace(boardHref(filter, null), { scroll: false });
@@ -185,7 +187,11 @@ export function Board({
     [owner, items, proposals, visibleKeys],
   );
   const previewed = visible.filter((item) => item.proposal !== null).length;
+  // With a filter hiding some of them, the line under the heading counts what Review changes will list.
+  const outside = pending.filter((change) => change.outsideFilter).length;
   const titleOf = new Map(items.map((item) => [item.key, item.title]));
+  const urgentKeys = new Set(items.filter((item) => item.urgent).map((item) => item.key));
+  const urgentPreviewed = proposals.filter((proposal) => urgentKeys.has(proposal.key)).length;
 
   async function saveChanges() {
     const count = pending.length;
@@ -355,7 +361,9 @@ export function Board({
           <h2>{owner && !filtered ? "Decide what’s next" : (groupTitle ?? "All work")}</h2>
           <p className="kb-dim" data-testid="board-summary" aria-live="polite">
             {boardSummary(visible, viewer)}
-            {previewed > 0 && ` · ${previewed} previewed, not saved`}
+            {outside > 0
+              ? ` · ${pending.length} to review, not saved · ${pending.length - outside} shown, ${outside} outside the current filter`
+              : previewed > 0 && ` · ${previewed} previewed, not saved`}
           </p>
         </div>
         <div className="kb-scope-actions">
@@ -450,15 +458,27 @@ export function Board({
               <span className="kb-origin">First by {profile} · Preview, not saved</span>
               <strong>{titleOf.get(proposals[0].key)}</strong>
               <span>{proposals[0].figure}</span>
+              {urgentKeys.has(proposals[0].key) && <UrgentCue testId="preview-urgent" />}
             </p>
           ) : (
             <p className="kb-winner">Nothing for this profile to order.</p>
+          )}
+          {urgentPreviewed > 0 && (
+            <p className="kb-urgent-count" data-testid="preview-urgent-count">
+              <UrgentCue testId="preview-urgent-count-cue" /> {urgentPreviewed} urgent in this preview
+            </p>
           )}
           {proposals.length > 1 && (
             <ol start={2}>
               {proposals.slice(1).map((proposal) => (
                 <li key={proposal.key}>
                   <b>{titleOf.get(proposal.key)}</b> · {proposal.figure}
+                  {urgentKeys.has(proposal.key) && (
+                    <>
+                      {" "}
+                      <UrgentCue testId="preview-urgent" />
+                    </>
+                  )}
                 </li>
               ))}
             </ol>

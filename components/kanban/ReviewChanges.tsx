@@ -122,6 +122,12 @@ export function ReviewChanges({
               {scopeLabel(changes)}
             </p>
           )}
+          {changes.some((change) => change.urgent) && (
+            <p className="kb-urgent-count" data-testid="review-urgent-count">
+              <UrgentCue testId="review-urgent-count-cue" />{" "}
+              {changes.filter((change) => change.urgent).length} urgent among these
+            </p>
+          )}
           {changes.map((change) => (
             <div
               key={change.key}
