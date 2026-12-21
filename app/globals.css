@@ -858,6 +858,13 @@ main {
   margin-top: 7px;
 }
 
+/* The question, the field and its Send are brought into view as one
+   (CommentBox), with the card's own edge showing beneath them. */
+.comment-box,
+.comment-actions {
+  scroll-margin-block: 8px 16px;
+}
+
 /* The demo persona switcher. It belongs to the demo, not to either product,
    so it is neutral and compact. */
 .topbar {

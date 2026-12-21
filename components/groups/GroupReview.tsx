@@ -1,7 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { TriageCard } from "@/components/triage/TriageCard";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useInboxView } from "@/components/inbox/InboxView";
 import {
   ROW_STATE_LABEL,
   countsLabel,
@@ -11,7 +13,7 @@ import {
   type ReviewGroup,
   type ReviewRow,
 } from "@/lib/groups/view";
-import type { TriageCardView } from "@/lib/triage/card-view";
+import { summaryTitle } from "@/lib/reports/title";
 
 /** How often the review asks again while AI work is still waiting. */
 const REFRESH_MS = 2000;
@@ -19,18 +21,9 @@ const REPORT_PARAM = "report";
 
 type Answer = { review?: GroupReviewData; error?: { message?: string } } | null;
 
-type Opened =
-  | { reference: string; status: "loading" }
-  | { reference: string; status: "failed" }
-  | { reference: string; status: "found"; card: TriageCardView };
-
-function openReference(): string | null {
-  return new URLSearchParams(window.location.search).get(REPORT_PARAM);
-}
-
-/** What the row says after the firm: the attorney's own words, or their absence. */
+/** What the row says after the firm: the report's title from its own words, or their absence. */
 function rowSummary(row: ReviewRow): string {
-  return row.comment ?? "No comment";
+  return summaryTitle({ comment: row.comment, taskTitle: null }) ?? "No comment";
 }
 
 /**
@@ -39,10 +32,24 @@ function rowSummary(row: ReviewRow): string {
  * control, decides whether approving the group takes the report in or holds
  * it back. Nothing is in a group until its Approve button is used.
  *
- * Unsaved checkboxes, scroll position and focus survive opening and closing a
- * report, because the review never leaves the page.
+ * The open report follows the address (`?report=`), and the page renders it:
+ * the same complete, working report as in the Inbox. Unsaved checkboxes,
+ * scroll position and focus survive opening and closing it, because the
+ * review itself stays mounted throughout.
  */
-export function GroupReview({ initial }: { initial: GroupReviewData }) {
+export function GroupReview({
+  initial,
+  opened: openedByAddress,
+  children,
+}: {
+  initial: GroupReviewData;
+  /** The reference in the address, whose report the page rendered as `children`. */
+  opened: string | null;
+  /** The open report, rendered by the page. */
+  children?: ReactNode;
+}) {
+  const router = useRouter();
+  const inbox = useInboxView();
   const [review, setReview] = useState(initial);
   // Checkboxes a triager has changed, by group. An untouched group starts
   // with only its held reports unticked.
@@ -51,7 +58,14 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
   const [revisiting, setRevisiting] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [opened, setOpened] = useState<Opened | null>(null);
+  // The report showing: the address's, or one just asked for or just closed,
+  // so the window opens and closes at once while the address catches up.
+  const [opened, setOpened] = useState<string | null>(openedByAddress);
+  const [seenAddress, setSeenAddress] = useState(openedByAddress);
+  if (openedByAddress !== seenAddress) {
+    setSeenAddress(openedByAddress);
+    setOpened(openedByAddress);
+  }
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   // Whether this page pushed the history entry the open report lives in.
@@ -85,6 +99,8 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
         version.current += 1;
         setReview(next);
       }
+      // The Inbox list beside the review counts the groups still waiting.
+      router.refresh();
       return true;
     } catch {
       setError("The server could not be reached. Please try again.");
@@ -92,7 +108,7 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [router]);
 
   // While AI work is waiting, look again now and then. Each look is also a
   // use of the Inbox, which is what starts a job that has become due.
@@ -113,44 +129,6 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
     return () => clearInterval(timer);
   }, [waiting]);
 
-  // The open report follows the address, so Back closes it and a reload or a
-  // shared link opens it again.
-  const show = useCallback(async (reference: string | null) => {
-    if (reference === null) {
-      setOpened(null);
-      return;
-    }
-    setOpened({ reference, status: "loading" });
-    try {
-      const response = await fetch(`/api/inbox/reports/${encodeURIComponent(reference)}`, {
-        cache: "no-store",
-      });
-      const answer = (await response.json().catch(() => null)) as { card?: TriageCardView } | null;
-      setOpened((current) =>
-        current?.reference !== reference
-          ? current
-          : response.ok && answer?.card
-            ? { reference, status: "found", card: answer.card }
-            : { reference, status: "failed" },
-      );
-    } catch {
-      setOpened((current) =>
-        current?.reference === reference ? { reference, status: "failed" } : current,
-      );
-    }
-  }, []);
-
-  useEffect(() => {
-    const sync = () => {
-      pushed.current = false;
-      void show(openReference());
-    };
-    const first = openReference();
-    if (first) void show(first);
-    window.addEventListener("popstate", sync);
-    return () => window.removeEventListener("popstate", sync);
-  }, [show]);
-
   const isOpen = opened !== null;
   useEffect(() => {
     const element = dialog.current;
@@ -166,23 +144,20 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
 
   function openReport(reference: string, from: HTMLElement) {
     opener.current = from;
-    const url = new URL(window.location.href);
-    url.searchParams.set(REPORT_PARAM, reference);
-    window.history.pushState(null, "", url);
     pushed.current = true;
-    void show(reference);
+    setOpened(reference);
+    router.push(`/inbox/groups?${REPORT_PARAM}=${reference}`, { scroll: false });
   }
 
   function closeReport() {
+    setOpened(null);
     if (pushed.current) {
-      // Leaves through the entry this page made; popstate does the rest.
-      window.history.back();
+      // Leaves through the entry this page made.
+      pushed.current = false;
+      router.back();
       return;
     }
-    const url = new URL(window.location.href);
-    url.searchParams.delete(REPORT_PARAM);
-    window.history.replaceState(null, "", url);
-    void show(null);
+    router.replace("/inbox/groups", { scroll: false });
   }
 
   function toggle(group: ReviewGroup, reference: string, include: boolean) {
@@ -208,8 +183,13 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
   const allRows = [...review.groups.flatMap((group) => group.rows), ...review.standAlone];
   // A held report is a decision already made; only AI's untouched proposals wait.
   const awaiting = allRows.some((row) => row.state === "proposed");
-  const openedRow = opened ? allRows.find((row) => row.reference === opened.reference) : undefined;
+  const openedRow = opened ? allRows.find((row) => row.reference === opened) : undefined;
+  // Reports a triager has asked urgent review for, as the Inbox list marks them.
+  const urgent = new Set(
+    (inbox?.rows ?? []).filter((row) => row.escalated).map((row) => row.reference),
+  );
   const nothing = review.groups.length === 0 && review.standAlone.length === 0;
+  const approvedGroups = review.groups.filter((group) => group.status === "approved").length;
   const originals = review.groups.reduce((sum, group) => sum + group.rows.length, 0);
   const heldBack = review.groups.reduce((sum, group) => {
     const excluded = new Set(excludedIn(group));
@@ -222,7 +202,11 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
         <div>
           <p className="gr-cap" data-testid="group-review-state">
             {awaiting
-              ? "Suggested grouping · Awaiting approval"
+              ? `Suggested grouping · Awaiting approval${
+                  approvedGroups > 0
+                    ? ` · ${approvedGroups} ${approvedGroups === 1 ? "group" : "groups"} approved`
+                    : ""
+                }`
               : nothing
                 ? "Nothing to review yet"
                 : "Approved grouping"}
@@ -273,7 +257,14 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
             >
               <div className="gr-group-head">
                 <h2 id={headingId}>
-                  {group.title}
+                  {approved ? (
+                    // An approved group is a work item: its title opens it on the board.
+                    <Link className="gr-area-link" href={`/kanban?group=${group.id}`}>
+                      {group.title}
+                    </Link>
+                  ) : (
+                    group.title
+                  )}
                   <span className="visually-hidden">
                     {" "}
                     (
@@ -283,6 +274,11 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
                     )
                   </span>
                 </h2>
+                {approved && (
+                  <span className="gr-label gr-approved" aria-hidden="true" data-testid="group-approved">
+                    ✓ Approved
+                  </span>
+                )}
                 <span className="gr-label" data-testid="group-counts">
                   {countsLabel(editing && open.length > 0 ? previewCounts(group.rows, excluded) : group.counts)}
                 </span>
@@ -321,7 +317,7 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
                           />
                         </label>
                       )}
-                      <RowLink row={row} onOpen={openReport}>
+                      <RowLink row={row} urgent={urgent.has(row.reference)} onOpen={openReport}>
                         {out ? " · Held for review" : ""}
                       </RowLink>
                     </li>
@@ -378,7 +374,7 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
                       {row.state === "member" ? "Stands alone" : "Suggested by AI, not confirmed"}
                     </span>
                   </span>
-                  <RowLink row={row} onOpen={openReport} />
+                  <RowLink row={row} urgent={urgent.has(row.reference)} onOpen={openReport} />
                   {row.state !== "member" && (
                     <button
                       type="button"
@@ -410,7 +406,7 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
       <dialog
         ref={dialog}
         className="gr-report-window"
-        aria-label={opened ? `Report ${opened.reference}` : "Report"}
+        aria-label={opened ? `Report ${opened}` : "Report"}
         data-testid="report-overlay"
         onCancel={(event) => {
           // Escape closes through the address, like the buttons do.
@@ -431,36 +427,22 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
                 ×
               </button>
             </div>
-            {opened.status === "loading" && <p className="gr-dim gr-report-note">Loading the report…</p>}
-            {opened.status === "failed" && (
-              <p className="gr-error gr-report-note" role="alert">
-                The report {opened.reference} could not be loaded. Close and try again.
-              </p>
-            )}
-            {opened.status === "found" && (
-              <TriageCard card={opened.card}>
-                {openedRow && (
-                  <section className="triage-card-section" aria-label="Feedback group" data-testid="overlay-grouping">
-                    <h3>Feedback group</h3>
-                    <p>
-                      <strong>{ROW_STATE_LABEL[openedRow.state]}</strong>
-                      {openedRow.reason ? `: ${openedRow.reason}` : ""}
-                    </p>
-                    {openedRow.duplicateOf && (
-                      <p>
-                        Likely duplicate of {openedRow.duplicateOf.reference}
-                        {openedRow.duplicateOf.reason ? `: ${openedRow.duplicateOf.reason}` : ""}
-                      </p>
-                    )}
-                  </section>
+            {openedRow && (
+              <section className="gr-report-group" aria-label="Feedback group" data-testid="overlay-grouping">
+                <b>{ROW_STATE_LABEL[openedRow.state]}</b>
+                {openedRow.reason ? `: ${openedRow.reason}` : ""}
+                {openedRow.duplicateOf && (
+                  <div>
+                    Likely duplicate of {openedRow.duplicateOf.reference}
+                    {openedRow.duplicateOf.reason ? `: ${openedRow.duplicateOf.reason}` : ""}
+                  </div>
                 )}
-                <p>
-                  <a className="gr-area-link" href={`/inbox/${opened.card.reference}`}>
-                    Open the full triage card
-                  </a>{" "}
-                  <span className="hint">to tag, comment, upvote or escalate.</span>
-                </p>
-              </TriageCard>
+              </section>
+            )}
+            {opened === openedByAddress ? (
+              children
+            ) : (
+              <p className="gr-dim gr-report-note">Loading the report…</p>
             )}
           </div>
         )}
@@ -472,10 +454,13 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
 /** One original report as a link: reference, firm and the attorney's words. */
 function RowLink({
   row,
+  urgent,
   onOpen,
   children,
 }: {
   row: ReviewRow;
+  /** Whether a triager has asked for urgent review of the report. */
+  urgent: boolean;
   onOpen: (reference: string, from: HTMLElement) => void;
   children?: React.ReactNode;
 }) {
@@ -498,6 +483,19 @@ function RowLink({
         {rowSummary(row)}
         {row.duplicateOf ? ` · Likely duplicate of ${row.duplicateOf.reference}` : ""}
         {children}
+        {urgent && (
+          <>
+            {" "}
+            <span
+              className="urgent-flag"
+              role="note"
+              aria-label="Urgent review requested"
+              data-testid="inbox-urgent"
+            >
+              Urgent review
+            </span>
+          </>
+        )}
       </span>
       <span className="gr-arrow" aria-hidden="true">
         ›

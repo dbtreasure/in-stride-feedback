@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import pg from "pg";
 import { WORD_REPORTS, seedWordReports } from "../lib/demo/word-reports.mjs";
 import { actAs, enterEsquire, queryDatabase } from "./support/app";
@@ -16,6 +16,7 @@ const MISSED = { reference: "ESQ-KANB0001", attorney: 1, firm: 1 };
 const DELIVERING = { reference: "ESQ-KANB0002", attorney: 4, firm: 3 };
 const DELIVERED = { reference: "ESQ-KANB0003", attorney: 5, firm: 4 };
 const MISSED_COMMENT = "I didn’t realize two files were skipped until I checked the results myself.";
+const MISSED_TITLE = "I didn’t realize two files were skipped until I checked the…";
 const REASON = "Kestrel-reason: the omitted amendment may change the delivery deadline.";
 const words = WORD_REPORTS.map((report) => report.reference);
 
@@ -74,6 +75,28 @@ async function apiBoard(page: Page): Promise<ApiItem[]> {
 const lane = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 const item = (page: Page, key: string) => page.locator(`[data-testid="work-item"][data-key="${key}"]`);
 const dialog = (page: Page) => page.getByTestId("report-dialog");
+/** Whether the element's box lies wholly inside the window. */
+async function inWindow(page: Page, target: Locator): Promise<boolean> {
+  const box = await target.boundingBox();
+  const size = page.viewportSize();
+  return (
+    box !== null &&
+    size !== null &&
+    box.x >= 0 &&
+    box.y >= 0 &&
+    box.x + box.width <= size.width &&
+    box.y + box.height <= size.height
+  );
+}
+/**
+ * Drags a card to a lane. The lane is brought into view first: a board that
+ * scrolls between pressing the card and moving it would put another card
+ * under the pointer, and the browser drags whatever is there.
+ */
+async function drag(page: Page, key: string, to: string): Promise<void> {
+  await lane(page, to).scrollIntoViewIfNeeded();
+  await item(page, key).dragTo(lane(page, to));
+}
 const boardScroll = (page: Page) => page.evaluate(() => document.querySelector(".kb-page")?.scrollTop);
 
 /**
@@ -190,7 +213,8 @@ test("the product owner holds and drafts work items on the Kanban; a triager see
   await expect(item(page, blocked).getByTestId("work-item-revenue")).toHaveText("$30,000 MRR");
   await expect(item(page, blocked).getByTestId("work-item-upvotes")).toHaveText("0 internal upvotes");
   await expect(item(page, missed)).toContainText("Single report");
-  await expect(item(page, missed)).toContainText(MISSED_COMMENT);
+  // Titled by the start of the attorney's comment, cut at a word.
+  await expect(item(page, missed).locator("strong")).toHaveText(MISSED_TITLE);
   await expect(item(page, missed).getByTestId("work-item-demand")).toContainText("1 report · 1 firm");
   await expect(item(page, missed).getByTestId("work-item-revenue")).toHaveText("$0 MRR");
   // The urgent cue is on the card; its reason is not anywhere on the board.
@@ -198,16 +222,55 @@ test("the product owner holds and drafts work items on the Kanban; a triager see
   await expect(item(page, headings).getByTestId("work-item-urgent")).toHaveCount(0);
   await expect(page.getByTestId("kanban")).not.toContainText("Kestrel-reason");
 
+  // At 1280x720 the urgent work leads its lane and shows without scrolling the board.
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await expect(lane(page, "Needs decision").getByTestId("work-item").first()).toHaveAttribute("data-key", missed);
+  expect(await boardScroll(page)).toBe(0);
+  expect(await inWindow(page, item(page, missed))).toBe(true);
+
+  // At phone width: one navigation, a compact top, and cards that use the width.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("navigation")).toHaveCount(1);
+  await expect(page.getByRole("link", { name: "Kanban", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("link", { name: "Inbox", exact: true })).toHaveCount(1);
+  // The board starts within the top eighth or so of the phone screen.
+  const top = await page.locator(".kb-page").evaluate((board) => board.getBoundingClientRect().top);
+  expect(top).toBeLessThanOrEqual(112);
+  // Five cards in the lane: two pairs, and the odd one out takes the whole row.
+  const cards = await lane(page, "Needs decision")
+    .getByTestId("work-item")
+    .evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().width)));
+  expect(cards).toHaveLength(5);
+  expect(cards[4]).toBeGreaterThanOrEqual((cards[0] ?? 0) * 2);
+
   // Hold the blocked downloads in Not now, from the report opened over the board.
   await item(page, blocked).click();
   await expect(dialog(page)).toBeVisible();
   await expect(dialog(page).getByRole("heading", { name: BLOCKED })).toBeVisible();
   await dialog(page).getByLabel("Destination").selectOption({ label: "Not now" });
-  await dialog(page).getByRole("button", { name: "Apply decision" }).click();
+  // The button says what the decision does: this one only saves inside In Stride.
+  await expect(dialog(page).getByRole("button", { name: /^Stage group for/ })).toHaveCount(0);
+  await dialog(page).getByRole("button", { name: "Save in Not now · Internal only" }).click();
   await expect(dialog(page)).toHaveCount(0);
   await expect(lane(page, "Not now").getByTestId("work-item")).toHaveCount(1);
   await expect(lane(page, "Not now").locator(`[data-key="${blocked}"]`)).toContainText("Saved internally");
   await expect(page.getByTestId("board-help")).toContainText("Saved in Not now.");
+  // The confirmation and its Undo are in view at phone width, wherever the board is scrolled.
+  // (Ending at the top, where the rest of this check expects the board to be.)
+  for (const to of ["bottom", "top"] as const) {
+    await page.locator(".kb-page").evaluate((board, where) => board.scrollTo(0, where === "top" ? 0 : board.scrollHeight), to);
+    expect(await inWindow(page, page.getByTestId("board-help"))).toBe(true);
+    expect(await inWindow(page, page.getByRole("button", { name: "Undo" }))).toBe(true);
+  }
+  // A card alone in its lane takes the lane's full width.
+  const alone = await lane(page, "Not now").evaluate((region) => {
+    const card = region.querySelector('[data-testid="work-item"]') as Element;
+    const style = getComputedStyle(region);
+    const inner = region.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    return { card: card.getBoundingClientRect().width, inner };
+  });
+  expect(alone.card).toBeGreaterThanOrEqual(alone.inner - 1);
+  await capture(page, "held-undo", false);
   expect(await queryDatabase("select saved_lane, draft_lane from work_item_placements")).toEqual([
     { saved_lane: "not_now", draft_lane: null },
   ]);
@@ -216,11 +279,11 @@ test("the product owner holds and drafts work items on the Kanban; a triager see
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(lane(page, "Needs decision").getByTestId("work-item")).toHaveCount(5);
   expect(await queryDatabase("select saved_lane from work_item_placements")).toEqual([]);
-  await item(page, blocked).dragTo(lane(page, "Not now"));
+  await drag(page, blocked, "Not now");
   await expect(lane(page, "Not now").locator(`[data-key="${blocked}"]`)).toContainText("Saved internally");
 
   // Stage the lost headings for To do: a draft, marked as the owner's alone.
-  await item(page, headings).dragTo(lane(page, "To do"));
+  await drag(page, headings, "To do");
   await expect(lane(page, "To do").locator(`[data-key="${headings}"]`)).toHaveAttribute("data-draft", "true");
   await expect(item(page, headings)).toContainText("Draft · Only you see this");
 
@@ -333,7 +396,7 @@ test("the product owner holds and drafts work items on the Kanban; a triager see
   await expect(dialog(page).getByTestId("triage-card-reference")).toHaveText(words[1] as string);
   await expect(dialog(page).getByTestId("report-dialog-lane")).toHaveText("Needs decision");
   await expect(dialog(page).getByLabel("Destination")).toHaveCount(0);
-  await expect(dialog(page).getByRole("button", { name: "Apply decision" })).toHaveCount(0);
+  await expect(dialog(page).getByRole("button", { name: /^(Stage|Save in|Apply)/ })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(dialog(page)).toHaveCount(0);
   await capture(page, "triager");

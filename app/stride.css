@@ -279,9 +279,19 @@
   font-weight: 550;
 }
 
+/* The way to the group review stays in sight under the list, however long
+   the list is. */
+.stride-context aside .groups {
+  position: sticky;
+  bottom: -12px;
+  margin: 8px -9px -12px;
+  padding: 10px 9px 12px;
+  background: var(--quiet);
+}
+
 .stride-context .groups-link {
   display: block;
-  padding: 0 10px 10px;
+  padding: 0 10px;
   font-size: 12px;
   font-weight: 550;
   color: var(--accent);
@@ -800,6 +810,25 @@
 
 /* Narrow: a compact list stacked above the report, the rest one tap away. */
 @container (max-width: 640px) {
+  /* One compact row: the product, the workspace and the two destinations. */
+  .stride-context > header:first-child {
+    flex-wrap: nowrap;
+    gap: 6px;
+    padding: 9px 12px;
+  }
+
+  .stride-context header .workspace {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+  }
+
+  .stride-context header .workspace-nav {
+    flex: none;
+  }
+
   .stride-context .layout {
     display: block;
     overflow-y: auto;
@@ -826,6 +855,10 @@
 
   .stride-context aside .all[data-many="false"] {
     display: block;
+  }
+
+  .stride-context aside .groups {
+    position: static;
   }
 
   .stride-context .switch {
@@ -857,6 +890,22 @@
   .stride-context .workspace-nav a {
     display: inline-flex;
     align-items: center;
+  }
+
+  /* The × keeps the chip's size; its touch target grows around it instead. */
+  .stride-context .chip-remove {
+    position: relative;
+    min-height: 24px;
+  }
+
+  .stride-context .chip-remove::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
   }
 
   .stride-context textarea,
@@ -904,4 +953,72 @@ body:has(.stride-context) .topbar {
 
 .stride-context .group-review .gr-main {
   padding: 0;
+}
+
+/* The whole report opened over the group review. */
+.stride-context .gr-report .report-pane {
+  padding: var(--pad);
+}
+
+.stride-context .gr-report-group {
+  margin: 14px var(--pad) 0;
+  padding: 10px 12px;
+  font-size: 13px;
+  background: var(--quiet);
+  border-left: 3px solid var(--accent);
+  border-radius: 0 6px 6px 0;
+}
+
+.stride-context .gr-approved {
+  color: var(--accent);
+  font-weight: 550;
+}
+
+/* A report reached with "Next report" starts at its title. */
+.stride-context h2[tabindex="-1"] {
+  scroll-margin-top: 44px;
+}
+
+.stride-context h2[tabindex="-1"]:focus {
+  outline: none;
+}
+
+/* The board clips its rounded corners without becoming a scroll box, so the
+   footer below can hold to the window. */
+.stride-context .kb {
+  overflow: clip;
+}
+
+/* A card alone in its row of a stacked lane takes the full width. */
+@container (max-width: 570px) {
+  .stride-context .kb-lane > :is(.kb-ticket, .kb-unit):nth-of-type(odd):last-of-type {
+    grid-column: 1 / -1;
+  }
+
+  /* On a phone the lanes stack far past the screen: a decision's confirmation
+     and its Undo, or an error, hold to the foot of the window. Wide, the
+     footer stays put, so no lane a card is dragged to lies under it. */
+  .stride-context .kb-footer:has(.kb-help :is(button, .kb-error)) {
+    position: sticky;
+    bottom: -8px;
+    z-index: 4;
+    padding-bottom: 20px;
+    background: #fff;
+    border-top: 1px solid var(--edge);
+    box-shadow: 0 -4px 12px #1833260f;
+  }
+}
+
+.stride-context .grouping {
+  margin: 12px 0 0;
+}
+
+.stride-context .grouping a {
+  color: var(--accent);
+  font-weight: 550;
+}
+
+/* A row brought into view stops clear of the group link held at the list's foot. */
+.stride-context aside li a {
+  scroll-margin-block: 8px 52px;
 }

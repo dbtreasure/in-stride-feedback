@@ -58,12 +58,11 @@ test("a late comment is reassessed on the same report and the approved tag stays
   const staff = await staffContext.newPage();
   await enterEsquire(staff);
   await actAs(staff, "Triager");
-  await expect(staff).toHaveURL(/\/inbox$/);
+  await expect(staff).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
   await staff.getByTestId("inbox-report").filter({ hasText: reference }).getByRole("link").click();
-  // The Inbox already shows the newest report beside the list. Following its
-  // link opens the same report at its own address, in a pane of its own, so
-  // wait for that before typing: text typed into the first pane would go with it.
-  await expect(staff).toHaveURL(new RegExp(`/inbox/${reference}$`));
+  // The Inbox already shows the newest report beside the list, so choosing
+  // its row keeps the same report in place: nothing typed on it is lost.
+  await expect(staff.getByTestId("triage-card-reference")).toHaveText(reference);
   const card = staff.getByTestId("triage-card");
   const tagging = staff.getByTestId("tagging");
   const tags = tagging.getByTestId("tagging-tags").getByRole("listitem");

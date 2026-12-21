@@ -6,6 +6,7 @@ import {
   originLabel,
   parseWorkItemKey,
   revenueLabel,
+  decisionLabel,
   standAloneTitle,
   upvotesLabel,
   type WorkItem,
@@ -16,6 +17,7 @@ const item = (over: Partial<WorkItem> = {}): WorkItem => ({
   kind: "report",
   groupId: null,
   title: "Evidence review skipped two files",
+  fullTitle: "Evidence review skipped two files",
   reports: [{ reference: "ESQ-0123ABCD", firmName: "Northline Legal", customerName: "Maya Chen", urgent: false }],
   counts: { reports: 1, firms: 1, monthlyRecurringRevenueCents: 0 },
   internalUpvotes: 0,
@@ -48,7 +50,7 @@ describe("the board's wording", () => {
     expect(standAloneTitle({ reference, taskTitle: "Evidence matrix", comment: null })).toBe("Evidence matrix");
     expect(standAloneTitle({ reference, taskTitle: null, comment: null })).toBe("Report ESQ-0123ABCD");
     const long = standAloneTitle({ reference, taskTitle: null, comment: "x".repeat(300) });
-    expect(long).toHaveLength(90);
+    expect(long).toHaveLength(60);
     expect(long.endsWith("…")).toBe(true);
   });
 
@@ -105,5 +107,14 @@ describe("the board's wording", () => {
     for (const bad of ["group:1", "report:nope", "ESQ-0123ABCD", "", 3, null]) {
       expect(parseWorkItemKey(bad)).toBeNull();
     }
+  });
+});
+
+describe("the decision button", () => {
+  it("says whether it stages a group or a report, or only saves internally", () => {
+    expect(decisionLabel("group", "backlog")).toBe("Stage group for Backlog");
+    expect(decisionLabel("report", "to_do")).toBe("Stage report for To do");
+    expect(decisionLabel("group", "not_now")).toBe("Save in Not now · Internal only");
+    expect(decisionLabel("report", "needs_decision")).toBe("Save in Needs decision · Internal only");
   });
 });

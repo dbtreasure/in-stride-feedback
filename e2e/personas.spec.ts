@@ -25,7 +25,7 @@ test("each persona lands in its home, and the attorney's report reaches the Inbo
   const reference = await sendRating(page);
 
   await actAs(page, "Triager");
-  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
   await expect(page.getByRole("heading", { name: "Inbox", level: 1 })).toBeVisible();
   const row = page.getByTestId("inbox-report").filter({ hasText: reference });
   await expect(row).toHaveCount(1);

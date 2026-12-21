@@ -81,7 +81,7 @@ async function rowFor(reference: string) {
 }
 
 describe("Inbox rows (real Postgres, seeded demo data)", () => {
-  it("titles a prompted report by its task and a form report by where it came from", async () => {
+  it("titles a report without a comment by its task, else by where it came from and its rating", async () => {
     const prompted = await promptedReport();
     const form = await formReport();
 
@@ -93,7 +93,7 @@ describe("Inbox rows (real Postgres, seeded demo data)", () => {
       needsTriage: true,
       escalated: false,
     });
-    expect((await rowFor(form.report.reference)).title).toBe("Feedback form report");
+    expect((await rowFor(form.report.reference)).title).toBe("Feedback form report · Fine");
 
     expect(await getReportContext(handle.db, prompted.report.reference)).toEqual({
       source: "prompt",

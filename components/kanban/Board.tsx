@@ -226,7 +226,13 @@ export function Board({
     router.refresh();
   }
 
-  const inLane = (lane: BoardLane) => visible.filter((item) => item.lane === lane);
+  // Work awaiting a decision lists what has an urgent review request first.
+  // The other lanes keep the order the owner or an applied profile gave them.
+  const inLane = (lane: BoardLane) => {
+    const own = visible.filter((item) => item.lane === lane);
+    if (lane !== "needs_decision") return own;
+    return [...own.filter((item) => item.urgent), ...own.filter((item) => !item.urgent)];
+  };
   const completed = inLane("completed");
   const drafts = items.filter((item) => item.draft).length;
   const filtered = group !== null || query.trim() !== "";

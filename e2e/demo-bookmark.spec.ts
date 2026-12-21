@@ -224,14 +224,16 @@ test("a visitor who is already in keeps their persona: the code is stripped and 
   const visit = await context.newPage();
   const seen = watch(context, visit);
   for (const [path, landed] of [
-    ["/inbox?view=recent", "/inbox?view=recent#keep"],
+    // With a report to show, the Inbox goes on to that report's own address;
+    // either way the query and the rest of the fragment are kept.
+    ["/inbox?view=recent", "/inbox(/ESQ-[0-9A-Z]{8})?\\?view=recent#keep"],
     ["/", "/#keep"],
   ]) {
     await visit.goto(bookmark(E2E_ACCESS_CODE, path, "keep&"));
     await expect(
       visit.getByRole("group", { name: "Demo persona" }).getByRole("button", { name: "Triager" }),
     ).toHaveAttribute("aria-pressed", "true");
-    await expect.poll(() => visit.url()).toBe(`${E2E_BASE_URL}${landed}`);
+    await expect.poll(() => visit.url()).toMatch(new RegExp(`^${E2E_BASE_URL}${landed}$`));
     await expectNotKept(visit, E2E_ACCESS_CODE);
   }
   await visit.reload();

@@ -15,6 +15,8 @@ const BLOCKED = "Word export never produces a file";
 const MISSED = { reference: "ESQ-PR1R0001", attorney: 1, firm: 1 };
 const DELIVERING = { reference: "ESQ-PR1R0002", attorney: 4, firm: 3 };
 const MISSED_COMMENT = "I didn’t realize two files were skipped until I checked the results myself.";
+/** Its title on the board: the start of the comment, cut at a word (lib/reports/title.ts). */
+const MISSED_TITLE = "I didn’t realize two files were skipped until I checked the…";
 const words = WORD_REPORTS.map((report) => report.reference);
 
 const id = (prefix: string, n: number) => `${prefix}1000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -274,7 +276,7 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
   await expect(summary.getByTestId("preview-first")).toContainText("8 distinct firms reported this.");
   await expect(summary.getByRole("listitem")).toHaveText([
     `${BLOCKED} · 2 distinct firms reported this.`,
-    `${MISSED_COMMENT} · 1 firm reported this. Urgent review`,
+    `${MISSED_TITLE} · 1 firm reported this. Urgent review`,
   ]);
   // The urgent cue is in the ranked summary too, on its item and as a count near the top.
   await expect(summary.getByTestId("preview-urgent")).toHaveCount(1);
@@ -366,7 +368,7 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
   await expect(review(page).getByTestId("review-intro")).toContainText("2 feedback groups and 1 single report staged.");
   const changes = review(page).getByTestId("pending-change");
   await expect(changes).toHaveCount(3);
-  await expect(changes.nth(0)).toContainText(MISSED_COMMENT);
+  await expect(changes.nth(0)).toContainText(MISSED_TITLE);
   await expect(changes.nth(0)).toContainText("Single report · 1 report · 1 firm");
   await expect(changes.nth(0)).toContainText("Needs decision → To do · Placed by hand");
   // The urgent cue stays with its item, and only that item, in the review.
@@ -478,7 +480,7 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
     // A move by hand clears it too. The item moved is the one already placed by hand.
     await item(page, missed).click();
     await page.getByTestId("report-dialog").getByLabel("Destination").selectOption({ label: "Backlog" });
-    await page.getByTestId("report-dialog").getByRole("button", { name: "Apply decision" }).click();
+    await page.getByTestId("report-dialog").getByRole("button", { name: "Stage report for Backlog" }).click();
     await expect(item(page, missed)).toHaveAttribute("data-draft", "true");
     await expect(page.getByTestId("board-notice")).toHaveCount(0);
     await page.getByRole("button", { name: "Discard drafts" }).click();
@@ -562,7 +564,7 @@ test("a preview on a filtered board says what it changes outside the filter, lis
   await expect(changes.nth(1)).toContainText(BLOCKED);
   await expect(changes.nth(1)).toContainText("Needs decision → Backlog · Customer reach");
   await expect(changes.nth(1).getByTestId("pending-change-outside")).toHaveCount(0);
-  await expect(changes.nth(2)).toContainText(MISSED_COMMENT);
+  await expect(changes.nth(2)).toContainText(MISSED_TITLE);
   await expect(changes.nth(2)).toContainText("Needs decision → Backlog · Customer reach");
   await expect(changes.nth(2)).toContainText("3rd by reach: 1 firm reported this.");
   await expect(changes.nth(2).getByTestId("pending-change-outside")).toBeVisible();
@@ -621,7 +623,7 @@ test("a manual move staged over a saved Reach plan and then discarded leaves the
   const stageToDo = async () => {
     await item(page, missed).click();
     await page.getByTestId("report-dialog").getByLabel("Destination").selectOption({ label: "To do" });
-    await page.getByTestId("report-dialog").getByRole("button", { name: "Apply decision" }).click();
+    await page.getByTestId("report-dialog").getByRole("button", { name: "Stage report for To do" }).click();
     await expect(page.getByTestId("report-dialog")).toHaveCount(0);
     await expect(item(page, missed)).toHaveAttribute("data-draft", "true");
   };

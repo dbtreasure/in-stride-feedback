@@ -1,4 +1,5 @@
 import type { WorkItem } from "@/lib/kanban/view";
+import { cutAtWord } from "@/lib/reports/title";
 
 export const MAX_DRAFT_TITLE_CHARS = 180;
 export const MAX_DRAFT_DESCRIPTION_CHARS = 8000;
@@ -35,7 +36,7 @@ function quote(comment: string | null): string {
  * revenue: those stay in In Stride.
  */
 export function draftContent(
-  item: Pick<WorkItem, "title" | "kind"> & { counts: Pick<WorkItem["counts"], "reports" | "firms"> },
+  item: Pick<WorkItem, "fullTitle" | "kind"> & { counts: Pick<WorkItem["counts"], "reports" | "firms"> },
   evidence: readonly DraftEvidence[],
 ): { title: string; description: string } {
   const firms =
@@ -64,7 +65,8 @@ export function draftContent(
     lines.push(`- and ${plural(evidence.length - listed, "more report")}, listed on the work item in In Stride.`);
   }
   return {
-    title: item.title.slice(0, MAX_DRAFT_TITLE_CHARS),
+    // The title in full, never the board's short one; cut only at the real limit.
+    title: cutAtWord(item.fullTitle, MAX_DRAFT_TITLE_CHARS),
     description: lines.join("\n"),
   };
 }

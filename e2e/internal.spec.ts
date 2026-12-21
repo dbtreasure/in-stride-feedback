@@ -52,7 +52,7 @@ test("staff upvote, discuss and escalate a report; customer counts stay put and 
 
   // The triager notes the Inbox as it stands, then opens the card.
   await actAs(page, "Triager");
-  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
   const dataBefore = await inboxData(page);
   const rowsBefore = await inboxReferences(page);
   expect(rowsBefore.length).toBeGreaterThanOrEqual(2);
@@ -100,7 +100,7 @@ test("staff upvote, discuss and escalate a report; customer counts stay put and 
 
   // Customer demand has not moved: same reports, same order, same data.
   await page.getByRole("navigation", { name: "In Stride" }).getByRole("link", { name: "Inbox" }).click();
-  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
   expect(await inboxReferences(page)).toEqual(rowsBefore);
   expect(await inboxData(page)).toBe(dataBefore);
 
@@ -176,7 +176,7 @@ test("the product owner sees which report was escalated from the Inbox list, and
   const escalated = references[1] as string;
 
   await actAs(page, "Triager");
-  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
   const orderBefore = await inboxReferences(page);
   const dataBefore = await inboxData(page);
   const alreadyFlagged = await urgentCue(page).count();

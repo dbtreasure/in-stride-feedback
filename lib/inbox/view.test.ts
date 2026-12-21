@@ -2,24 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   accountLabel,
   needsTriage,
-  reportTitle,
   rowsFor,
   triageStatusLabel,
   requestBehindPrompt,
   whatHappened,
 } from "./view";
-
-describe("a report's title", () => {
-  it("is the title of the task it is about", () => {
-    expect(reportTitle({ taskTitle: "Evidence matrix", source: "prompt" })).toBe("Evidence matrix");
-  });
-
-  it("names where the report came from when it is about no task", () => {
-    expect(reportTitle({ taskTitle: null, source: "form" })).toBe("Feedback form report");
-    expect(reportTitle({ taskTitle: null, source: "email" })).toBe("Email report");
-    expect(reportTitle({ taskTitle: null, source: "prompt" })).toBe("Feedback prompt report");
-  });
-});
 
 describe("needs triage", () => {
   it("is true while the report has no tag", () => {

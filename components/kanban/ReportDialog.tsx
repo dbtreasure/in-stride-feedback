@@ -2,7 +2,13 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { LANE_LABEL, OWNER_LANES, isOwnerLane, type BoardLane } from "@/lib/kanban/view";
+import {
+  LANE_LABEL,
+  OWNER_LANES,
+  decisionLabel,
+  isOwnerLane,
+  type BoardLane,
+} from "@/lib/kanban/view";
 import { useBoardActions } from "./actions";
 
 /**
@@ -56,7 +62,16 @@ export function ReportDialog({
 }
 
 /** Where the open work item goes. Shown to the product owner only. */
-export function Destination({ itemKey, lane }: { itemKey: string; lane: BoardLane }) {
+export function Destination({
+  itemKey,
+  kind,
+  lane,
+}: {
+  itemKey: string;
+  /** Whether the work item is an approved group or a single report. */
+  kind: "group" | "report";
+  lane: BoardLane;
+}) {
   const actions = useBoardActions();
   const [chosen, setChosen] = useState(lane);
   if (!actions) return null;
@@ -86,7 +101,7 @@ export function Destination({ itemKey, lane }: { itemKey: string; lane: BoardLan
           if (isOwnerLane(chosen)) void actions.move(itemKey, chosen);
         }}
       >
-        Apply decision
+        {isOwnerLane(chosen) ? decisionLabel(kind, chosen) : "Apply decision"}
       </button>
     </>
   );

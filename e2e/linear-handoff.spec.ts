@@ -483,7 +483,8 @@ test("a work item the board's filter hides is named and marked before any draft,
   await expect(selection(page).locator(`[data-key="${blocked}"]`)).toContainText(BLOCKED);
   await expect(selection(page).locator(`[data-key="${blocked}"]`).getByTestId("handoff-outside")).toHaveCount(0);
   const hidden = selection(page).locator(`[data-key="${missed}"]`);
-  await expect(hidden).toContainText(MISSED_COMMENT);
+  // The row names it by its short board title; the draft above held the whole sentence.
+  await expect(hidden).toContainText("I didn’t realize two files were skipped until I checked the…");
   await expect(hidden.getByTestId("handoff-outside")).toHaveText("Outside the current filter · not shown on the board");
   await expect(hidden.getByTestId("handoff-urgent")).toHaveText("Urgent review");
   await expect(selection(page)).not.toContainText("Quasar");

@@ -15,7 +15,7 @@ async function sendFormReport(page: Page, rating: "Not good" | "Fine"): Promise<
 
 async function openCardAsTriager(page: Page, reference: string) {
   await actAs(page, "Triager");
-  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
   await page.getByRole("link", { name: reference }).click();
   await expect(page).toHaveURL(new RegExp(`/inbox/${reference}$`));
   return page.getByTestId("tagging");

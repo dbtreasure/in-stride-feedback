@@ -303,3 +303,58 @@ test("comments are closed to anyone without the access code", async ({ request }
   });
   expect(response.status()).toBe(401);
 });
+
+test("at 390 wide the comment's own Send stays in view with its field, clear of the composer", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await promptedWithDraft(page);
+  await promptCard(page).getByRole("button", { name: "Not good" }).click();
+  await expect(promptCard(page).getByText("Thanks, your rating is saved.")).toBeVisible();
+  const field = promptCard(page).getByLabel("What didn't work for you?");
+  const send = promptCard(page).getByRole("button", { name: "Send comment" });
+  const messages = page.getByLabel("Messages");
+  const composerSend = page.getByRole("button", { name: "Send", exact: true });
+
+  /** The field and its Send both show inside the messages, above the composer's Send. */
+  async function together(): Promise<void> {
+    await expect(send).toBeVisible();
+    const [around, fieldBox, sendBox, other] = await Promise.all([
+      messages.boundingBox(),
+      field.boundingBox(),
+      send.boundingBox(),
+      composerSend.boundingBox(),
+    ]);
+    if (!around || !fieldBox || !sendBox || !other) throw new Error("a control has no box");
+    const bottom = around.y + around.height;
+    expect(fieldBox.y).toBeGreaterThanOrEqual(around.y);
+    expect(fieldBox.y + fieldBox.height).toBeLessThanOrEqual(sendBox.y + 1);
+    expect(sendBox.y + sendBox.height).toBeLessThanOrEqual(bottom + 1);
+    expect(sendBox.y + sendBox.height).toBeLessThanOrEqual(other.y);
+    // The button is what a tap at its middle reaches: nothing covers it.
+    const reached = await send.evaluate((button) => {
+      const box = button.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return hit !== null && button.contains(hit);
+    });
+    expect(reached).toBe(true);
+  }
+
+  // Focused, from wherever the conversation was scrolled to.
+  for (const from of ["top", "bottom"] as const) {
+    await composer(page).focus();
+    await messages.evaluate((el, to) => el.scrollTo(0, to === "top" ? 0 : el.scrollHeight), from);
+    await field.focus();
+    await together();
+  }
+  // The window shrinks under the focused field, as when a phone's keyboard opens.
+  for (const height of [620, 520]) {
+    await page.setViewportSize({ width: 390, height });
+    await expect(async () => together()).toPass({ timeout: 3_000 });
+  }
+  // Filled, by typing.
+  await field.pressSequentially("Two files were left out.");
+  await together();
+  await send.click();
+  await expect(promptCard(page).getByText("Thanks, we added your comment.")).toBeVisible();
+});
