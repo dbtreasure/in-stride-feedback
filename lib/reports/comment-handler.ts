@@ -1,5 +1,5 @@
 import type { Db } from "@/lib/db/client";
-import type { ReportRating } from "@/lib/db/schema";
+import type { Report, ReportRating } from "@/lib/db/schema";
 import { COMMENT_MAX_CHARS } from "./comment-rules";
 import type { ReportErrorCode, ReportHandlerDeps } from "./handler";
 import {
@@ -44,13 +44,22 @@ function isBasis(value: unknown): value is CommentBasis {
   return COMMENT_BASES.includes(value as CommentBasis);
 }
 
+export interface CommentHandlerDeps extends ReportHandlerDeps {
+  /**
+   * Called once when this request saved the comment, before the response is
+   * returned. The app uses it to start the report's reassessment after the
+   * response. A repeated or refused comment saves nothing and calls nothing.
+   */
+  onCommentSaved?: (report: Report) => void;
+}
+
 /**
  * Builds the handler for the one comment an attorney may add to a report.
  *
  * Access is checked before anything else. The report is found only together
  * with the conversation it was made in, so a reference alone opens nothing.
  */
-export function createCommentHandler(deps: ReportHandlerDeps) {
+export function createCommentHandler(deps: CommentHandlerDeps) {
   const logError = deps.logError ?? ((m, e) => console.error(m, e));
 
   return async function POST(request: Request): Promise<Response> {
@@ -140,6 +149,7 @@ export function createCommentHandler(deps: ReportHandlerDeps) {
         );
       }
       const { report } = result;
+      if (result.created) deps.onCommentSaved?.(report);
       const view: CommentedReportView = {
         reference: report.reference,
         rating: report.rating,
