@@ -12,19 +12,79 @@ import {
   workItemPlacements,
 } from "@/lib/db/schema";
 import { MAX_GROUP_TITLE_CHARS } from "@/lib/groups/store";
+import { groupDraftCondition } from "@/lib/linear/links";
 import { LINEAR_REPORT_COMMENT_JOB } from "@/lib/jobs/kinds";
 import { enqueueJob, type Tx } from "@/lib/jobs/runner";
 import type { GroupingAction } from "./types";
 
+/** Only these messages are safe to return to staff in the API response. */
+export class GroupingConflictError extends Error {}
+
 const stale = () => new Error("This grouping has changed. Refresh and review the reports again.");
+
+/** The one issue this membership can follow, including links inherited before regrouping. */
+async function groupIssue(tx: Tx, groupId: string) {
+  // Use the same lock as confirmation. Do not wait while holding report
+  // locks: a confirmation may itself be saving the report's placement.
+  const drafts = await tx
+    .select({
+      id: linearDrafts.id,
+      groupId: linearDrafts.groupId,
+      reportId: linearDrafts.reportId,
+      status: linearDrafts.status,
+      attempts: linearDrafts.attempts,
+      available: sql<boolean>`pg_try_advisory_xact_lock(hashtextextended('linear-draft:' || ${linearDrafts.id}::text, 0))`,
+    })
+    .from(linearDrafts)
+    .where(groupDraftCondition(tx, groupId))
+    .orderBy(asc(linearDrafts.id))
+    .for("update");
+  if (drafts.some((draft) => !draft.available)) {
+    throw new GroupingConflictError("A Linear handoff is in progress. Wait for it to finish and try again.");
+  }
+  if (drafts.some((draft) => draft.status === "unconfirmed" || (draft.status === "draft" && draft.attempts > 0))) {
+    throw new GroupingConflictError("Retry the unconfirmed Linear handoff before changing this group.");
+  }
+  const issues = drafts.filter((draft) => draft.status === "linked");
+  if (issues.length > 1) {
+    throw new GroupingConflictError("These reports link to different Linear issues. Group reports for one issue at a time.");
+  }
+  return issues[0];
+}
 
 /** Existing evidence already appeared on the original issue. Only additions need a comment. */
 async function inheritIssue(tx: Tx, groupId: string, reportIds: string[], needsComment: boolean) {
-  const [issue] = await tx
-    .select({ id: linearDrafts.id })
-    .from(linearDrafts)
-    .where(and(eq(linearDrafts.groupId, groupId), eq(linearDrafts.status, "linked")));
+  const issue = await groupIssue(tx, groupId);
   if (!issue) return;
+
+  if (needsComment && issue.groupId !== groupId) {
+    const members = await tx
+      .select({ id: reportGroupings.reportId, inherited: linearReportLinks.id })
+      .from(reportGroupings)
+      .leftJoin(linearReportLinks, and(
+        eq(linearReportLinks.reportId, reportGroupings.reportId),
+        eq(linearReportLinks.draftId, issue.id),
+      ))
+      .where(eq(reportGroupings.groupId, groupId));
+    const known = members.filter(({ id, inherited }) => id === issue.reportId || inherited);
+    const joining = new Set(reportIds);
+    // If the issue arrived with a report, it now governs the whole group.
+    if (known.every(({ id }) => joining.has(id))) {
+      const [source] = await tx.select().from(workItemPlacements)
+        .where(inArray(workItemPlacements.reportId, known.map(({ id }) => id)));
+      if (source) {
+        const lane = { savedLane: source.savedLane ?? source.draftLane, draftLane: null, placedBy: source.placedBy };
+        await tx.insert(workItemPlacements).values({ groupId, ...lane }).onConflictDoUpdate({
+          target: workItemPlacements.groupId, set: { ...lane, updatedAt: sql`now()` },
+        });
+      }
+    }
+    reportIds = members.map(({ id }) => id);
+  }
+  // A direct report draft already records its own evidence. The unique
+  // report/draft pair below makes subsequent splits and joins idempotent.
+  reportIds = reportIds.filter((id) => id !== issue.reportId);
+  if (!reportIds.length) return;
   const links = await tx
     .insert(linearReportLinks)
     .values(reportIds.map((reportId) => ({ reportId, draftId: issue.id, needsComment })))

@@ -44,12 +44,29 @@ export async function linearLinks(db: Db, _viewer: BoardViewer): Promise<Map<str
     links.set(key, link);
     for (const ref of inheritedByDraft.get(draft.id) ?? []) links.set(reportKey(ref), link);
   }
+  // A group can follow a member's issue without owning the original draft.
+  for (const { groupId, reference } of members) {
+    const link = links.get(reportKey(reference));
+    if (groupId && link && !links.has(groupKey(groupId))) links.set(groupKey(groupId), link);
+  }
   // The original members may predate the link. A split makes their link permanent.
   for (const { groupId, reference } of members) {
     const link = groupId && links.get(groupKey(groupId));
     if (link) links.set(reportKey(reference), link);
   }
   return links;
+}
+
+/** A draft can belong to this group, to a member, or to an issue inherited by a member. */
+export function groupDraftCondition(db: Db | Tx, groupId: string) {
+  const members = db.select({ id: reportGroupings.reportId }).from(reportGroupings)
+    .where(eq(reportGroupings.groupId, groupId));
+  return or(
+    eq(linearDrafts.groupId, groupId),
+    inArray(linearDrafts.reportId, members),
+    inArray(linearDrafts.id, db.select({ id: linearReportLinks.draftId }).from(linearReportLinks)
+      .where(inArray(linearReportLinks.reportId, members))),
+  );
 }
 
 /** Whether the work item with this owner is linked to a Linear issue. */
@@ -64,7 +81,7 @@ export async function isLinked(
     .from(linearDrafts)
     .where(and(
       eq(linearDrafts.status, "linked"),
-      groupId ? eq(linearDrafts.groupId, groupId) : or(
+      groupId ? groupDraftCondition(db, groupId) : or(
         eq(linearDrafts.reportId, reportId!),
         inArray(linearDrafts.id, db.select({ id: linearReportLinks.draftId })
           .from(linearReportLinks).where(eq(linearReportLinks.reportId, reportId!))),
