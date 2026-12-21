@@ -50,6 +50,7 @@ function submissionKeyFor(conversationId: string): string {
 
 /**
  * The always-available feedback form: one click saves a rating as a report.
+ * It opens and closes only when the attorney asks, also after a reload.
  * The optional comment box opens under the saved rating, with a question
  * for that rating and no suggestion. It never moves focus into or out of the
  * chat and does not touch its draft.
@@ -70,7 +71,9 @@ export function FeedbackForm({ conversationId }: { conversationId: string }) {
   const panelId = useId();
   const headingId = useId();
 
-  // Show what the server already has for this conversation.
+  // Learn what the server already has for this conversation. The form stays
+  // closed: a rating saved before a reload is shown only when the attorney
+  // opens the form herself, never by the form opening on its own.
   useEffect(() => {
     let cancelled = false;
     setState({ name: "loading" });
@@ -80,7 +83,6 @@ export function FeedbackForm({ conversationId }: { conversationId: string }) {
         setState(
           report ? { name: "saved", report, comment: "closed" } : { name: "ready" },
         );
-        if (report) setOpen(true);
       })
       .catch(() => {
         // Reading the saved state failed; the form still works.

@@ -50,11 +50,49 @@ test("one rating from the feedback form is one report across retry and reload", 
   await expect(page.getByTestId("saved-rating")).toHaveText("Not good");
   await expect(page.getByLabel("Your question")).toHaveValue(draft);
 
-  // Reload: the saved state comes back from the server.
+  // Reload: the form stays closed, however long the attorney waits. Nothing
+  // opens by itself and nothing is announced about the earlier rating.
+  const lookedUp = page.waitForResponse(
+    (found) =>
+      found.url().includes("/api/reports?conversationId=") &&
+      found.request().method() === "GET",
+  );
   await page.reload();
+  expect((await (await lookedUp).json()) as unknown).toEqual({
+    report: { reference, rating: "not_good" },
+  });
+  const toggle = page.getByRole("button", { name: "Feedback", exact: true });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  // Give a late render every chance to open the form before looking.
+  await page.waitForTimeout(500);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(
+    page.getByRole("heading", { name: "How is Esquire working for you?" }),
+  ).toBeHidden();
+  await expect(page.getByText("Thanks, your rating is saved.")).toBeHidden();
+  await expect(page.getByTestId("report-reference")).toBeHidden();
+  // No status or alert a screen reader could hear speaks of the rating.
+  const heard = await page
+    .locator('[role="status"], [role="alert"], [aria-live]')
+    .evaluateAll((regions) =>
+      regions
+        .filter((region) => region.checkVisibility())
+        .map((region) => region.textContent ?? "")
+        .join(" "),
+    );
+  expect(heard).not.toMatch(/thanks|rating|rated|saved|ESQ-/i);
+  await expect(page.getByLabel("Your question")).not.toBeFocused();
+
+  // Asking for the form shows what was saved.
+  await toggle.click();
   await expect(page.getByText("Thanks, your rating is saved.")).toBeVisible();
   await expect(page.getByTestId("report-reference")).toHaveText(reference);
   await expect(page.getByTestId("saved-rating")).toHaveText("Not good");
+  // Saved before this page loaded: it may already have its comment.
+  await expect(page.getByRole("button", { name: "Send comment" })).toHaveCount(0);
+  // And closing it again is the attorney's to do.
+  await toggle.click();
+  await expect(page.getByText("Thanks, your rating is saved.")).toBeHidden();
 
   // Resubmit the very same submission, as a retry after a lost response would,
   // once unchanged and once carrying a different rating.
@@ -80,6 +118,50 @@ test("one rating from the feedback form is one report across retry and reload", 
   expect(rows).toEqual([
     { reference, rating: "not_good", source: "form", comment: null },
   ]);
+});
+
+test("a rating that failed to save can be retried after a reload, and is still one report", async ({
+  page,
+}) => {
+  await enterEsquire(page);
+  const toggle = page.getByRole("button", { name: "Feedback", exact: true });
+  await toggle.click();
+
+  // The first attempt never reaches the server.
+  const keys: string[] = [];
+  await page.route("**/api/reports", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    keys.push((route.request().postDataJSON() as { submissionKey: string }).submissionKey);
+    await route.abort("failed");
+  });
+  await page.getByRole("button", { name: "Fine" }).click();
+  await expect(page.getByText("Not saved.")).toBeVisible();
+  await page.unroute("**/api/reports");
+
+  // Nothing was saved, so after a reload nothing opens and nothing is shown.
+  await page.reload();
+  await expect(page.getByLabel("Your question")).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+  // The retry repeats the same submission, and makes the one report.
+  await toggle.click();
+  const posted = page.waitForRequest(
+    (request) => request.url().endsWith("/api/reports") && request.method() === "POST",
+  );
+  await page.getByRole("button", { name: "Fine" }).click();
+  const retry = (await posted).postDataJSON() as { submissionKey: string; conversationId: string };
+  expect(keys).toEqual([retry.submissionKey]);
+  await expect(page.getByText("Thanks, your rating is saved.")).toBeVisible();
+
+  await page.reload();
+  await page.waitForTimeout(500);
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(
+    await queryDatabase("select 1 from reports where conversation_id = $1", [
+      retry.conversationId,
+    ]),
+  ).toHaveLength(1);
 });
 
 test("sending other feedback makes a second, separate report", async ({ page }) => {
