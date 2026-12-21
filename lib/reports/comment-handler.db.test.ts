@@ -187,4 +187,25 @@ describe("commenting through the route (real Postgres)", () => {
     expect(await response.json()).toMatchObject({ error: { code: "not_found" } });
     expect((await stored(reference))?.comment).toBeNull();
   });
+
+  it("asks for the report's reassessment to be started once, when the comment is first saved", async () => {
+    const saved: { id: string; evidenceVersion: number }[] = [];
+    const POST = createCommentHandler({
+      ...deps,
+      onCommentSaved: (report) => saved.push({ id: report.id, evidenceVersion: report.evidenceVersion }),
+    });
+    const { conversationId, reference } = await ratedFromPrompt();
+    const comment = { reference, conversationId, comment: "It missed two files.", basis: "own" };
+
+    expect((await POST(post("/api/reports/comment", comment))).status).toBe(201);
+    // A repeat, a refused second comment and a stranger's attempt start nothing.
+    expect((await POST(post("/api/reports/comment", comment))).status).toBe(200);
+    expect((await POST(post("/api/reports/comment", { ...comment, comment: "Other." }))).status).toBe(409);
+    expect(
+      (await POST(post("/api/reports/comment", { ...comment, conversationId: randomUUID() }))).status,
+    ).toBe(404);
+
+    const report = await stored(reference);
+    expect(saved).toEqual([{ id: report?.id, evidenceVersion: 2 }]);
+  });
 });

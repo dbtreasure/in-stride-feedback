@@ -208,11 +208,11 @@ export async function removeReportTag(
  * dropped.
  */
 export async function storeTagProposals(
-  db: Db,
+  db: Db | Tx,
   input: {
     reportId: string;
     jobId: string;
-    /** The evidence version the run read, when the job carried one. */
+    /** The evidence version the run read. */
     evidenceVersion: number | null;
     proposals: { tagId: string; reason: string }[];
   },

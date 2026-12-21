@@ -4,3 +4,10 @@
  * job does not load the code that does the work.
  */
 export const PROPOSE_TAGS_JOB = "propose_tags";
+
+/**
+ * The kinds that assess a report from its evidence. Each is written again
+ * when the evidence changes (lib/assessment/evidence.ts). A kind that must
+ * run once per report, such as a receipt, does not belong here.
+ */
+export const ASSESSMENT_JOB_KINDS: readonly string[] = [PROPOSE_TAGS_JOB];

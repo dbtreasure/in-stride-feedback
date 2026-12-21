@@ -33,6 +33,9 @@ _Avoid_: Confirmation email, notification
 A classification of what a **report** is about. A tag suggested by AI is a proposal until a staff member approves it.  
 _Avoid_: Label (reserved for development tickets)
 
+**Evidence version**  
+A count kept on a **report** that increases whenever the attorney adds to it, such as a late comment. An AI result is kept only if it was computed from the current version.
+
 **Work item**  
 What a product owner decides on: a **feedback group**, or a **report** that stands alone.
 

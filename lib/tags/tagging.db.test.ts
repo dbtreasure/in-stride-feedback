@@ -269,9 +269,10 @@ describe("tag proposals (real Postgres, seeded tag list)", () => {
     ]);
   });
 
-  it("records on each proposal the evidence version its job carried", async () => {
+  it("records on each proposal the evidence version its job read", async () => {
     const report = await newReport();
-    await handle.db.update(jobs).set({ payload: { evidenceVersion: 2 } }).where(eq(jobs.reportId, report.id));
+    // A comment moves the report's evidence to version 2 before the job runs.
+    await setComment(handle.db, { reference: report.reference, comment: "Slow.", source: "written" });
     fakeTaggerControl.setScript([{ tags: [{ tagId: "praise" }] }]);
     await useInbox(report, start);
 
