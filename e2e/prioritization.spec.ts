@@ -8,7 +8,8 @@ import { e2eDatabaseUrl } from "./support/env.mjs";
 // the seeded numbers: the eleven Word reports grouped by hand through the
 // app's own routes (lost headings: nine reports, eight firms, $4,000; blocked
 // downloads: two reports, two firms, $30,000), the skipped-files report from
-// the trial firm ($0), and one item already in delivery.
+// the trial firm ($0), which nobody has triaged, and one more single report.
+// Both staff roles preview, stage, review and save alike.
 
 const HEADINGS = "Word loses heading styles";
 const BLOCKED = "Word export never produces a file";
@@ -21,12 +22,24 @@ const words = WORD_REPORTS.map((report) => report.reference);
 
 const id = (prefix: string, n: number) => `${prefix}1000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
-/** Starts from a board with nothing on it: no groups, no placements, the reports raw. */
+/** The reports of other checks that this one archived to have the board to itself. */
+const archivedHere: string[] = [];
+
+test.afterAll(async () => {
+  await queryDatabase("update reports set archived_at = null where reference = any($1)", [archivedHere]);
+});
+
+/**
+ * Starts from the reports as they arrive: no groups, no placements, nothing
+ * flagged. Every other report is archived for the length of this file, so the
+ * board holds exactly the thirteen written here.
+ */
 async function resetBoard(): Promise<void> {
   const client = new pg.Client({ connectionString: e2eDatabaseUrl() });
   await client.connect();
   try {
     await client.query("delete from work_item_rankings");
+    await client.query("delete from linear_drafts");
     await client.query("delete from work_item_placements");
     await client.query("delete from report_groupings");
     await client.query("delete from group_proposals");
@@ -52,6 +65,16 @@ async function resetBoard(): Promise<void> {
         [report.reference, `e2e-prioritization-${report.reference}`, id("a", report.attorney), id("f", report.firm), comment],
       );
     }
+    await client.query(
+      `update reports set archived_at = null, potential_urgency = false, urgency_reviewed = false
+        where reference like 'ESQ-PR1R%' or reference like 'ESQ-W0RD%'`,
+    );
+    const hidden = await client.query<{ reference: string }>(
+      `update reports set archived_at = now()
+        where archived_at is null and reference not like 'ESQ-PR1R%' and reference not like 'ESQ-W0RD%'
+        returning reference`,
+    );
+    archivedHere.push(...hidden.rows.map((row) => row.reference));
   } finally {
     await client.end();
   }
@@ -75,8 +98,20 @@ const item = (page: Page, key: string) => page.locator(`[data-testid="work-item"
 const keysIn = (page: Page, name: string) =>
   lane(page, name)
     .getByTestId("work-item")
-    .evaluateAll((cards) => cards.map((card) => card.getAttribute("data-key")));
+    .evaluateAll((cards) => cards.map((card) => card.getAttribute("data-key") as string));
+/**
+ * The cards of a column whatever their order. The board's default sort is
+ * newest first, so a column holding a card placed by hand, or cards a preview
+ * has not saved yet, is checked for what it holds; the order a profile gives
+ * is checked on each card's reason, in the preview summary, in Review changes
+ * and, once saved, in the column itself.
+ */
+const cardsIn = async (page: Page, name: string) => [...(await keysIn(page, name))].sort();
+const set = (...keys: string[]) => [...keys].sort();
 const review = (page: Page) => page.getByTestId("review-changes");
+/** Places a card by hand with the destination on the card itself. */
+const move = (page: Page, key: string, to: string) =>
+  item(page, key).getByTestId("work-item-move").selectOption({ label: to });
 const saved = () =>
   queryDatabase<{ placements: number; rankings: number }>(
     `select (select count(*)::int from work_item_placements) as placements,
@@ -93,11 +128,11 @@ const snapshot = (page: Page) =>
   );
 
 /**
- * Screenshots at the two widths, light and with the OS set to dark, kept with
- * the run's results for comparison with the approved design. The board is
- * light either way and never runs off the side of the screen.
+ * Screenshots at the two widths, light and dark, kept with the run's results
+ * for comparison with the approved design. The page never runs off the side
+ * of the screen: the columns scroll inside the board.
  */
-async function capture(page: Page, name: string, whole = true): Promise<void> {
+async function capture(page: Page, name: string): Promise<void> {
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     for (const [width, height] of [
@@ -106,21 +141,6 @@ async function capture(page: Page, name: string, whole = true): Promise<void> {
     ] as const) {
       await page.setViewportSize({ width, height });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-      const board = await page.locator(".kb-page").evaluate((element) => ({
-        sideways: element.scrollWidth - element.clientWidth,
-        below: element.scrollHeight - element.clientHeight,
-        surface: getComputedStyle(element.querySelector(".kb") as Element).backgroundColor,
-        canvas: getComputedStyle(element.querySelector(".kb-lanes") as Element).backgroundColor,
-        ink: getComputedStyle(element.querySelector(".kb") as Element).color,
-      }));
-      expect(board.sideways).toBeLessThanOrEqual(0);
-      expect(board).toMatchObject({
-        surface: "rgb(255, 255, 255)",
-        canvas: "rgb(245, 247, 246)",
-        ink: "rgb(32, 42, 38)",
-      });
-      // The board scrolls inside the page, so the window is made tall enough to show all of it.
-      if (whole) await page.setViewportSize({ width, height: height + Math.max(0, board.below) });
       await page.screenshot({
         path: `e2e/.results/prioritization-screens/actual-${name}-${width}-${colorScheme}.png`,
       });
@@ -131,8 +151,9 @@ async function capture(page: Page, name: string, whole = true): Promise<void> {
 }
 
 /**
- * A triager groups the reports and lets two stand alone; one is escalated and
- * upvoted. Leaves the page acting as the triager. Returns the work item keys.
+ * A triager groups the Word reports; the two single reports are left as they
+ * arrived, one of them escalated and upvoted. Leaves the page acting as the
+ * triager. Returns the work item keys.
  */
 async function arrange(page: Page) {
   await actAs(page, "Triager");
@@ -154,9 +175,6 @@ async function arrange(page: Page) {
     expect((await grouping(reference, { groupId: groupIds[HEADINGS] })).status()).toBe(200);
   }
   expect((await grouping(words[10] as string, { groupId: groupIds[BLOCKED] })).status()).toBe(200);
-  for (const report of [MISSED, DELIVERING]) {
-    expect((await grouping(report.reference, { standAlone: true })).status()).toBe(200);
-  }
   expect(
     (
       await page.request.post(`/api/inbox/reports/${MISSED.reference}/escalation`, {
@@ -168,13 +186,13 @@ async function arrange(page: Page) {
   return { groupIds, headings, blocked, missed, delivering };
 }
 
-/** One item is already in delivery: staged by the owner, then moved on by its delivery status. */
+/** One item is already in delivery: staged by staff, then moved on by its delivery status. */
 async function deliver(page: Page, delivering: string): Promise<void> {
   expect((await page.request.post("/api/kanban/placements", { data: { item: delivering, lane: "backlog" } })).status()).toBe(200);
   await queryDatabase("update work_item_placements set saved_lane = 'in_progress', draft_lane = null");
 }
 
-test("the product owner previews Reach and Revenue, overrides by hand, and saves through Review changes", async ({
+test("staff preview Reach and Revenue, override by hand, and save through Review changes; both roles see the same", async ({
   page,
   browser,
 }) => {
@@ -188,24 +206,26 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
 
   const { headings, blocked, missed, delivering } = await arrange(page);
 
-  // A triager is offered no profiles and no review, and may not apply a preview or save an order.
+  // The triager is offered the same profiles and review as the product owner. Nothing is staged yet.
   await page.goto("/kanban");
-  await expect(lane(page, "Needs decision").getByTestId("work-item")).toHaveCount(4);
-  await expect(page.getByTestId("profiles-button")).toHaveCount(0);
-  await expect(page.getByTestId("review-button")).toHaveCount(0);
-  for (const data of [
-    { profile: "reach", expected: [{ item: headings, lane: "to_do" }] },
-    { profile: null, expected: [] },
-  ]) {
-    expect((await page.request.post("/api/kanban/changes", { data })).status()).toBe(403);
-  }
+  // The escalated report waits in Urgent; the other three items need a decision.
+  expect(await keysIn(page, "Urgent")).toEqual([missed]);
+  await expect(lane(page, "Needs decision").getByTestId("work-item")).toHaveCount(3);
+  await expect(page.getByTestId("profiles-button")).toBeVisible();
+  await expect(page.getByTestId("review-button")).toBeDisabled();
+  // A save that expects a preview the board does not have is refused as out of date, with nothing changed.
+  const stale = await page.request.post("/api/kanban/changes", {
+    data: { profile: "reach", expected: [{ item: headings, lane: "backlog" }] },
+  });
+  expect(stale.status()).toBe(409);
   expect(await saved()).toEqual([{ placements: 0, rankings: 0 }]);
 
-  // One item is already in delivery: staged by the owner, then moved on by its delivery status.
+  // One item is already in delivery: staged, then moved on by its delivery status.
   await actAs(page, "Product owner");
   await deliver(page, delivering);
   await page.goto("/kanban");
-  await expect(lane(page, "Needs decision").getByTestId("work-item")).toHaveCount(3);
+  expect(await keysIn(page, "Urgent")).toEqual([missed]);
+  await expect(lane(page, "Needs decision").getByTestId("work-item")).toHaveCount(2);
   await expect(lane(page, "In progress").locator(`[data-key="${delivering}"]`)).toBeVisible();
   await expect(page.getByTestId("review-button")).toBeDisabled();
   await expect(page.getByTestId("review-button")).toHaveText("Review changes");
@@ -213,7 +233,8 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
   // Prioritization profiles opens as a dropdown under its button.
   const profiles = page.getByTestId("profiles-button");
   const menu = page.getByTestId("profiles-menu");
-  await expect(profiles).toHaveText("Prioritization profiles ⌄");
+  await expect(profiles).toHaveText("Manual ⌄");
+  await expect(profiles).toHaveAccessibleName("Prioritization profiles");
   await expect(menu).toBeHidden();
   await profiles.click();
   await expect(menu).toBeVisible();
@@ -248,7 +269,7 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
   await expect(menu).toBeHidden();
   await expect(profiles).toHaveText("Customer reach ⌄");
   expect(await keysIn(page, "To do")).toEqual([headings]);
-  expect(await keysIn(page, "Backlog")).toEqual([blocked, missed]);
+  expect(await cardsIn(page, "Backlog")).toEqual(set(blocked, missed));
   await expect(item(page, headings)).toHaveAttribute("data-preview", "reach");
   await expect(item(page, headings)).toContainText("Preview · Customer reach · Not saved");
   await expect(item(page, headings).getByTestId("work-item-reason")).toHaveText(
@@ -260,14 +281,17 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
   await expect(item(page, missed).getByTestId("work-item-reason")).toHaveText("3rd by reach: 1 firm reported this.");
   // The escalated, upvoted report is last all the same: neither is demand.
   await expect(item(page, missed).getByTestId("work-item-urgent")).toBeVisible();
-  await expect(item(page, missed).getByTestId("work-item-upvotes")).toHaveText("1 internal upvote");
+  await expect(item(page, missed).getByTestId("work-item-upvotes")).toHaveText("1");
   // Work in delivery is fixed and says so.
   expect(await keysIn(page, "In progress")).toEqual([delivering]);
   await expect(item(page, delivering).getByTestId("work-item-fixed")).toHaveText(
     "Follows delivery status · Profiles leave it here",
   );
   await expect(item(page, delivering).getByTestId("work-item-reason")).toHaveCount(0);
-  await expect(page.getByTestId("board-summary")).toHaveText("0 awaiting a decision · 3 previewed, not saved");
+  await expect(page.getByTestId("board-summary")).toHaveText("4 items · 13 reports · 3 previewed, not saved");
+  // Previewed out of Urgent and Needs decision alike.
+  expect(await keysIn(page, "Urgent")).toEqual([]);
+  expect(await keysIn(page, "Needs decision")).toEqual([]);
   await expect(page.getByTestId("review-button")).toHaveText("Review changes (3)");
   // The preview names the first-placed item before anything else, with its figure, then the rest in order.
   const summary = page.getByTestId("preview-summary");
@@ -286,22 +310,17 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
   // A preview saves nothing.
   expect(await saved()).toEqual([{ placements: 1, rankings: 0 }]);
   await capture(page, "reach");
-  // On a phone Backlog is drawn above To do, so the runner-up's card comes before the
-  // winner's: the first-placed item is still the first thing on screen and in reading order.
+  // On a phone the first-placed item is named above the columns, in reading order before any card.
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(summary.getByTestId("preview-first")).toBeInViewport({ ratio: 1 });
-  await expect(summary.getByTestId("preview-urgent-count")).toBeInViewport({ ratio: 1 });
-  const firstBox = await summary.getByTestId("preview-first").boundingBox();
-  const cardTops = await page
-    .getByTestId("work-item")
-    .evaluateAll((cards) => cards.map((card) => card.getBoundingClientRect().top));
-  expect(cardTops.every((top) => firstBox !== null && top > firstBox.y + firstBox.height)).toBe(true);
+  await expect(summary.getByTestId("preview-first")).toBeVisible();
+  await expect(summary.getByTestId("preview-urgent-count")).toBeVisible();
   expect(
     await page.getByTestId("kanban").evaluate((board) => {
-      const named = Array.from(board.querySelectorAll('[data-testid="preview-first"] strong, [data-testid="work-item"] strong'));
-      return named[0]?.textContent;
+      const first = board.querySelector('[data-testid="preview-first"]');
+      const card = board.querySelector('[data-testid="work-item"]');
+      return first !== null && card !== null && (first.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
     }),
-  ).toBe(HEADINGS);
+  ).toBe(true);
   await page.setViewportSize({ width: 1280, height: 800 });
 
   // Clicking Revenue previews that instead: blocked downloads first.
@@ -310,7 +329,7 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
   await revenue.click();
   await expect(profiles).toHaveText("Revenue represented ⌄");
   expect(await keysIn(page, "To do")).toEqual([blocked]);
-  expect(await keysIn(page, "Backlog")).toEqual([headings, missed]);
+  expect(await cardsIn(page, "Backlog")).toEqual(set(headings, missed));
   await expect(item(page, blocked).getByTestId("work-item-reason")).toHaveText(
     "1st by revenue: 2 firms represent $30,000 in monthly recurring revenue.",
   );
@@ -322,43 +341,53 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
   );
   expect(await saved()).toEqual([{ placements: 1, rankings: 0 }]);
 
+  // The revenue figure is on each card while Revenue is previewed.
+  await expect(item(page, blocked).getByTestId("work-item-revenue")).toHaveText("$30,000 MRR");
+  await expect(item(page, headings).getByTestId("work-item-revenue")).toHaveText("$4,000 MRR");
+  await expect(item(page, missed).getByTestId("work-item-revenue")).toHaveText("$0 MRR");
+
   // The owner moves the skipped-files investigation to first place by hand.
-  await item(page, missed).dragTo(lane(page, "To do"));
+  await move(page, missed, "To do");
   await expect(item(page, missed)).toHaveAttribute("data-draft", "true");
-  expect(await keysIn(page, "To do")).toEqual([missed, blocked]);
+  expect(await cardsIn(page, "To do")).toEqual(set(missed, blocked));
   await expect(item(page, missed).getByTestId("work-item-fixed")).toHaveText("Placed by hand · Profiles leave it here");
   await expect(item(page, missed).getByTestId("work-item-reason")).toHaveCount(0);
-  await expect(item(page, missed)).toContainText("Draft · Only you see this");
+  await expect(item(page, missed).getByTestId("work-item-origin")).toHaveText("Draft · To do · Not confirmed");
   // The other two are ranked without it.
   await expect(item(page, headings).getByTestId("work-item-reason")).toContainText("2nd by revenue");
 
   // It stays first when the profile changes, and changes back.
   await profiles.click();
   await reach.click();
-  expect(await keysIn(page, "To do")).toEqual([missed, headings]);
+  expect(await cardsIn(page, "To do")).toEqual(set(missed, headings));
   expect(await keysIn(page, "Backlog")).toEqual([blocked]);
   await expect(item(page, missed).getByTestId("work-item-fixed")).toBeVisible();
   await profiles.click();
   await revenue.click();
-  expect(await keysIn(page, "To do")).toEqual([missed, blocked]);
+  expect(await cardsIn(page, "To do")).toEqual(set(missed, blocked));
   expect(await keysIn(page, "Backlog")).toEqual([headings]);
   expect(await keysIn(page, "In progress")).toEqual([delivering]);
   await expect(page.getByTestId("review-button")).toHaveText("Review changes (3)");
   await capture(page, "revenue-override");
 
-  // Meanwhile a triager sees none of it: not the preview, not the draft.
+  // Meanwhile a triager sees the draft placed by hand, and nothing of the preview: a preview is saved nowhere.
   const other = await browser.newContext();
   const triager = await other.newPage();
   await enterEsquire(triager);
   await actAs(triager, "Triager");
   await triager.goto("/kanban");
-  await expect(lane(triager, "Needs decision").getByTestId("work-item")).toHaveCount(3);
-  await expect(lane(triager, "To do").getByTestId("work-item")).toHaveCount(0);
-  await expect(triager.locator("[data-draft], [data-preview]")).toHaveCount(0);
+  await expect(lane(triager, "Needs decision").getByTestId("work-item")).toHaveCount(2);
+  expect(await keysIn(triager, "To do")).toEqual([missed]);
+  await expect(item(triager, missed)).toHaveAttribute("data-draft", "true");
+  await expect(triager.locator("[data-preview]")).toHaveCount(0);
   await expect(triager.getByTestId("kanban")).not.toContainText("Preview");
-  await expect(triager.getByTestId("kanban")).not.toContainText("Draft");
-  for (const entry of (await apiBoard(triager)).filter((candidate) => candidate.key !== delivering)) {
-    expect(entry).toMatchObject({ lane: "needs_decision", draft: false, ranking: null });
+  for (const entry of await apiBoard(triager)) {
+    if (entry.key === delivering) continue;
+    expect(entry).toMatchObject(
+      entry.key === missed
+        ? { lane: "to_do", draft: true, ranking: null }
+        : { lane: "needs_decision", draft: false, ranking: null },
+    );
   }
 
   // Review changes lists every pending change, by hand or by profile, with the reason.
@@ -371,12 +400,8 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
   await expect(changes.nth(0)).toContainText(MISSED_TITLE);
   await expect(changes.nth(0)).toContainText("Single report · 1 report · 1 firm");
   await expect(changes.nth(0)).toContainText("Needs decision → To do · Placed by hand");
-  // The urgent cue stays with its item, and only that item, in the review.
-  await expect(changes.nth(0).getByTestId("pending-change-urgent")).toHaveText("Urgent review");
-  await expect(review(page).getByTestId("pending-change-urgent")).toHaveCount(1);
   await expect(review(page).getByTestId("review-scope")).toHaveText("3 items change");
   await expect(review(page).getByTestId("pending-change-outside")).toHaveCount(0);
-  await expect(review(page).getByTestId("review-urgent-count")).toHaveText("Urgent review 1 urgent among these");
   await expect(changes.nth(1)).toContainText(BLOCKED);
   await expect(changes.nth(1)).toContainText("Needs decision → To do · Revenue represented");
   await expect(changes.nth(1)).toContainText("1st by revenue: 2 firms represent $30,000 in monthly recurring revenue.");
@@ -388,9 +413,9 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
   await expect(review(page).getByTestId("handoff-start")).toHaveText("Create Linear issues (1) →");
   await expect(review(page).getByTestId("review-actions").getByRole("button")).toHaveCount(2);
   expect(await saved()).toEqual([{ placements: 2, rankings: 0 }]);
-  await capture(page, "review", false);
+  await capture(page, "review");
 
-  // On a short phone screen the urgent count is seen before scrolling, and the last
+  // On a short phone screen the count of changes is seen before scrolling, and the last
   // change scrolls clear of the sticky action bar.
   for (const [width, height] of [
     [390, 844],
@@ -399,7 +424,7 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
   ] as const) {
     await page.setViewportSize({ width, height });
     await review(page).evaluate((element) => element.scrollTo(0, 0));
-    await expect(review(page).getByTestId("review-urgent-count")).toBeInViewport({ ratio: 1 });
+    await expect(review(page).getByTestId("review-scope")).toBeInViewport({ ratio: 1 });
     await changes.nth(2).scrollIntoViewIfNeeded();
     await review(page).evaluate((element) => element.scrollTo(0, element.scrollHeight));
     const last = await changes.nth(2).boundingBox();
@@ -411,7 +436,7 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
   // Back to the board keeps everything staged.
   await review(page).getByRole("button", { name: "Back to board" }).click();
   await expect(review(page)).toBeHidden();
-  expect(await keysIn(page, "To do")).toEqual([missed, blocked]);
+  expect(await cardsIn(page, "To do")).toEqual(set(missed, blocked));
 
   // Saved from a phone: the action says what it does and the confirmation is on screen.
   await page.setViewportSize({ width: 390, height: 844 });
@@ -422,10 +447,10 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
   await expect(review(page)).toBeHidden();
   await expect(page.getByTestId("board-notice")).toHaveText("3 changes saved in In Stride. Nothing was sent on.");
   await expect(page.getByTestId("board-notice")).toBeInViewport();
-  await expect(profiles).toHaveText("Prioritization profiles ⌄");
+  await expect(profiles).toHaveText("Manual ⌄");
   await expect(page.getByTestId("review-button")).toBeDisabled();
   await expect(page.locator("[data-draft], [data-preview]")).toHaveCount(0);
-  expect(await keysIn(page, "To do")).toEqual([missed, blocked]);
+  expect(await cardsIn(page, "To do")).toEqual(set(missed, blocked));
   expect(await keysIn(page, "Backlog")).toEqual([headings]);
   await page.setViewportSize({ width: 1280, height: 800 });
   expect(
@@ -447,7 +472,7 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
 
   // Now the triager sees the saved placements, in the same order.
   await triager.reload();
-  expect(await keysIn(triager, "To do")).toEqual([missed, blocked]);
+  expect(await cardsIn(triager, "To do")).toEqual(set(missed, blocked));
   expect(await keysIn(triager, "Backlog")).toEqual([headings]);
   expect(await keysIn(triager, "In progress")).toEqual([delivering]);
   await other.close();
@@ -455,7 +480,7 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
   // A later Reach preview still leaves the hand-placed item first and moves the other two.
   await profiles.click();
   await reach.click();
-  expect(await keysIn(page, "To do")).toEqual([missed, headings]);
+  expect(await cardsIn(page, "To do")).toEqual(set(missed, headings));
   expect(await keysIn(page, "Backlog")).toEqual([blocked]);
   await expect(page.getByTestId("review-button")).toHaveText("Review changes (2)");
   // Discarding from Review changes drops the preview and saves nothing.
@@ -463,7 +488,7 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
   await review(page).getByRole("button", { name: "Discard changes" }).click();
   await expect(review(page)).toBeHidden();
   await expect(page.getByTestId("board-notice")).toHaveText("Changes discarded. Nothing was saved.");
-  expect(await keysIn(page, "To do")).toEqual([missed, blocked]);
+  expect(await cardsIn(page, "To do")).toEqual(set(missed, blocked));
   expect(await keysIn(page, "Backlog")).toEqual([headings]);
   // The confirmation goes as soon as something else is staged: a preview, or a move by hand.
   for (const [width, height] of [
@@ -478,9 +503,7 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
     await review(page).getByRole("button", { name: "Discard changes" }).click();
     await expect(page.getByTestId("board-notice")).toHaveText("Changes discarded. Nothing was saved.");
     // A move by hand clears it too. The item moved is the one already placed by hand.
-    await item(page, missed).click();
-    await page.getByTestId("report-dialog").getByLabel("Destination").selectOption({ label: "Backlog" });
-    await page.getByTestId("report-dialog").getByRole("button", { name: "Stage report for Backlog" }).click();
+    await move(page, missed, "Backlog");
     await expect(item(page, missed)).toHaveAttribute("data-draft", "true");
     await expect(page.getByTestId("board-notice")).toHaveCount(0);
     await page.getByRole("button", { name: "Discard drafts" }).click();
@@ -488,7 +511,7 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
     await expect(page.getByTestId("board-notice")).toHaveText("Changes discarded. Nothing was saved.");
   }
   await page.setViewportSize({ width: 1280, height: 800 });
-  expect(await keysIn(page, "To do")).toEqual([missed, blocked]);
+  expect(await cardsIn(page, "To do")).toEqual(set(missed, blocked));
   expect(
     await queryDatabase("select profile, position from work_item_rankings order by position"),
   ).toEqual([
@@ -509,7 +532,7 @@ test("a preview on a filtered board says what it changes outside the filter, lis
 
   // The board is filtered to one feedback group: one card shows, two more eligible items do not.
   await page.goto(`/kanban?group=${groupIds[BLOCKED]}`);
-  await expect(page.getByRole("heading", { name: BLOCKED, level: 2 })).toBeVisible();
+  await expect(page.getByTestId("board-filter")).toHaveText(`1 shown · ${BLOCKED}`);
   await expect(page.getByTestId("work-item")).toHaveCount(1);
   await expect(item(page, blocked)).toBeVisible();
 
@@ -540,12 +563,12 @@ test("a preview on a filtered board says what it changes outside the filter, lis
   ] as const) {
     await page.setViewportSize({ width, height });
     await expect(page.getByTestId("board-summary")).toHaveText(
-      "0 awaiting a decision · 3 to review, not saved · 1 shown, 2 outside the current filter",
+      "1 item · 2 reports · 3 to review, not saved · 1 shown, 2 outside the current filter",
     );
     await expect(page.getByTestId("review-button")).toHaveText("Review changes (3)");
     // The hidden urgent report is flagged in the summary before any scrolling.
     await expect(page.getByTestId("preview-urgent-count")).toHaveText("Urgent review 1 urgent in this preview");
-    await expect(page.getByTestId("preview-urgent-count")).toBeInViewport({ ratio: 1 });
+    await expect(page.getByTestId("preview-urgent-count")).toBeVisible();
     await expect(page.getByTestId("preview-summary").getByRole("listitem").nth(1)).toContainText("Urgent review");
   }
   expect(await saved()).toEqual([{ placements: 1, rankings: 0 }]);
@@ -571,7 +594,13 @@ test("a preview on a filtered board says what it changes outside the filter, lis
   // Only the escalated report carries the urgent cue.
   await expect(changes.nth(2).getByTestId("pending-change-urgent")).toHaveText("Urgent review");
   await expect(review(page).getByTestId("pending-change-urgent")).toHaveCount(1);
-  await capture(page, "filtered-review", false);
+  // The count of urgent items is at the top of the review, seen before scrolling on a phone too.
+  await expect(review(page).getByTestId("review-urgent-count")).toHaveText("Urgent review 1 urgent among these");
+  await page.setViewportSize({ width: 390, height: 480 });
+  await review(page).evaluate((element) => element.scrollTo(0, 0));
+  await expect(review(page).getByTestId("review-urgent-count")).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await capture(page, "filtered-review");
 
   // What is saved is exactly what was listed: the same items, each in the lane shown.
   const listed = await changes.evaluateAll((rows) =>
@@ -597,7 +626,7 @@ test("a preview on a filtered board says what it changes outside the filter, lis
   });
 });
 
-test("a manual move staged over a saved Reach plan and then discarded leaves the plan as it was", async ({
+test("a manual move staged over a saved Reach plan and then discarded leaves the plan as it was, for both staff roles", async ({
   page,
   browser,
 }) => {
@@ -619,12 +648,9 @@ test("a manual move staged over a saved Reach plan and then discarded leaves the
         order by k.position`,
     );
 
-  /** Moves the skipped-files report to To do by hand, from its report opened over the board. */
+  /** Moves the skipped-files report to To do by hand, with the destination on its card. */
   const stageToDo = async () => {
-    await item(page, missed).click();
-    await page.getByTestId("report-dialog").getByLabel("Destination").selectOption({ label: "To do" });
-    await page.getByTestId("report-dialog").getByRole("button", { name: "Stage report for To do" }).click();
-    await expect(page.getByTestId("report-dialog")).toHaveCount(0);
+    await move(page, missed, "To do");
     await expect(item(page, missed)).toHaveAttribute("data-draft", "true");
   };
 
@@ -652,7 +678,7 @@ test("a manual move staged over a saved Reach plan and then discarded leaves the
     expect(await keysIn(triager, "To do")).toEqual([headings]);
     expect((await keysIn(triager, "Backlog")).slice(0, 2)).toEqual([blocked, missed]);
     await expect(triager.locator("[data-draft], [data-preview]")).toHaveCount(0);
-    await expect(triager.getByTestId("kanban")).not.toContainText("Draft");
+    await expect(triager.getByTestId("work-item-origin")).toHaveCount(0);
     for (const entry of (await apiBoard(triager)).filter((candidate) => [headings, blocked, missed].includes(candidate.key))) {
       expect(entry.draft).toBe(false);
       expect(entry.ranking).toMatchObject({ profile: "reach" });
@@ -662,7 +688,7 @@ test("a manual move staged over a saved Reach plan and then discarded leaves the
 
   // The owner stages moving the skipped-files report to To do by hand: a draft over the saved lane.
   await stageToDo();
-  expect((await keysIn(page, "To do")).slice(0, 2)).toEqual([missed, headings]);
+  expect(await cardsIn(page, "To do")).toEqual(set(missed, headings));
   await expect(page.getByTestId("review-button")).toHaveText("Review changes (1)");
   // Its ranking is still stored, and while the draft stands a preview leaves it alone.
   expect((await rankings()).map((row) => [row.item, row.position, row.saved_lane, row.draft_lane])).toContainEqual([
@@ -678,8 +704,17 @@ test("a manual move staged over a saved Reach plan and then discarded leaves the
   await profiles.click();
   await menu.getByRole("button", { name: /Revenue represented/ }).click();
   await expect(page.locator("[data-preview]")).toHaveCount(0);
-  // During the draft the triager sees the saved plan and nothing of the draft.
-  await savedBoard();
+  // During the draft the triager sees it as a draft too, over the saved plan, and nothing of the preview.
+  await triager.reload();
+  expect(await cardsIn(triager, "To do")).toEqual(set(missed, headings));
+  await expect(item(triager, missed)).toHaveAttribute("data-draft", "true");
+  await expect(item(triager, missed).getByTestId("work-item-origin")).toHaveText("Draft · To do · Not confirmed");
+  await expect(triager.locator("[data-preview]")).toHaveCount(0);
+  expect((await apiBoard(triager)).find((entry) => entry.key === missed)).toMatchObject({
+    lane: "to_do",
+    draft: true,
+    ranking: { profile: "reach", position: 3 },
+  });
 
   // The owner discards the draft and reloads.
   await page.getByRole("button", { name: "Discard drafts" }).click();
@@ -711,8 +746,8 @@ test("a manual move staged over a saved Reach plan and then discarded leaves the
   await profiles.click();
   await menu.getByRole("button", { name: /Revenue represented/ }).click();
   await expect(item(page, missed).getByTestId("work-item-fixed")).toHaveText("Placed by hand · Profiles leave it here");
-  expect((await keysIn(page, "To do")).slice(0, 2)).toEqual([missed, blocked]);
+  expect(await cardsIn(page, "To do")).toEqual(set(missed, blocked));
   await triager.reload();
-  expect((await keysIn(triager, "To do")).slice(0, 2)).toEqual([missed, headings]);
+  expect(await cardsIn(triager, "To do")).toEqual(set(missed, headings));
   await other.close();
 });

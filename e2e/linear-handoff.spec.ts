@@ -5,10 +5,10 @@ import { actAs, enterEsquire, fakeLinearState, queryDatabase, scriptLinear } fro
 import { e2eDatabaseUrl } from "./support/env.mjs";
 
 // The Linear handoff, run against the actual app with the fake Linear: no
-// call leaves this machine. The product owner selects staged work items,
-// edits a draft, confirms, meets a forced failure, retries, and ends with
-// exactly one issue per work item; the identifiers are direct links in the
-// confirmation, on the board and in the report. The data is disposable.
+// call leaves this machine. A staff member of either role selects staged work
+// items, edits a draft, confirms, meets a forced failure, retries, and ends
+// with exactly one issue per work item; the identifiers are direct links in
+// the confirmation and on the board. The data is disposable.
 
 const HEADINGS = "Word loses heading styles";
 const BLOCKED = "Word export never produces a file";
@@ -20,7 +20,18 @@ const words = WORD_REPORTS.map((report) => report.reference);
 
 const id = (prefix: string, n: number) => `${prefix}1000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
-/** Starts from a board with nothing on it and a Linear that holds nothing. */
+/** The reports of other checks that this one archived to have the board to itself. */
+const archivedHere: string[] = [];
+
+test.afterAll(async () => {
+  await queryDatabase("update reports set archived_at = null where reference = any($1)", [archivedHere]);
+});
+
+/**
+ * Starts from the reports as they arrive, each a card of its own, and a
+ * Linear that holds nothing. Every other report is archived for the length of
+ * this file, so the board holds exactly the twelve written here.
+ */
 async function resetBoard(): Promise<void> {
   const client = new pg.Client({ connectionString: e2eDatabaseUrl() });
   await client.connect();
@@ -45,6 +56,16 @@ async function resetBoard(): Promise<void> {
        on conflict do nothing`,
       [MISSED.reference, `e2e-linear-${MISSED.reference}`, id("a", MISSED.attorney), id("f", MISSED.firm), MISSED_COMMENT],
     );
+    await client.query(
+      `update reports set archived_at = null, potential_urgency = false, urgency_reviewed = false
+        where reference like 'ESQ-HAND%' or reference like 'ESQ-W0RD%'`,
+    );
+    const hidden = await client.query<{ reference: string }>(
+      `update reports set archived_at = now()
+        where archived_at is null and reference not like 'ESQ-HAND%' and reference not like 'ESQ-W0RD%'
+        returning reference`,
+    );
+    archivedHere.push(...hidden.rows.map((row) => row.reference));
   } finally {
     await client.end();
   }
@@ -54,16 +75,18 @@ const lane = (page: Page, name: string) => page.getByRole("region", { name, exac
 const item = (page: Page, key: string) => page.locator(`[data-testid="work-item"][data-key="${key}"]`);
 const selection = (page: Page) => page.getByTestId("handoff-dialog");
 const drafts = (page: Page) => page.getByTestId("handoff-drafts");
-const report = (page: Page) => page.getByTestId("report-dialog");
+/** Places a card by hand with the destination on the card itself. */
+const move = (page: Page, key: string, to: string) =>
+  item(page, key).getByTestId("work-item-move").selectOption({ label: to });
 const draftRows = () =>
   queryDatabase<{ status: string; title: string; attempts: number }>(
     "select status, title, attempts from linear_drafts order by created_at, title",
   );
 
 /**
- * The screen as it stands, at the two widths, light and with the OS set to
- * dark, kept with the run's results for comparison with the approved design.
- * The page is light either way and never runs off the side of the screen.
+ * The screen as it stands, at the two widths, light and dark, kept with the
+ * run's results for comparison with the approved design. Neither the page nor
+ * an open dialog runs off the side of the screen.
  */
 async function capture(page: Page, name: string): Promise<void> {
   for (const colorScheme of ["light", "dark"] as const) {
@@ -76,12 +99,7 @@ async function capture(page: Page, name: string): Promise<void> {
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       const open = page.locator("dialog[open]");
       if ((await open.count()) > 0) {
-        const colours = await open.first().evaluate((element) => ({
-          surface: getComputedStyle(element).backgroundColor,
-          ink: getComputedStyle(element).color,
-          sideways: element.scrollWidth - element.clientWidth,
-        }));
-        expect(colours).toEqual({ surface: "rgb(255, 255, 255)", ink: "rgb(32, 42, 38)", sideways: 0 });
+        expect(await open.first().evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
       }
       await page.screenshot({ path: `e2e/.results/linear-screens/actual-${name}-${width}-${colorScheme}.png` });
     }
@@ -90,7 +108,7 @@ async function capture(page: Page, name: string): Promise<void> {
   await page.setViewportSize({ width: 1280, height: 800 });
 }
 
-test("the product owner hands staged work items to Linear: select, edit, confirm, a forced failure, a retry, one issue each", async ({
+test("staff hand staged work items to Linear: select, edit, confirm, a forced failure, a retry, one issue each", async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -98,7 +116,7 @@ test("the product owner hands staged work items to Linear: select, edit, confirm
   await enterEsquire(page);
   await scriptLinear(page, { reset: true });
 
-  // A triager groups the reports, lets one stand alone, and leaves internal material on it.
+  // A triager groups the Word reports and leaves internal material on one of them and on the single report.
   await actAs(page, "Triager");
   const grouping = (reference: string, data: object) =>
     page.request.post(`/api/inbox/reports/${reference}/grouping`, { data });
@@ -114,7 +132,6 @@ test("the product owner hands staged work items to Linear: select, edit, confirm
     expect((await grouping(reference, { groupId: groupIds[HEADINGS] })).status()).toBe(200);
   }
   expect((await grouping(words[10] as string, { groupId: groupIds[BLOCKED] })).status()).toBe(200);
-  expect((await grouping(MISSED.reference, { standAlone: true })).status()).toBe(200);
   const headings = `group:${groupIds[HEADINGS]}`;
   const blocked = `group:${groupIds[BLOCKED]}`;
   const missed = `report:${MISSED.reference}`;
@@ -128,32 +145,26 @@ test("the product owner hands staged work items to Linear: select, edit, confirm
     expect((await page.request.put(`/api/inbox/reports/${reference}/upvote`)).status()).toBeLessThan(300);
   }
 
-  // Neither a triager nor an attorney can draft, save or create anything.
+  // An attorney can draft, save or create nothing.
   const draftBody = { drafts: [{ id: id("d", 1), title: "x", description: "", priority: 0 }] };
-  for (const persona of ["Triager", "Attorney"] as const) {
-    await actAs(page, persona);
-    expect((await page.request.post("/api/kanban/handoff/drafts", { data: { items: [missed] } })).status()).toBe(403);
-    expect((await page.request.put("/api/kanban/handoff/drafts", { data: draftBody })).status()).toBe(403);
-    expect((await page.request.post("/api/kanban/handoff/confirm", { data: draftBody })).status()).toBe(403);
-  }
-  await actAs(page, "Triager");
-  await page.goto("/kanban");
-  await expect(page.getByTestId("kanban")).toBeVisible();
-  await expect(page.getByTestId("review-button")).toHaveCount(0);
+  await actAs(page, "Attorney");
+  expect((await page.request.post("/api/kanban/handoff/drafts", { data: { items: [missed] } })).status()).toBe(403);
+  expect((await page.request.put("/api/kanban/handoff/drafts", { data: draftBody })).status()).toBe(403);
+  expect((await page.request.post("/api/kanban/handoff/confirm", { data: draftBody })).status()).toBe(403);
+  expect(await draftRows()).toEqual([]);
 
   // The product owner has nothing to review until something is staged.
   await actAs(page, "Product owner");
-  await expect(page).toHaveURL(/\/kanban$/);
+  await page.goto("/kanban");
+  await expect(page.getByTestId("kanban")).toBeVisible();
   await expect(page.getByTestId("review-button")).toBeDisabled();
-  // The first drag waits for the board to be interactive.
-  await expect(async () => {
-    await item(page, headings).dragTo(lane(page, "Not now"));
-    await expect(lane(page, "Not now").locator(`[data-key="${headings}"]`)).toBeVisible({ timeout: 2000 });
-  }).toPass();
+  // Declining saves at once and stages nothing.
+  await move(page, headings, "Declined");
+  await expect(lane(page, "Declined").locator(`[data-key="${headings}"]`)).toBeVisible();
   await expect(page.getByTestId("review-button")).toBeDisabled();
-  await item(page, blocked).dragTo(lane(page, "Backlog"));
+  await move(page, blocked, "Backlog");
   await expect(lane(page, "Backlog").locator(`[data-key="${blocked}"]`)).toHaveAttribute("data-draft", "true");
-  await item(page, missed).dragTo(lane(page, "To do"));
+  await move(page, missed, "To do");
   await expect(lane(page, "To do").locator(`[data-key="${missed}"]`)).toHaveAttribute("data-draft", "true");
 
   // Review changes opens the selection: one line per staged work item, saying what it is.
@@ -284,31 +295,32 @@ test("the product owner hands staged work items to Linear: select, edit, confirm
   await expect(selection(page)).toBeHidden();
 
   // On the board each linked card carries its identifier as a link, in the lane Linear reports.
-  await expect(page.getByTestId("board-summary")).toHaveText("0 awaiting a decision · 1 saved internally · 2 linked");
+  await expect(page.getByTestId("board-summary")).toHaveText("3 items · 12 reports");
   await expect(page.getByTestId("review-button")).toBeDisabled();
-  const missedCard = lane(page, "To do").locator(".kb-issue-wrap", { has: item(page, missed) });
-  const blockedCard = lane(page, "Backlog").locator(".kb-issue-wrap", { has: item(page, blocked) });
+  const missedCard = lane(page, "To do").locator(`[data-key="${missed}"]`);
+  const blockedCard = lane(page, "Backlog").locator(`[data-key="${blocked}"]`);
   await expect(missedCard.getByTestId("linear-mark")).toHaveAttribute("href", missedIssue?.url as string);
   await expect(blockedCard.getByTestId("linear-mark")).toHaveAttribute("href", blockedIssue?.url as string);
-  // The linked card carries the issue's own title, as Linear holds it.
-  await expect(item(page, blocked)).toContainText("Investigate stalled Word exports (retried)");
-  await expect(item(page, blocked)).toContainText("High priority · 2 reports · 2 firms");
-  await expect(item(page, missed)).toContainText("Urgent priority · 1 report · 1 firm");
+  // The linked card keeps its own title and figures; the identifier beside them leads to the issue as Linear holds it.
+  await expect(item(page, blocked).getByTestId("work-item-title")).toHaveText(BLOCKED);
+  await expect(item(page, blocked).getByTestId("work-item-demand")).toHaveText("2 reports · 2 firms");
+  await expect(blockedCard.getByTestId("linear-mark")).toHaveText(`${blockedIssue?.identifier} ↗`);
+  await expect(missedCard.getByTestId("linear-mark")).toHaveText(`${missedIssue?.identifier} ↗`);
   await expect(page.locator("[data-draft]")).toHaveCount(0);
   await capture(page, "board-linked");
 
-  // The card's body still opens the full report, which links to the issue too.
-  await item(page, missed).click();
-  await expect(report(page).getByTestId("triage-card-reference")).toHaveText(MISSED.reference);
-  await expect(report(page).getByTestId("triage-card-comment")).toHaveText(MISSED_COMMENT);
-  await expect(report(page)).toContainText(SECRET_REASON);
-  await expect(report(page).getByTestId("linear-mark")).toHaveText(`Open in Linear · ${missedIssue?.identifier} ↗`);
-  await expect(report(page).getByTestId("linear-mark")).toHaveAttribute("href", missedIssue?.url as string);
-  await expect(report(page).getByTestId("report-dialog-lane")).toHaveText("To do · Urgent priority");
-  await expect(report(page).getByLabel("Destination")).toHaveCount(0);
-  await capture(page, "report-linked");
-  await page.keyboard.press("Escape");
-  await expect(report(page)).toHaveCount(0);
+  // The card still leads to the full report in the Inbox, and offers no destination: it follows Linear now.
+  await expect(item(page, missed).getByTestId("work-item-title")).toHaveAttribute(
+    "href",
+    new RegExp(`^/inbox/${MISSED.reference}`),
+  );
+  for (const key of [missed, blocked]) {
+    await expect(item(page, key).getByTestId("work-item-move")).toHaveCount(0);
+    await expect(item(page, key).getByTestId("work-item-locked")).toHaveText("Follows delivery status");
+    await expect(item(page, key).getByTestId("create-issue")).toHaveCount(0);
+  }
+  // Nothing internal is on the board either.
+  await expect(page.getByTestId("kanban")).not.toContainText(/Quasar|Zephyr/);
   // A linked item cannot be moved from the board.
   expect((await page.request.post("/api/kanban/placements", { data: { item: missed, lane: "not_now" } })).status()).toBe(409);
 
@@ -404,26 +416,19 @@ test("the product owner hands staged work items to Linear: select, edit, confirm
       issue_identifier: headingsIssue?.identifier,
     },
   ]);
-  // The link to the original feedback closes the handoff and opens the report over the board.
+  // The link to the original feedback closes the handoff and leads to the report in the Inbox.
   await drafts(page).getByRole("link", { name: "View original feedback →" }).click();
   await expect(drafts(page)).toHaveCount(0);
-  await expect(report(page).getByTestId("triage-card-reference")).toHaveText(words[0] as string);
-  await expect(report(page).getByTestId("linear-mark")).toHaveAttribute("href", headingsIssue?.url as string);
-  await expect(report(page).getByTestId("report-dialog-lane")).toHaveText("To do · Low priority");
-  await expect(report(page).getByTestId("report-dialog-unapplied")).toContainText(
-    "Created in Linear as “Preserve Word headings”. Your later edits were not applied: “Preserve heading styles on Word export” · High.",
-  );
-  await page.keyboard.press("Escape");
-  await expect(item(page, headings)).toContainText("Preserve Word headings");
-  await expect(item(page, headings)).toContainText("Low priority · 9 reports · 8 firms");
+  await expect(page).toHaveURL(new RegExp(`/inbox/${words[0]}`));
+  await page.goto("/kanban");
+  await expect(item(page, headings).getByTestId("linear-mark")).toHaveAttribute("href", headingsIssue?.url as string);
 
   // Linear's status drives the lanes when the board opens.
   await scriptLinear(page, { state: { issue: missedIssue?.identifier as string, state: "started" } });
   await scriptLinear(page, { state: { issue: blockedIssue?.identifier as string, state: "completed" } });
   await page.goto("/kanban");
   await expect(lane(page, "In progress").locator(`[data-key="${missed}"]`)).toBeVisible();
-  await page.getByRole("button", { name: "Recently completed · 1" }).click();
-  const done = page.getByTestId("board-completed");
+  const done = lane(page, "Done");
   await expect(done.locator(`[data-key="${blocked}"]`)).toBeVisible();
   await expect(done.getByTestId("linear-mark")).toHaveAttribute("href", blockedIssue?.url as string);
   // With Linear unavailable the board still opens, at the last status it knew.
@@ -433,10 +438,13 @@ test("the product owner hands staged work items to Linear: select, edit, confirm
   await expect(lane(page, "In progress").locator(`[data-key="${missed}"]`)).toBeVisible();
   await scriptLinear(page, { unavailable: false });
 
-  // A triager sees the links and the delivery lanes, and still has no way to create anything.
+  // A triager sees the same links and delivery lanes, with nothing left to create.
   await actAs(page, "Triager");
   await page.goto("/kanban");
-  await expect(page.getByTestId("review-button")).toHaveCount(0);
+  await expect(page.getByTestId("review-button")).toBeDisabled();
+  await expect(page.getByTestId("create-issue")).toHaveCount(0);
+  // Linear is reachable again, so the status it reported meanwhile has arrived.
+  await expect(lane(page, "Done").locator(`[data-key="${missed}"]`)).toBeVisible();
   await expect(lane(page, "To do").locator(`[data-key="${headings}"]`).getByTestId("linear-mark")).toHaveAttribute(
     "href",
     headingsIssue?.url as string,
@@ -458,7 +466,6 @@ test("a work item the board's filter hides is named and marked before any draft,
   expect((await grouping(words[9] as string, { newGroupTitle: BLOCKED })).status()).toBe(200);
   const [group] = await queryDatabase<{ id: string }>("select id from feedback_groups");
   expect((await grouping(words[10] as string, { groupId: group?.id })).status()).toBe(200);
-  expect((await grouping(MISSED.reference, { standAlone: true })).status()).toBe(200);
   expect(
     (await page.request.post(`/api/inbox/reports/${MISSED.reference}/escalation`, { data: { reason: SECRET_REASON } })).status(),
   ).toBeLessThan(300);
@@ -579,7 +586,9 @@ test("on a phone, three drafts with long titles each show a whole, tappable tab"
   expect((await fakeLinearState(page)).issues).toEqual([]);
 });
 
-test("a work item saved internally by a profile gets its Linear issue from its card, without moving", async ({ page }) => {
+test("a work item saved internally by a profile gets its Linear issue from its card, without moving, from either staff role", async ({
+  page,
+}) => {
   test.setTimeout(120_000);
   await resetBoard();
   await enterEsquire(page);
@@ -591,10 +600,10 @@ test("a work item saved internally by a profile gets its Linear issue from its c
   expect((await grouping(words[9] as string, { newGroupTitle: BLOCKED })).status()).toBe(200);
   const [group] = await queryDatabase<{ id: string }>("select id from feedback_groups");
   expect((await grouping(words[10] as string, { groupId: group?.id })).status()).toBe(200);
-  expect((await grouping(MISSED.reference, { standAlone: true })).status()).toBe(200);
-  expect((await grouping(words[0] as string, { standAlone: true })).status()).toBe(200);
+  // The other Word reports are archived, which takes them off the board: four reports remain, in three cards.
+  await queryDatabase("update reports set archived_at = now() where reference = any($1)", [words.slice(1, 9)]);
 
-  // The product owner previews Customer reach and saves it internally; one item is held in Not now by hand.
+  // The product owner previews Customer reach and saves it internally; one item is declined by hand.
   await actAs(page, "Product owner");
   expect(
     (await page.request.post("/api/kanban/placements", { data: { item: `report:${words[0]}`, lane: "not_now" } })).status(),
@@ -617,9 +626,9 @@ test("a work item saved internally by a profile gets its Linear issue from its c
   await expect(toDo.getByTestId("create-issue")).toHaveText("Create Linear issue…");
   await expect(page.getByTestId("create-issue")).toHaveCount(2);
   await expect(page.getByTestId("create-issues")).toHaveText("Create Linear issues… (2)");
-  // Not for an item held in Not now.
-  await expect(lane(page, "Not now").getByTestId("work-item")).toHaveCount(1);
-  await expect(lane(page, "Not now").getByTestId("create-issue")).toHaveCount(0);
+  // Not for a declined item.
+  await expect(lane(page, "Declined").getByTestId("work-item")).toHaveCount(1);
+  await expect(lane(page, "Declined").getByTestId("create-issue")).toHaveCount(0);
   await capture(page, "board-saved-create");
   const rows = () =>
     queryDatabase(
@@ -655,17 +664,11 @@ test("a work item saved internally by a profile gets its Linear issue from its c
   await expect(toDo.getByTestId("linear-mark")).toContainText(fake.issues[0]?.identifier as string);
   expect(await rows()).toEqual(before);
   expect(await others()).toEqual(otherCards);
-  // The action is gone for the linked item, on its card and in its report; the other saved item still has both.
+  // The action is gone for the linked item; the other saved item still has it.
   await expect(toDo.getByTestId("create-issue")).toHaveCount(0);
+  await expect(lane(page, "Backlog").getByTestId("create-issue")).toHaveCount(1);
   await expect(page.getByTestId("create-issue")).toHaveCount(1);
   await expect(page.getByTestId("create-issues")).toHaveText("Create Linear issues… (1)");
-  await toDo.locator(`[data-key="${key}"]`).click();
-  await expect(report(page).getByTestId("linear-mark")).toBeVisible();
-  await expect(report(page).getByTestId("report-create-issue")).toBeHidden();
-  await page.keyboard.press("Escape");
-  await lane(page, "Backlog").getByTestId("work-item").click();
-  await expect(report(page).getByTestId("report-create-issue")).toHaveText("Create Linear issue…");
-  await page.keyboard.press("Escape");
 
   // Repeating the request for the linked item creates nothing.
   const again = await page.request.post("/api/kanban/handoff/drafts", { data: { items: [key] } });
@@ -680,10 +683,25 @@ test("a work item saved internally by a profile gets its Linear issue from its c
   expect(fake.received).toHaveLength(1);
   expect(await queryDatabase("select count(*)::int as n from linear_drafts")).toEqual([{ n: 1 }]);
 
-  // A triager is offered none of it.
+  // A triager is offered the same: the one saved item without an issue, and the linked one as a link.
   await actAs(page, "Triager");
   await page.goto("/kanban");
   await expect(page.getByTestId("kanban")).toBeVisible();
+  await expect(lane(page, "To do").getByTestId("linear-mark")).toHaveCount(1);
+  await expect(page.getByTestId("create-issue")).toHaveCount(1);
+  await expect(page.getByTestId("create-issues")).toHaveText("Create Linear issues… (1)");
+  // And creates the remaining issue from its card. Linear holds two issues, one per work item.
+  await lane(page, "Backlog").getByTestId("create-issue").click();
+  await selection(page).getByRole("button", { name: "Create 1 Linear issue →" }).click();
+  await drafts(page).getByRole("button", { name: "Confirm & create 1 Linear issue" }).click();
+  await expect(drafts(page).getByTestId("handoff-confirmation")).toHaveText("1 Linear issue linked");
+  await drafts(page).getByRole("button", { name: "Done" }).click();
   await expect(page.getByTestId("create-issue")).toHaveCount(0);
-  await expect(page.getByTestId("create-issues")).toHaveCount(0);
+  await expect(lane(page, "Backlog").getByTestId("linear-mark")).toHaveCount(1);
+  fake = await fakeLinearState(page);
+  expect(fake.issues).toHaveLength(2);
+  expect(fake.received).toHaveLength(2);
+  expect(
+    await queryDatabase("select status, count(*)::int as n from linear_drafts group by status"),
+  ).toEqual([{ status: "linked", n: 2 }]);
 });
