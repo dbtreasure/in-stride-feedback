@@ -864,3 +864,358 @@
 .kb-dialog.kb-review {
   scroll-padding-bottom: 72px;
 }
+
+/* ==========================================================================
+   Linear handoff (ticket 12): the Linear mark, linked cards, and the
+   selection, drafts and confirmation dialogs. Ported from the approved
+   walkthrough's #stride-linked rules (.linear, .jump, .issueWrap,
+   .ticket.linked, .summary, .drafttabs, .editfield, .formrow, .fieldgrid,
+   .foot, .editbar, .confirm, .sep), light always.
+   ========================================================================== */
+
+.kb,
+.kb-handoff {
+  --kb-violet: #5d60ac;
+}
+
+.kb-linear {
+  display: inline-block;
+  background: repeating-linear-gradient(45deg, var(--kb-violet) 0 2px, transparent 2px 3px);
+  border-radius: 50%;
+  height: 13px;
+  width: 13px;
+  flex: 0 0 auto;
+}
+
+.kb-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--kb-violet);
+  font-weight: 600;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 4px 0;
+  max-width: 100%;
+}
+
+.kb-jump .kb-linear {
+  height: 12px;
+  width: 12px;
+}
+
+.kb-jump:focus-visible {
+  outline: 2px solid var(--kb-violet);
+}
+
+.kb-issue-wrap {
+  position: relative;
+  display: grid;
+  align-content: start;
+}
+
+.kb-issue-wrap .kb-ticket {
+  padding-top: 38px;
+}
+
+.kb-issue-wrap .kb-jump {
+  position: absolute;
+  top: 5px;
+  left: 10px;
+  z-index: 1;
+  padding: 5px 2px;
+}
+
+.kb-ticket.kb-linked {
+  border-color: var(--kb-violet);
+}
+
+.kb-unit-head .kb-jump {
+  position: static;
+  justify-self: start;
+}
+
+.kb-finished-row .kb-control {
+  flex: 1;
+  text-align: left;
+}
+
+/* Inside the shared In Stride frame, its rule for every button
+   (.stride-context button, app/stride.css) outranks the board's single-class
+   rules above. These restate the board's own plain and control buttons, as
+   the walkthrough draws them, at a specificity that holds there. */
+.kb button.kb-plain {
+  background: none;
+  border: none;
+  padding: 5px;
+  font-weight: 540;
+  color: var(--kb-green);
+}
+
+.kb .kb-top button.kb-plain {
+  padding: 3px;
+}
+
+.kb .kb-scope-actions button.kb-plain {
+  font-size: 12px;
+}
+
+.kb button.kb-control {
+  font-weight: 540;
+  padding: 8px 11px;
+}
+
+.kb button.kb-control:disabled,
+.kb button.kb-plain:disabled {
+  opacity: 0.52;
+}
+
+/* The dialogs. */
+.kb-dialog.kb-handoff {
+  color-scheme: light;
+  width: min(515px, 95%);
+}
+
+.kb-handoff .kb-modal,
+.kb-handoff .kb-modal * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.kb-handoff .kb-modal :is(h2, p) {
+  margin: 0;
+}
+
+.kb-handoff-selection {
+  display: grid;
+  gap: 11px;
+}
+
+.kb-sep {
+  border-top: 1px solid var(--kb-edge);
+  padding-top: 12px;
+}
+
+.kb-summary {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  overflow-wrap: anywhere;
+}
+
+.kb-summary input {
+  accent-color: var(--kb-green);
+  margin: 3px 0 0;
+  flex: none;
+}
+
+.kb-summary-cues {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin-top: 5px;
+}
+
+.kb-summary-cues .kb-pill {
+  background: var(--kb-amber);
+  color: var(--kb-warn);
+  font-weight: 600;
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+
+.kb-outside {
+  color: var(--kb-warn);
+  font-weight: 600;
+  font-size: 12px;
+}
+
+.kb-handoff-count {
+  font-weight: 600;
+}
+
+.kb-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  align-items: center;
+}
+
+.kb-editbar {
+  position: sticky;
+  bottom: 0;
+  padding: 10px 0 4px;
+  background: var(--kb-bg);
+  border-top: 1px solid var(--kb-edge);
+  box-shadow: 0 8px var(--kb-bg);
+}
+
+.kb-wide {
+  width: 100%;
+}
+
+.kb-center {
+  text-align: center;
+}
+
+.kb-drafttabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.kb .kb-drafttabs button.kb-control {
+  font-size: 12px;
+  padding: 6px 9px;
+  max-width: 100%;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* On a phone, or under a finger, the tabs stack: each shows its whole title
+   and is tall enough to tap. */
+@media (max-width: 640px), (pointer: coarse) {
+  .kb-drafttabs {
+    flex-direction: column;
+    flex-wrap: nowrap;
+  }
+
+  .kb .kb-drafttabs button.kb-control {
+    width: 100%;
+    min-height: 44px;
+    font-size: 13px;
+  }
+}
+
+.kb .kb-drafttabs button.kb-control[aria-pressed="true"] {
+  color: var(--kb-bg);
+  background: var(--kb-ink);
+}
+
+.kb .kb-drafttabs button.kb-control[data-status="unlinked"]:not([aria-pressed="true"]) {
+  color: var(--kb-warn);
+}
+
+.kb-editfield {
+  width: 100%;
+  resize: vertical;
+  border: 1px solid var(--kb-edge);
+  background: var(--kb-bg);
+  color: var(--kb-ink);
+  font: inherit;
+  line-height: 1.45;
+  border-radius: 7px;
+  padding: 8px 10px;
+}
+
+.kb-formrow,
+.kb-fieldgrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.kb-formrow select {
+  width: 100%;
+}
+
+.kb-fieldgrid p {
+  font-size: 13px;
+}
+
+.kb-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  background: var(--kb-wash);
+  padding: 10px;
+  border-radius: 8px;
+  color: var(--kb-green);
+}
+
+.kb-notice {
+  background: var(--kb-amber);
+  color: var(--kb-warn);
+  font-weight: 550;
+  padding: 10px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.kb-unapplied {
+  display: block;
+  margin-top: 5px;
+  color: var(--kb-ink);
+  font-weight: 400;
+}
+
+.kb-notice details {
+  margin-top: 5px;
+  color: var(--kb-ink);
+  font-weight: 400;
+}
+
+.kb-pre {
+  white-space: pre-wrap;
+}
+
+.kb-report-unapplied {
+  flex-basis: 100%;
+  font-size: 12px;
+}
+
+/* "Create Linear issue…" under a saved card: part of the card's column, not of its link. */
+.kb button.kb-plain.kb-create {
+  align-self: flex-start;
+  margin: -4px 0 2px;
+  min-height: 28px;
+  font-size: 12px;
+  color: var(--kb-violet);
+}
+
+@media (pointer: coarse) {
+  .kb button.kb-plain.kb-create {
+    min-height: 44px;
+  }
+}
+
+.kb-handoff-note {
+  display: block;
+}
+
+@container (max-width: 430px) {
+  .kb-formrow,
+  .kb-fieldgrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 446px) {
+  .kb-handoff .kb-modal {
+    padding: 13px;
+  }
+
+  .kb-handoff .kb-formrow {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (pointer: coarse) {
+  .kb-jump {
+    min-height: 44px;
+  }
+
+  .kb-issue-wrap .kb-jump {
+    min-height: 0;
+  }
+
+  .kb-editfield {
+    font-size: 16px;
+  }
+}

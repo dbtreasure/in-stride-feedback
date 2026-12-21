@@ -66,6 +66,24 @@ describe("the board's wording", () => {
     expect(matchesQuery(item(), "greybridge")).toBe(false);
   });
 
+  it("finds a linked work item by its Linear identifier and by the issue's own title", () => {
+    const linked = item({
+      linear: {
+        identifier: "CORE-143",
+        url: "https://linear.app/fake-workspace/issue/CORE-143",
+        stateName: "Todo",
+        title: "Preserve Word headings",
+        priority: 4,
+        unapplied: null,
+      },
+    });
+    for (const query of ["CORE-143", "core-143", "preserve word", "Headings"]) {
+      expect(matchesQuery(linked, query)).toBe(true);
+    }
+    expect(matchesQuery(item(), "CORE-143")).toBe(false);
+    expect(matchesQuery(item(), "preserve word")).toBe(false);
+  });
+
   it("summarises the board for each role without telling a triager about drafts", () => {
     const items = [
       item(),

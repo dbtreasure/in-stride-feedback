@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import {
   LANE_LABEL,
   boardSummary,
@@ -26,7 +26,11 @@ import {
   type Profile,
   type ShownItem,
 } from "@/lib/prioritization/profiles";
+import { PRIORITY_LABEL, isLinearPriority } from "@/lib/linear/port";
 import { BoardActionsContext, type BoardActions } from "./actions";
+import { savedHandoffKeys } from "@/lib/linear/eligibility";
+import { HandoffFlow, HandoffStart, HandoffStep } from "./HandoffSelection";
+import { LinearMark } from "./LinearMark";
 import { Profiles } from "./Profiles";
 import { ReviewChanges, UrgentCue } from "./ReviewChanges";
 
@@ -100,6 +104,8 @@ export function Board({
   // The prioritization profile being previewed. Kept here only: a preview saves nothing.
   const [profile, setProfile] = useState<Profile | null>(null);
   const [reviewing, setReviewing] = useState(false);
+  /** The key of the saved work item whose Linear issue is being created from its card. */
+  const [creating, setCreating] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // The board a save was made from. Once a newer board arrives, the saved preview is taken down.
   const [savedFrom, setSavedFrom] = useState<WorkItem[] | null>(null);
@@ -181,6 +187,7 @@ export function Board({
     () => (group !== null || query.trim() !== "" ? new Set(visible.map((item) => item.key)) : undefined),
     [visible, group, query],
   );
+  const savedKeys = useMemo(() => (owner ? savedHandoffKeys(items, visibleKeys) : []), [owner, items, visibleKeys]);
   const pending = useMemo(
     () => (owner ? pendingChanges(items, proposals, visibleKeys) : []),
     [owner, items, proposals, visibleKeys],
@@ -244,11 +251,39 @@ export function Board({
   function card(item: ShownItem) {
     const first = item.reports[0];
     if (!first) return null;
+    if (owner && item.linear) {
+      // Linked: the identifier opens Linear; the card body still opens the report.
+      const priority = isLinearPriority(item.linear.priority) ? item.linear.priority : 0;
+      return (
+        <div key={item.key} className="kb-issue-wrap">
+          <LinearMark link={item.linear} />
+          <Link
+            href={hrefFor(first.reference)}
+            scroll={false}
+            className="kb-ticket kb-linked"
+            data-testid="work-item"
+            data-key={item.key}
+            data-report={first.reference}
+            aria-haspopup="dialog"
+            draggable={false}
+          >
+            {/* The issue's own title, as Linear holds it. */}
+            <strong>{item.linear.title}</strong>
+            <small data-testid="work-item-demand">
+              {PRIORITY_LABEL[priority]}
+              {priority === 0 ? "" : " priority"} · {demandLabel(item.counts)}
+            </small>
+          </Link>
+        </div>
+      );
+    }
     if (owner) {
       const movable = !item.locked;
+      // Saved in Backlog or To do with no issue yet: one can be created from here, without moving it.
+      const creatable = !item.proposal && savedKeys.some((saved) => saved.key === item.key);
       return (
+        <Fragment key={item.key}>
         <Link
-          key={item.key}
           href={hrefFor(first.reference)}
           scroll={false}
           className={`kb-ticket${item.draft || item.proposal ? " kb-proposed" : ""}`}
@@ -286,12 +321,24 @@ export function Board({
             </small>
           )}
         </Link>
+        {creatable && (
+          <button
+            type="button"
+            className="kb-plain kb-create"
+            data-testid="create-issue"
+            onClick={() => setCreating(item.key)}
+          >
+            Create Linear issue…
+          </button>
+        )}
+        </Fragment>
       );
     }
     return (
       <section key={item.key} className="kb-unit" data-testid="work-item" data-key={item.key}>
         <div className="kb-unit-head">
           <span className="kb-origin">{item.kind === "group" ? "Approved group" : "Single report"}</span>
+          {item.linear && <LinearMark link={item.linear} />}
           <strong>{item.title}</strong>
           <Figures item={item} />
         </div>
@@ -392,6 +439,17 @@ export function Board({
             >
               Review changes{pending.length > 0 && ` (${pending.length})`}
             </button>
+            <HandoffStart
+              items={items}
+              keys={savedKeys}
+              label={`Create Linear issues… (${savedKeys.length})`}
+              testId="create-issues"
+              back="Back to board"
+            />
+            {/* One card's handoff, held here so it outlives the card being redrawn as linked. */}
+            {creating !== null && (
+              <HandoffFlow items={items} keys={[creating]} back="Back to board" onClosed={() => setCreating(null)} />
+            )}
             {notice && (
               <span className="kb-notice" role="status" data-testid="board-notice">
                 {notice}
@@ -536,7 +594,8 @@ export function Board({
         {showCompleted &&
           completed.map((item) => {
             const first = item.reports[0];
-            return first ? (
+            if (!first) return null;
+            const done = (
               <Link
                 key={item.key}
                 href={hrefFor(first.reference)}
@@ -549,7 +608,15 @@ export function Board({
               >
                 ✓ {item.title}
               </Link>
-            ) : null;
+            );
+            return item.linear ? (
+              <div key={item.key} className="kb-line kb-finished-row">
+                <LinearMark link={item.linear} />
+                {done}
+              </div>
+            ) : (
+              done
+            );
           })}
       </div>
       {children}
@@ -562,6 +629,7 @@ export function Board({
           onSave={() => void saveChanges()}
           onDiscard={() => void discardChanges()}
           onClose={() => setReviewing(false)}
+          handoff={(reviewed) => <HandoffStep items={items} reviewed={reviewed} />}
         />
       )}
     </BoardActionsContext.Provider>
