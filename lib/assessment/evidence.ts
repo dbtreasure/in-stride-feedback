@@ -8,10 +8,10 @@
 // the reassessment written with the new evidence replaces it.
 //
 // Every kind of assessment result (tag proposals, feedback group proposals)
-// uses the same three functions:
+// uses the same read and conditional write:
 //
-//   const evidenceVersion = await readEvidenceVersion(db, reportId);
-//   ... read the evidence, ask the model ...
+//   const { evidenceVersion, evidence } = await readAssessmentEvidence(db, reportId);
+//   ... ask the model ...
 //   await storeIfEvidenceCurrent(db, { reportId, evidenceVersion }, (tx) =>
 //     storeMyProposals(tx, { ..., evidenceVersion }),
 //   );
@@ -23,18 +23,41 @@ import type { Db } from "@/lib/db/client";
 import { reports, tagProposals, type Job } from "@/lib/db/schema";
 import { ASSESSMENT_JOB_KINDS } from "@/lib/jobs/kinds";
 import { enqueueJob, type Tx } from "@/lib/jobs/runner";
+import { getTriageCard } from "@/lib/triage/store";
 
-/**
- * The report's current evidence version, or null when there is no such
- * report. A job calls this before reading the evidence, so what it then
- * reads is never older than the version it holds.
- */
-export async function readEvidenceVersion(db: Db | Tx, reportId: string): Promise<number | null> {
+async function reportForAssessment(db: Db | Tx, reportId: string) {
   const [report] = await db
-    .select({ evidenceVersion: reports.evidenceVersion })
+    .select({ reference: reports.reference, evidenceVersion: reports.evidenceVersion })
     .from(reports)
     .where(eq(reports.id, reportId));
-  return report?.evidenceVersion ?? null;
+  return report;
+}
+
+/** The current evidence version, or null when the report no longer exists. */
+export async function readEvidenceVersion(db: Db | Tx, reportId: string): Promise<number | null> {
+  return (await reportForAssessment(db, reportId))?.evidenceVersion ?? null;
+}
+
+/** Read the version first. Share only the customer evidence both models need. */
+export async function readAssessmentEvidence(db: Db, reportId: string) {
+  const report = await reportForAssessment(db, reportId);
+  const card = report && await getTriageCard(db, report.reference);
+  if (!report || !card) throw new Error("The report of this job no longer exists.");
+
+  return {
+    evidenceVersion: report.evidenceVersion,
+    evidence: {
+      source: card.source,
+      rating: card.rating,
+      emailSubject: card.emailSubject,
+      comment: card.comment,
+      commentAuthorship: card.commentAuthorship,
+      excerpt: card.excerpt.map(({ role, content }) => ({ role, content })),
+    },
+    reference: card.reference,
+    firmName: card.firmName,
+    trigger: card.trigger,
+  };
 }
 
 /**

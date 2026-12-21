@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { STAFF_ROLES, refusalFor, type Persona, type Visitor } from "@/lib/access/persona";
 import type { Db } from "@/lib/db/client";
-import type { PersonaRole } from "@/lib/db/schema";
 import { discardDraftPlacements, listWorkItems, placeWorkItem } from "./store";
 import { OWNER_LANES, type BoardViewer } from "./view";
 
@@ -12,9 +11,6 @@ export interface KanbanHandlerDeps {
   getDb: () => Db;
   logError?: (message: string, error: unknown) => void;
 }
-
-/** Both staff roles place work items. An attorney never does. */
-const OWNER_ONLY: readonly PersonaRole[] = STAFF_ROLES;
 
 const placementBody = z.object({
   item: z.string().min(1).max(80),
@@ -43,13 +39,12 @@ export function viewerFor(persona: Persona): BoardViewer {
 export function createKanbanHandlers(deps: KanbanHandlerDeps) {
   const logError = deps.logError ?? ((m, e) => console.error(m, e));
 
-  async function as(
-    roles: readonly PersonaRole[],
+  async function asStaff(
     request: Request,
     work: (persona: Persona) => Promise<Response>,
   ): Promise<Response> {
     const visitor = deps.getVisitor(request);
-    const refused = refusalFor(visitor, roles);
+    const refused = refusalFor(visitor, STAFF_ROLES);
     if (refused || !visitor.persona) {
       return refused ?? refuse(403, "forbidden", "The persona you are acting as may not do this.");
     }
@@ -67,7 +62,7 @@ export function createKanbanHandlers(deps: KanbanHandlerDeps) {
   return {
     /** Every work item as the visitor's role sees it. */
     async getBoard(request: Request): Promise<Response> {
-      return as(STAFF_ROLES, request, board);
+      return asStaff(request, board);
     },
 
     /**
@@ -75,7 +70,7 @@ export function createKanbanHandlers(deps: KanbanHandlerDeps) {
      * one of needs_decision, not_now, backlog, to_do. Answers with the board.
      */
     async place(request: Request): Promise<Response> {
-      return as(OWNER_ONLY, request, async (persona) => {
+      return asStaff(request, async (persona) => {
         const parsed = placementBody.safeParse(await request.json().catch(() => null));
         if (!parsed.success) {
           return refuse(
@@ -101,7 +96,7 @@ export function createKanbanHandlers(deps: KanbanHandlerDeps) {
 
     /** Drops every draft placement. Answers with the board. */
     async discardDrafts(request: Request): Promise<Response> {
-      return as(OWNER_ONLY, request, async (persona) => {
+      return asStaff(request, async (persona) => {
         await discardDraftPlacements(deps.getDb());
         return board(persona);
       });
