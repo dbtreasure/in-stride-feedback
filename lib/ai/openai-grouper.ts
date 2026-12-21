@@ -46,12 +46,14 @@ const AUTHORSHIP: Record<NonNullable<GrouperInput["report"]["commentAuthorship"]
 };
 
 function listed(report: GrouperReport): string {
-  return `  - ${report.reference} | firm: ${report.firmName ?? "(unknown)"} | rating: ${report.rating ?? "(none)"} | comment: ${report.comment ?? "(none)"}`;
+  const subject = report.emailSubject ? `email subject: ${report.emailSubject} | ` : "";
+  return `  - ${report.reference} | firm: ${report.firmName ?? "(unknown)"} | ${subject}rating: ${report.rating ?? "(none)"} | comment: ${report.comment ?? "(none)"}`;
 }
 
 /** The text the model is shown. Exported so its shape can be tested. */
 export function buildGrouperInput(input: GrouperInput): string {
   const { report } = input;
+  const subject = report.emailSubject ? `email subject: ${report.emailSubject}\n` : "";
   const comment =
     report.comment === null
       ? "(none)"
@@ -76,7 +78,7 @@ export function buildGrouperInput(input: GrouperInput): string {
           .join("\n\n");
   return [
     `EXISTING FEEDBACK GROUPS\n${groups}`,
-    `REPORT ${report.reference}\nsource: ${report.source}\nfirm: ${report.firmName ?? "(unknown)"}\nrating: ${report.rating ?? "(none)"}\ncomment: ${comment}`,
+    `REPORT ${report.reference}\nsource: ${report.source}\nfirm: ${report.firmName ?? "(unknown)"}\n${subject}rating: ${report.rating ?? "(none)"}\ncomment: ${comment}`,
     `CONVERSATION EXCERPT (oldest first)\n${transcript}`,
   ].join("\n\n");
 }

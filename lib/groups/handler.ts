@@ -1,15 +1,7 @@
-import { z } from "zod";
 import { STAFF_ROLES, refusalFor, type Visitor } from "@/lib/access/persona";
 import type { Db } from "@/lib/db/client";
 import { retryJob } from "@/lib/jobs/runner";
-import {
-  MAX_GROUP_TITLE_CHARS,
-  approveGroup,
-  getCardGrouping,
-  getGroupReview,
-  placeReport,
-  type HandPlacement,
-} from "./store";
+import { getCardGrouping, getGroupReview } from "./store";
 
 export interface GroupHandlerDeps {
   /** Who is asking: the access gate's decision and the persona, if any. */
@@ -24,23 +16,7 @@ export interface GroupHandlerDeps {
   logError?: (message: string, error: unknown) => void;
 }
 
-type GroupContext = { params: Promise<{ groupId: string }> };
 type ReportContext = { params: Promise<{ reference: string }> };
-
-/** The references a triager holds back when approving a group. */
-const approvalBody = z.object({
-  excluded: z.array(z.string().max(40)).max(500).default([]),
-});
-
-const placementBody = z.union([
-  z.object({ groupId: z.string().max(60) }).transform(
-    ({ groupId }): HandPlacement => ({ kind: "group", groupId }),
-  ),
-  z.object({ newGroupTitle: z.string().trim().min(1).max(MAX_GROUP_TITLE_CHARS) }).transform(
-    ({ newGroupTitle }): HandPlacement => ({ kind: "new_group", title: newGroupTitle }),
-  ),
-  z.object({ standAlone: z.literal(true) }).transform((): HandPlacement => ({ kind: "stand_alone" })),
-]);
 
 function json(status: number, body: unknown): Response {
   return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -51,30 +27,19 @@ function refuse(status: number, code: string, message: string): Response {
 }
 
 const NO_REPORT = () => refuse(404, "not_found", "There is no report with this reference.");
-const NO_GROUP = () => refuse(404, "not_found", "There is no feedback group with this id.");
 
-/**
- * Builds the routes behind feedback groups: the group review, approving a
- * group with some reports held back, and placing one report by hand. Only a
- * triager or a product owner is answered; the role is checked before the
- * request is read or the database opened, so an attorney learns nothing here.
- *
- * The acting persona is always the visitor's own.
- */
+/** Staff can review groups and retry failed proposals. Changes go through /api/staff. */
 export function createGroupHandlers(deps: GroupHandlerDeps) {
   const logError = deps.logError ?? ((m, e) => console.error(m, e));
 
   async function asStaff(
     request: Request,
-    work: (db: Db, personaId: string) => Promise<Response>,
+    work: (db: Db) => Promise<Response>,
   ): Promise<Response> {
-    const visitor = deps.getVisitor(request);
-    const refused = refusalFor(visitor, STAFF_ROLES);
-    if (refused || !visitor.persona) {
-      return refused ?? refuse(403, "forbidden", "The persona you are acting as may not do this.");
-    }
+    const refused = refusalFor(deps.getVisitor(request), STAFF_ROLES);
+    if (refused) return refused;
     try {
-      const response = await work(deps.getDb(), visitor.persona.id);
+      const response = await work(deps.getDb());
       if (response.ok) deps.startDueJobs?.();
       return response;
     } catch (error) {
@@ -87,9 +52,9 @@ export function createGroupHandlers(deps: GroupHandlerDeps) {
     }
   }
 
-  async function body<T>(request: Request, schema: z.ZodType<T>): Promise<T | null> {
-    const parsed = schema.safeParse(await request.json().catch(() => null));
-    return parsed.success ? parsed.data : null;
+  async function retiredMutation(request: Request): Promise<Response> {
+    const refused = refusalFor(deps.getVisitor(request), STAFF_ROLES);
+    return refused ?? refuse(410, "gone", "Use the Inbox to change group membership.");
   }
 
   async function grouping(db: Db, reference: string): Promise<Response> {
@@ -103,56 +68,13 @@ export function createGroupHandlers(deps: GroupHandlerDeps) {
       return asStaff(request, async (db) => json(200, { review: await getGroupReview(db) }));
     },
 
-    /**
-     * Approves one group. Body: `{ excluded: [reference, ...] }`, the reports
-     * held back. Answers with the review as it now stands.
-     */
-    async approve(request: Request, context: GroupContext): Promise<Response> {
-      return asStaff(request, async (db, personaId) => {
-        const input = await body(request, approvalBody);
-        if (!input) {
-          return refuse(400, "invalid_request", "Send the references to hold back, as a list.");
-        }
-        const { groupId } = await context.params;
-        const result = await approveGroup(db, { groupId, excluded: input.excluded, personaId });
-        if (result.status === "not_found") return NO_GROUP();
-        return json(200, { review: await getGroupReview(db) });
-      });
-    },
+    approve: retiredMutation,
+    place: retiredMutation,
 
     /** One report's grouping: what staff decided, AI's proposal, and the job's state. */
     async getGrouping(request: Request, context: ReportContext): Promise<Response> {
       const { reference } = await context.params;
       return asStaff(request, (db) => grouping(db, reference));
-    },
-
-    /**
-     * Places one report by hand. Body: `{ groupId }`, `{ newGroupTitle }` or
-     * `{ standAlone: true }`. Answers with the report's grouping.
-     */
-    async place(request: Request, context: ReportContext): Promise<Response> {
-      return asStaff(request, async (db, personaId) => {
-        const placement = await body(request, placementBody);
-        if (!placement) {
-          return refuse(
-            400,
-            "invalid_request",
-            "Send a group id, a new group's title, or standAlone: true.",
-          );
-        }
-        const { reference } = await context.params;
-        const result = await placeReport(db, { reference, placement, personaId });
-        switch (result.status) {
-          case "not_found":
-            return NO_REPORT();
-          case "unknown_group":
-            return refuse(400, "unknown_group", "There is no feedback group with that id.");
-          case "invalid_title":
-            return refuse(400, "invalid_request", "A new group needs a title.");
-          case "ok":
-            return grouping(db, reference);
-        }
-      });
     },
 
     /** Retries the report's group proposal job if it has failed. */

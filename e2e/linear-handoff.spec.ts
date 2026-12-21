@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
 import { WORD_REPORTS, seedWordReports } from "../lib/demo/word-reports.mjs";
-import { actAs, enterEsquire, fakeLinearState, queryDatabase, scriptLinear } from "./support/app";
+import { actAs, enterEsquire, fakeLinearState, groupReports, queryDatabase, scriptLinear } from "./support/app";
 import { e2eDatabaseUrl } from "./support/env.mjs";
 
 // The Linear handoff, run against the actual app with the fake Linear: no
@@ -166,20 +166,14 @@ test("staff hand staged work items to Linear: select, edit, confirm, a forced fa
 
   // A triager groups the Word reports and leaves internal material on one of them and on the single report.
   await actAs(page, "Triager");
-  const grouping = (reference: string, data: object) =>
-    page.request.post(`/api/inbox/reports/${reference}/grouping`, { data });
-  expect((await grouping(words[0] as string, { newGroupTitle: HEADINGS })).status()).toBe(200);
-  expect((await grouping(words[9] as string, { newGroupTitle: BLOCKED })).status()).toBe(200);
+  await groupReports(page, HEADINGS, words.slice(0, 9));
+  await groupReports(page, BLOCKED, words.slice(9));
   const groupIds = Object.fromEntries(
     (await queryDatabase<{ id: string; title: string }>("select id, title from feedback_groups")).map((row) => [
       row.title,
       row.id,
     ]),
   );
-  for (const reference of words.slice(1, 9)) {
-    expect((await grouping(reference, { groupId: groupIds[HEADINGS] })).status()).toBe(200);
-  }
-  expect((await grouping(words[10] as string, { groupId: groupIds[BLOCKED] })).status()).toBe(200);
   const headings = `group:${groupIds[HEADINGS]}`;
   const blocked = `group:${groupIds[BLOCKED]}`;
   const missed = `report:${MISSED.reference}`;
@@ -505,11 +499,8 @@ test("a work item the board's filter hides is named and marked before any draft,
   await scriptLinear(page, { reset: true });
 
   await actAs(page, "Triager");
-  const grouping = (reference: string, data: object) =>
-    page.request.post(`/api/inbox/reports/${reference}/grouping`, { data });
-  expect((await grouping(words[9] as string, { newGroupTitle: BLOCKED })).status()).toBe(200);
+  await groupReports(page, BLOCKED, words.slice(9));
   const [group] = await queryDatabase<{ id: string }>("select id from feedback_groups");
-  expect((await grouping(words[10] as string, { groupId: group?.id })).status()).toBe(200);
   expect(
     (await page.request.post(`/api/inbox/reports/${MISSED.reference}/escalation`, { data: { reason: SECRET_REASON } })).status(),
   ).toBeLessThan(300);
@@ -587,12 +578,8 @@ test("on a phone, three drafts with long titles each show a whole, tappable tab"
   ];
 
   await actAs(page, "Triager");
-  const sources = [words[9] as string, words[10] as string, MISSED.reference];
-  for (const [index, reference] of sources.entries()) {
-    const made = await page.request.post(`/api/inbox/reports/${reference}/grouping`, {
-      data: { newGroupTitle: titles[index] },
-    });
-    expect(made.status()).toBe(200);
+  for (const [index, title] of titles.entries()) {
+    await groupReports(page, title, words.slice(index * 2, index * 2 + 2));
   }
   const groups = await queryDatabase<{ id: string; title: string }>("select id, title from feedback_groups");
   const keys = titles.map((title) => `group:${groups.find((group) => group.title === title)?.id}`);
@@ -644,11 +631,8 @@ test("a work item saved internally by a profile gets its Linear issue from its c
   await scriptLinear(page, { reset: true });
 
   await actAs(page, "Triager");
-  const grouping = (reference: string, data: object) =>
-    page.request.post(`/api/inbox/reports/${reference}/grouping`, { data });
-  expect((await grouping(words[9] as string, { newGroupTitle: BLOCKED })).status()).toBe(200);
+  await groupReports(page, BLOCKED, words.slice(9));
   const [group] = await queryDatabase<{ id: string }>("select id from feedback_groups");
-  expect((await grouping(words[10] as string, { groupId: group?.id })).status()).toBe(200);
   // The other Word reports are archived, which takes them off the board: four reports remain, in three cards.
   await queryDatabase("update reports set archived_at = now() where reference = any($1)", [words.slice(1, 9)]);
 

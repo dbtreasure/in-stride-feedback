@@ -22,6 +22,13 @@ export class MissingProviderConfigError extends Error {
 
 type Env = Readonly<Record<string, string | undefined>>;
 
+// A job can be the first request in a fresh process, without a chat route loaded.
+async function prepareOpenAi(env: Env) {
+  if (!env.OPENAI_API_KEY?.trim()) throw new MissingProviderConfigError();
+  const { setTracingDisabled } = await import("@openai/agents");
+  setTracingDisabled(true);
+}
+
 /** Throws when providers are refused or the real one is not configured. */
 export async function getClassifier(env: Env): Promise<Classifier> {
   const mode = getProviderMode(env);
@@ -29,7 +36,7 @@ export async function getClassifier(env: Env): Promise<Classifier> {
   if (mode.mode === "fake") {
     return (await import("./fake-classifier")).fakeClassifier;
   }
-  if (!env.OPENAI_API_KEY?.trim()) throw new MissingProviderConfigError();
+  await prepareOpenAi(env);
   return (await import("./openai-classifier")).openAiClassifier;
 }
 
@@ -40,7 +47,7 @@ export async function getTagger(env: Env): Promise<Tagger> {
   if (mode.mode === "fake") {
     return (await import("./fake-tagger")).fakeTagger;
   }
-  if (!env.OPENAI_API_KEY?.trim()) throw new MissingProviderConfigError();
+  await prepareOpenAi(env);
   return (await import("./openai-tagger")).openAiTagger;
 }
 
@@ -51,6 +58,6 @@ export async function getGrouper(env: Env): Promise<Grouper> {
   if (mode.mode === "fake") {
     return (await import("./fake-grouper")).fakeGrouper;
   }
-  if (!env.OPENAI_API_KEY?.trim()) throw new MissingProviderConfigError();
+  await prepareOpenAi(env);
   return (await import("./openai-grouper")).openAiGrouper;
 }

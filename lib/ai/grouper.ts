@@ -6,6 +6,7 @@ export interface GrouperReport {
   /** Null when the report is attributed to no firm. */
   firmName: string | null;
   rating: ReportRating | null;
+  emailSubject: string | null;
   comment: string | null;
 }
 

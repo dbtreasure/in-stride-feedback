@@ -16,10 +16,11 @@ import {
 } from "@/lib/db/schema";
 import { LINEAR_REPORT_COMMENT_JOB } from "@/lib/jobs/kinds";
 import { runDueJobs } from "@/lib/jobs/runner";
+import { listWorkItems, placeWorkItem } from "@/lib/kanban/store";
 import { reportKey } from "@/lib/kanban/view";
 import { createReportCommentHandler } from "@/lib/linear/comment-job";
 import { fakeLinear, fakeLinearControl } from "@/lib/linear/fake-linear";
-import { prepareDrafts, refreshLinearStatus } from "@/lib/linear/handoff";
+import { confirmDrafts, prepareDrafts, refreshLinearStatus } from "@/lib/linear/handoff";
 import { isLinked, linearLinks } from "@/lib/linear/links";
 import { mutateGrouping } from "./grouping";
 
@@ -68,7 +69,171 @@ async function membership(id: string) {
   return row;
 }
 
+async function card(reference: string) {
+  return (await listWorkItems(handle.db, "triager")).find((item) =>
+    item.reports.some((member) => member.reference === reference)
+  )!;
+}
+
+async function handOff(key: string) {
+  const db = handle.db;
+  await placeWorkItem(db, { key, lane: "backlog", personaId: owner.id });
+  const { drafts } = await prepareDrafts(db, { keys: [key], personaId: owner.id });
+  const { id, title, description, priority } = drafts[0]!;
+  const [result] = await confirmDrafts(db, fakeLinear, {
+    edits: [{ id, title, description, priority }], personaId: owner.id,
+  });
+  return result!;
+}
+
 describe("staff grouping", () => {
+  it("keeps a linked report's issue, lock and delivery lane when it becomes a group", async () => {
+    const db = handle.db;
+    fakeLinearControl.reset();
+    const [a, b] = await Promise.all([report(), report()]);
+    const draft = await handOff(reportKey(a.reference));
+    fakeLinearControl.setState(draft.id, "started");
+    await refreshLinearStatus(db, fakeLinear);
+    await mutateGrouping(db, triager, {
+      type: "group", title: prefix + " delivery", references: [a.reference, b.reference],
+    });
+    const group = await card(a.reference);
+    expect(group).toMatchObject({
+      kind: "group", locked: true, lane: "in_progress", linear: { identifier: draft.issue!.identifier },
+    });
+    expect(await placeWorkItem(db, { key: group.key, lane: "backlog", personaId: owner.id }))
+      .toEqual({ status: "locked" });
+    expect(await prepareDrafts(db, { keys: [group.key], personaId: owner.id })).toEqual({
+      drafts: [], refused: [{ key: group.key, reason: "already_linked" }],
+    });
+  });
+
+  it("refreshes both a regrouped issue and the split cards, commenting only on new evidence", async () => {
+    const db = handle.db;
+    fakeLinearControl.reset();
+    const [a, b, c] = await Promise.all([report(), report(), report()]);
+    const draft = await handOff(reportKey(a.reference));
+    const group = (references: string[]) =>
+      mutateGrouping(db, triager, { type: "group", title: prefix + " regroup", references });
+    await group([a.reference, b.reference]);
+    fakeLinearControl.setState(draft.id, "started");
+    await refreshLinearStatus(db, fakeLinear);
+    expect(await card(b.reference)).toMatchObject({ lane: "in_progress", locked: true });
+    await mutateGrouping(db, triager, { type: "split", reference: a.reference });
+    await group([b.reference, c.reference]);
+    expect(await card(c.reference)).toMatchObject({
+      lane: "in_progress", locked: true, linear: { identifier: draft.issue!.identifier },
+    });
+    fakeLinearControl.setState(draft.id, "completed");
+    await refreshLinearStatus(db, fakeLinear);
+    expect(await card(a.reference)).toMatchObject({ kind: "report", lane: "completed" });
+    expect(await card(c.reference)).toMatchObject({ kind: "group", lane: "completed" });
+    await mutateGrouping(db, triager, { type: "split", reference: c.reference });
+    await group([a.reference, b.reference, c.reference]);
+    const handler = createReportCommentHandler(async () => fakeLinear);
+    for (const { id } of [a, b, c])
+      await runDueJobs(db, { [LINEAR_REPORT_COMMENT_JOB]: handler }, { reportId: id });
+    expect(fakeLinearControl.comments()).toEqual([
+      expect.objectContaining({ issueId: draft.id, reference: b.reference }),
+      expect.objectContaining({ issueId: draft.id, reference: c.reference }),
+    ]);
+  });
+
+  it("links an existing group to an incoming report's issue and retires its unsent draft", async () => {
+    const db = handle.db;
+    fakeLinearControl.reset();
+    const [a, b, c] = await Promise.all([report(), report(), report()]);
+    await mutateGrouping(db, triager, {
+      type: "group", title: prefix + " existing", references: [a.reference, b.reference],
+    });
+    const { key, groupId } = await card(a.reference);
+    await placeWorkItem(db, { key, lane: "to_do", personaId: owner.id });
+    const { drafts } = await prepareDrafts(db, { keys: [key], personaId: owner.id });
+    const { id, title, description, priority } = drafts[0]!;
+    const original = await handOff(reportKey(c.reference));
+    await db.insert(groupProposals).values({ groupId: groupId!, reportId: c.id, reason: "Same problem" });
+    await mutateGrouping(db, triager, {
+      type: "assign", assignments: [{ reference: c.reference, groupId: groupId! }],
+    });
+    expect(await card(a.reference)).toMatchObject({
+      key, locked: true, lane: "backlog", linear: { identifier: original.issue!.identifier },
+    });
+    expect((await prepareDrafts(db, { keys: [key], personaId: owner.id })).drafts).toEqual([]);
+    await confirmDrafts(db, fakeLinear, { edits: [{ id, title, description, priority }], personaId: owner.id });
+    expect(fakeLinearControl.issues()).toHaveLength(1);
+    const handler = createReportCommentHandler(async () => fakeLinear);
+    for (const member of [a, b, c])
+      await runDueJobs(db, { [LINEAR_REPORT_COMMENT_JOB]: handler }, { reportId: member.id });
+    expect(fakeLinearControl.comments().map(({ reference }) => reference)).toEqual([a.reference, b.reference]);
+  });
+
+  it("keeps work on different Linear issues separate, including an inherited issue", async () => {
+    const db = handle.db;
+    fakeLinearControl.reset();
+    const [a, b, c] = await Promise.all([report(), report(), report()]);
+    const first = await handOff(reportKey(a.reference));
+    const second = await handOff(reportKey(c.reference));
+    await mutateGrouping(db, triager, {
+      type: "group", title: prefix + " first issue", references: [a.reference, b.reference],
+    });
+    await mutateGrouping(db, triager, { type: "split", reference: b.reference });
+    await expect(mutateGrouping(db, triager, {
+      type: "group", title: prefix + " conflict", references: [b.reference, c.reference],
+    })).rejects.toThrow(/different Linear issues/i);
+    expect(await card(b.reference)).toMatchObject({ kind: "report", linear: { identifier: first.issue!.identifier } });
+    expect(await card(c.reference)).toMatchObject({ kind: "report", linear: { identifier: second.issue!.identifier } });
+  });
+
+  it("keeps an unconfirmed handoff available for retry before changing its membership", async () => {
+    const db = handle.db;
+    fakeLinearControl.reset();
+    const [a, b] = await Promise.all([report(), report()]);
+    fakeLinearControl.setScript([{ timeoutAfterSuccess: true }]);
+    const draft = await handOff(reportKey(a.reference));
+    expect(draft.status).toBe("unconfirmed");
+    const group = () => mutateGrouping(db, triager, {
+      type: "group", title: prefix + " pending", references: [a.reference, b.reference],
+    });
+    await expect(group()).rejects.toThrow(/retry.*Linear/i);
+    expect(await card(a.reference)).toMatchObject({ kind: "report", lane: "backlog" });
+    const retry = await handOff(reportKey(a.reference));
+    expect(retry).toMatchObject({ id: draft.id, status: "linked" });
+    await group();
+    expect(await card(b.reference)).toMatchObject({ locked: true, linear: { identifier: retry.issue!.identifier } });
+    expect(fakeLinearControl.issues()).toHaveLength(1);
+  });
+
+  it("does not move evidence during an in-flight Linear confirmation", async () => {
+    const db = handle.db;
+    fakeLinearControl.reset();
+    const [a, b] = await Promise.all([report(), report()]);
+    const key = reportKey(a.reference);
+    await placeWorkItem(db, { key, lane: "backlog", personaId: owner.id });
+    const { drafts } = await prepareDrafts(db, { keys: [key], personaId: owner.id });
+    const { id, title, description, priority } = drafts[0]!;
+    let started!: () => void, release!: () => void;
+    const inFlight = new Promise<void>((resolve) => { started = resolve; });
+    const response = new Promise<void>((resolve) => { release = resolve; });
+    const handoff = confirmDrafts(db, {
+      ...fakeLinear,
+      async createIssue(input) {
+        started();
+        await response;
+        return fakeLinear.createIssue(input);
+      },
+    }, { edits: [{ id, title, description, priority }], personaId: owner.id });
+    await inFlight;
+    try {
+      await expect(mutateGrouping(db, triager, {
+        type: "group", title: prefix + " in flight", references: [a.reference, b.reference],
+      })).rejects.toThrow(/handoff is in progress/i);
+    } finally {
+      release();
+      await handoff;
+    }
+    expect(await card(a.reference)).toMatchObject({ kind: "report", locked: true });
+  });
+
   it("approves only selected suggestions, retaining earlier acknowledgment and leaving others unread", async () => {
     const db = handle.db;
     const [a, b, c] = await Promise.all([report(), report(), report()]);

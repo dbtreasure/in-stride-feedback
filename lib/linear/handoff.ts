@@ -1,7 +1,7 @@
 import type { LinearFields } from "./fields";
 // Server only. Staff draft issues, confirm creation and follow their status.
 // The caller checks the staff role before opening the database.
-import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { Db } from "@/lib/db/client";
 import {
   linearDrafts, linearReportLinks, reportGroupings, reports, workItemPlacements,
@@ -204,15 +204,16 @@ export async function prepareDrafts(
       prepared.refused.push({ key, reason: "not_found" });
       continue;
     }
-    // A split report can be linked through its old group, with no draft of
-    // its own. A stale handoff request must not make it a second issue.
-    if (item.linear && owner.reportId) {
-      const [inherited] = await db.select({ id: linearReportLinks.id }).from(linearReportLinks)
-        .where(eq(linearReportLinks.reportId, owner.reportId)).limit(1);
-      if (inherited) {
-        prepared.refused.push({ key, reason: "already_linked" });
-        continue;
-      }
+    // An inherited issue has no draft of its own on this work item. Only a
+    // directly linked draft may be reopened, never a stale unsent draft.
+    if (item.linear) {
+      const [direct] = await db.select().from(linearDrafts).where(and(
+        eq(linearDrafts.status, "linked"),
+        owner.groupId ? eq(linearDrafts.groupId, owner.groupId) : eq(linearDrafts.reportId, owner.reportId!),
+      ));
+      if (direct) prepared.drafts.push(view({ draft: direct, reference: ref.kind === "report" ? ref.reference : null }, item));
+      else prepared.refused.push({ key, reason: "already_linked" });
+      continue;
     }
     const content = draftContent(
       item,
@@ -485,49 +486,69 @@ export async function refreshLinearStatus(
   linear: LinearPort,
 ): Promise<{ checked: number; moved: number }> {
   const linked = await db
-    .select({ draft: linearDrafts, reference: reports.reference })
+    .select({
+      id: linearDrafts.id,
+      reportId: linearDrafts.reportId,
+      groupId: linearDrafts.groupId,
+      state: linearDrafts.issueStateType,
+    })
     .from(linearDrafts)
-    .leftJoin(reports, eq(reports.id, linearDrafts.reportId))
     .where(eq(linearDrafts.status, "linked"));
   if (linked.length === 0) return { checked: 0, moved: 0 };
   const issues = new Map(
-    (await linear.findIssues(linked.map((row) => row.draft.id))).map((issue) => [issue.id, issue]),
+    (await linear.findIssues(linked.map(({ id }) => id))).map((issue) => [issue.id, issue]),
   );
   let moved = 0;
-  for (const row of linked) {
-    const issue = issues.get(row.draft.id);
-    const key = keyOf(row);
-    if (!issue || !key) continue;
-    // Everything stored about the issue is Linear's own, as it stands now.
-    await db
-      .update(linearDrafts)
-      .set({
-        title: issue.title,
-        description: issue.description,
-        priority: issue.priority,
-        issueIdentifier: issue.identifier,
-        issueUrl: issue.url,
-        issueStateName: issue.stateName,
-        issueStateType: issue.stateType,
-        statusCheckedAt: sql`now()`,
-      })
-      .where(eq(linearDrafts.id, row.draft.id));
-    const lane = laneForState(issue.stateType);
-    if (lane === null || issue.stateType === row.draft.issueStateType) continue;
-    if (await follow(db, key, lane)) moved += 1;
-    if (row.draft.groupId) {
-      // The original draft remains on the group even when all members leave.
-      // Follow the same issue on each standalone card that inherited its link.
-      const children = db.select({ id: linearReportLinks.reportId }).from(linearReportLinks)
-        .leftJoin(reportGroupings, eq(reportGroupings.reportId, linearReportLinks.reportId))
-        .where(and(eq(linearReportLinks.draftId, row.draft.id), isNull(reportGroupings.groupId)));
-      const updated = await db.update(workItemPlacements)
+  for (const draft of linked) {
+    const issue = issues.get(draft.id);
+    if (!issue) continue;
+    // Keep the draft locked until its current cards have moved. A concurrent
+    // grouping or split then sees the new lane when it copies a placement.
+    moved += await db.transaction(async (tx) => {
+      await tx
+        .update(linearDrafts)
+        .set({
+          title: issue.title,
+          description: issue.description,
+          priority: issue.priority,
+          issueIdentifier: issue.identifier,
+          issueUrl: issue.url,
+          issueStateName: issue.stateName,
+          issueStateType: issue.stateType,
+          statusCheckedAt: sql`now()`,
+        })
+        .where(eq(linearDrafts.id, draft.id));
+      const lane = laneForState(issue.stateType);
+      if (lane === null || draft.state === issue.stateType) return 0;
+
+      // One issue can cover several current groups and standalone reports.
+      const members = tx.$with("members").as(
+        tx.select({ id: reports.id, groupId: reportGroupings.groupId })
+          .from(reports)
+          .leftJoin(reportGroupings, eq(reportGroupings.reportId, reports.id))
+          .where(or(
+            draft.reportId ? eq(reports.id, draft.reportId) : undefined,
+            draft.groupId ? eq(reportGroupings.groupId, draft.groupId) : undefined,
+            inArray(reports.id, tx.select({ id: linearReportLinks.reportId }).from(linearReportLinks)
+              .where(eq(linearReportLinks.draftId, draft.id))),
+          )),
+      );
+      const updated = await tx.with(members).update(workItemPlacements)
         .set({ savedLane: lane, draftLane: null, updatedAt: sql`now()` })
-        .where(and(inArray(workItemPlacements.reportId, children),
-          sql`${workItemPlacements.savedLane} is distinct from ${lane}`))
+        .where(and(
+          or(
+            inArray(workItemPlacements.reportId, tx.select({ id: members.id }).from(members)
+              .where(isNull(members.groupId))),
+            inArray(workItemPlacements.groupId, tx.select({ id: members.groupId }).from(members)),
+          ),
+          or(
+            sql`${workItemPlacements.savedLane} is distinct from ${lane}`,
+            sql`${workItemPlacements.draftLane} is not null`,
+          ),
+        ))
         .returning({ id: workItemPlacements.id });
-      moved += updated.length;
-    }
+      return updated.length;
+    });
   }
   return { checked: linked.length, moved };
 }
