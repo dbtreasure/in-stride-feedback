@@ -5,6 +5,7 @@ import { Refused } from "@/components/in-stride/Refused";
 import { ROLE_LABEL, STAFF_ROLES, hasRole } from "@/lib/access/persona";
 import { currentVisitor } from "@/lib/access/server";
 import { getDb } from "@/lib/db/client";
+import { startDueJobs } from "@/lib/jobs/app";
 import { listReports, type ListedReport } from "@/lib/reports/store";
 import "./triage.css";
 
@@ -58,6 +59,8 @@ export default async function InboxPage() {
   }
 
   const reports = await loadReports();
+  // Using the Inbox is what moves waiting background jobs along (docs/adr/0002).
+  startDueJobs();
   return (
     <div className="page page-wide">
       <header className="masthead">

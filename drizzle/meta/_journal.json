@@ -29,6 +29,13 @@
       "when": 1797810846296,
       "tag": "0003_firms_attorneys_personas",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797811866578,
+      "tag": "0004_jobs_and_tags",
+      "breakpoints": true
     }
   ]
 }

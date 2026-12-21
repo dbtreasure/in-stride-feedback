@@ -7,10 +7,13 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
+  unique,
   uuid,
 } from "drizzle-orm/pg-core";
+import { JOB_STATES } from "../jobs/schedule";
 
 export const REPORT_RATINGS = ["terrible", "not_good", "fine", "great"] as const;
 export type ReportRating = (typeof REPORT_RATINGS)[number];
@@ -264,3 +267,138 @@ export type Message = typeof messages.$inferSelect;
 export type Task = typeof tasks.$inferSelect;
 export type Trigger = typeof triggers.$inferSelect;
 export type FeedbackPrompt = typeof feedbackPrompts.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// Background jobs and report tags (ticket 06). See docs/adr/0002.
+// ---------------------------------------------------------------------------
+
+export const jobState = pgEnum("job_state", JOB_STATES);
+
+/**
+ * What a job carries besides its kind and report. A job that reads a report's
+ * evidence records the evidence version it read here, so a result computed
+ * from superseded evidence can be recognised and discarded.
+ */
+export type JobPayload = {
+  evidenceVersion?: number;
+  [key: string]: unknown;
+};
+
+/**
+ * A background job: slow or fallible work written in the same transaction as
+ * the event that causes it. The kind names the handler that does the work.
+ */
+export const jobs = pgTable(
+  "jobs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    kind: text("kind").notNull(),
+    /** The report the work is for. Null for work that concerns no one report. */
+    reportId: uuid("report_id").references(() => reports.id, { onDelete: "cascade" }),
+    payload: jsonb("payload").$type<JobPayload>().notNull().default({}),
+    state: jobState("state").notNull().default("pending"),
+    /** Attempts started so far, the one in progress included. */
+    attempts: integer("attempts").notNull().default(0),
+    /** When the job may next be started. */
+    runAt: timestamp("run_at", { withTimezone: true }).notNull().defaultNow(),
+    /** When the attempt in progress was claimed. Null unless running. */
+    claimedAt: timestamp("claimed_at", { withTimezone: true }),
+    /** Why the latest failed attempt failed. For staff, never for an attorney. */
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("jobs_due_idx").on(table.state, table.runAt),
+    index("jobs_report_idx").on(table.reportId, table.kind, table.createdAt),
+    check("jobs_attempts_not_negative", sql`${table.attempts} >= 0`),
+  ],
+);
+
+/** The small seeded list a report's tags are chosen from. See lib/tags/catalog.mjs. */
+export const tags = pgTable("tags", {
+  id: text("id").primaryKey(),
+  label: text("label").notNull().unique(),
+  /** What the tag means, shown to staff and to the model that proposes tags. */
+  description: text("description").notNull(),
+  position: integer("position").notNull(),
+});
+
+/** How an approved tag came to be on a report. */
+export const TAG_ORIGINS = ["proposal", "manual"] as const;
+export type TagOrigin = (typeof TAG_ORIGINS)[number];
+export const tagOrigin = pgEnum("tag_origin", TAG_ORIGINS);
+
+/**
+ * A report's tags: only what a staff member approved or added by hand. An AI
+ * suggestion is never here until someone approves it (see GLOSSARY.md).
+ */
+export const reportTags = pgTable(
+  "report_tags",
+  {
+    reportId: uuid("report_id")
+      .notNull()
+      .references(() => reports.id, { onDelete: "cascade" }),
+    tagId: text("tag_id")
+      .notNull()
+      .references(() => tags.id),
+    origin: tagOrigin("origin").notNull(),
+    /** The staff persona who approved or added it. */
+    addedBy: text("added_by")
+      .notNull()
+      .references(() => personas.id),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [primaryKey({ columns: [table.reportId, table.tagId] })],
+);
+
+/** What became of a proposed tag. Only a staff member moves it on from proposed. */
+export const TAG_PROPOSAL_STATUSES = ["proposed", "approved", "dismissed"] as const;
+export type TagProposalStatus = (typeof TAG_PROPOSAL_STATUSES)[number];
+export const tagProposalStatus = pgEnum("tag_proposal_status", TAG_PROPOSAL_STATUSES);
+
+/**
+ * A tag AI proposed for a report, with its reason. Stored apart from the
+ * report's tags. A decided proposal is kept, so a later AI run can neither
+ * undo an approval nor propose again what a staff member dismissed.
+ */
+export const tagProposals = pgTable(
+  "tag_proposals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reportId: uuid("report_id")
+      .notNull()
+      .references(() => reports.id, { onDelete: "cascade" }),
+    tagId: text("tag_id")
+      .notNull()
+      .references(() => tags.id),
+    reason: text("reason").notNull(),
+    status: tagProposalStatus("status").notNull().default("proposed"),
+    /** The job that produced it, and the evidence version that job read. */
+    jobId: uuid("job_id").references(() => jobs.id, { onDelete: "set null" }),
+    evidenceVersion: integer("evidence_version"),
+    decidedBy: text("decided_by").references(() => personas.id),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique("tag_proposals_report_tag_unique").on(table.reportId, table.tagId),
+    check(
+      "tag_proposals_decision_complete",
+      sql`(${table.status} = 'proposed') = (${table.decidedBy} is null) and (${table.decidedBy} is null) = (${table.decidedAt} is null)`,
+    ),
+  ],
+);
+
+export type Job = typeof jobs.$inferSelect;
+export type Tag = typeof tags.$inferSelect;
+export type ReportTag = typeof reportTags.$inferSelect;
+export type TagProposal = typeof tagProposals.$inferSelect;
