@@ -11,6 +11,7 @@ import {
   firms,
   reports,
   tasks,
+  triggers,
   type CommentSource,
   type Report,
   type ReportRating,
@@ -174,7 +175,8 @@ export async function saveRating(
 }
 
 export type SetCommentResult =
-  | { status: "saved"; report: Report }
+  /** `created` is false when the same comment had already been saved. */
+  | { status: "saved"; report: Report; created: boolean }
   | { status: "already_commented"; report: Report }
   | { status: "not_found" };
 
@@ -211,13 +213,82 @@ export async function setComment(
     })
     .where(and(eq(reports.reference, input.reference), isNull(reports.comment)))
     .returning();
-  if (updated) return { status: "saved", report: updated };
+  if (updated) return { status: "saved", report: updated, created: true };
 
   const existing = await getReportByReference(db, input.reference);
   if (!existing) return { status: "not_found" };
-  return existing.comment === comment && existing.commentSource === input.source
-    ? { status: "saved", report: existing }
+  // The same words again are the comment already saved, however the repeat
+  // describes their authorship; what was recorded first stands.
+  return existing.comment === comment
+    ? { status: "saved", report: existing, created: false }
     : { status: "already_commented", report: existing };
+}
+
+/**
+ * What the attorney began from: Esquire's suggested comment (sent as shown or
+ * after accepting it for editing) or an empty field.
+ */
+export const COMMENT_BASES = ["suggestion", "own"] as const;
+export type CommentBasis = (typeof COMMENT_BASES)[number];
+
+/**
+ * The attorney's one comment on a report they made in `conversationId`.
+ *
+ * Authorship is decided here, against the suggested comment stored for the
+ * report's rating: the suggestion unchanged is `accepted`, a suggestion the
+ * attorney changed is `edited`, anything else is `written`. A report that was
+ * offered no suggestion (the feedback form) is always `written`.
+ *
+ * A report in another conversation is reported as not found.
+ */
+export async function addComment(
+  db: Db,
+  input: {
+    reference: string;
+    conversationId: string;
+    comment: string;
+    basis: CommentBasis;
+  },
+): Promise<SetCommentResult> {
+  const comment = input.comment.trim();
+  if (!comment || comment.length > MAX_COMMENT_CHARS) {
+    throw new InvalidReportInputError(
+      `A comment must be between 1 and ${MAX_COMMENT_CHARS} characters.`,
+    );
+  }
+  if (!COMMENT_BASES.includes(input.basis)) {
+    throw new InvalidReportInputError("The comment is not valid.");
+  }
+  if (
+    !REFERENCE_PATTERN.test(input.reference) ||
+    !isConversationId(input.conversationId)
+  ) {
+    return { status: "not_found" };
+  }
+
+  const [target] = await db
+    .select({ rating: reports.rating, suggestions: triggers.suggestions })
+    .from(reports)
+    .leftJoin(feedbackPrompts, eq(feedbackPrompts.id, reports.promptId))
+    .leftJoin(triggers, eq(triggers.id, feedbackPrompts.triggerId))
+    .where(
+      and(
+        eq(reports.reference, input.reference),
+        eq(reports.conversationId, input.conversationId),
+      ),
+    );
+  if (!target) return { status: "not_found" };
+
+  const suggestion = target.suggestions?.[target.rating]?.trim();
+  const source: CommentSource = !suggestion
+    ? "written"
+    : comment === suggestion
+      ? "accepted"
+      : input.basis === "suggestion"
+        ? "edited"
+        : "written";
+
+  return setComment(db, { reference: input.reference, comment, source });
 }
 
 export async function getReportByReference(

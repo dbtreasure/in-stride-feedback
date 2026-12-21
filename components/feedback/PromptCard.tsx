@@ -5,6 +5,7 @@ import type { PromptView } from "@/lib/conversations/store";
 import type { ReportRating } from "@/lib/db/schema";
 import { ReportRequestError, submitRating } from "@/lib/reports/client";
 import type { ReportView } from "@/lib/reports/handler";
+import { CommentBox, keepFocus } from "./CommentBox";
 
 const RATINGS: { value: ReportRating; label: string }[] = [
   { value: "terrible", label: "Terrible" },
@@ -16,7 +17,8 @@ const RATINGS: { value: ReportRating; label: string }[] = [
 type State =
   | { name: "ready" }
   | { name: "saving" }
-  | { name: "saved"; report: ReportView }
+  /** `commented`: the report's one comment has been sent from this card. */
+  | { name: "saved"; report: ReportView; commented: boolean }
   | { name: "error"; message: string; rating: ReportRating };
 
 /** One submission key per prompt, so a retry repeats the same submission. */
@@ -32,7 +34,9 @@ function submissionKeyFor(promptId: string): string {
 /**
  * The feedback prompt: Esquire's one unrequested invitation to rate a task.
  * It appears under the reply that earned it, never takes focus and leaves
- * the chat draft alone. One click saves the rating as a report.
+ * the chat draft alone. One click saves the rating as a report, and the
+ * optional comment box opens in the same card. Dismissing the card discards
+ * any unsent comment and keeps the rating.
  */
 export function PromptCard({
   prompt,
@@ -42,7 +46,10 @@ export function PromptCard({
   conversationId: string;
 }) {
   const [state, setState] = useState<State>(
-    prompt.report ? { name: "saved", report: prompt.report } : { name: "ready" },
+    // A prompt that arrives already answered offers no comment box.
+    prompt.report
+      ? { name: "saved", report: prompt.report, commented: true }
+      : { name: "ready" },
   );
   const [dismissed, setDismissed] = useState(false);
   const inFlight = useRef(false);
@@ -67,7 +74,7 @@ export function PromptCard({
         conversationId,
         promptId: prompt.id,
       });
-      if (live.current) setState({ name: "saved", report });
+      if (live.current) setState({ name: "saved", report, commented: false });
     } catch (error) {
       if (!live.current) return;
       setState({
@@ -99,6 +106,7 @@ export function PromptCard({
           type="button"
           className="prompt-card-close"
           aria-label="Dismiss feedback prompt"
+          onMouseDown={keepFocus}
           onClick={() => setDismissed(true)}
         >
           ×
@@ -112,6 +120,7 @@ export function PromptCard({
               key={value}
               type="button"
               className="button"
+              onMouseDown={keepFocus}
               onClick={() => void rate(value)}
               disabled={state.name === "saving"}
             >
@@ -125,7 +134,11 @@ export function PromptCard({
         {state.name === "saving" && <p className="hint">Saving your rating…</p>}
         {state.name === "saved" && (
           <p>
-            <strong>Thanks, your rating is saved.</strong>{" "}
+            <strong>
+              {state.commented && !prompt.report
+                ? "Thanks, we added your comment."
+                : "Thanks, your rating is saved."}
+            </strong>{" "}
             <span className="hint">
               You rated this{" "}
               <span data-testid="saved-rating">
@@ -139,6 +152,16 @@ export function PromptCard({
           </p>
         )}
       </div>
+
+      {state.name === "saved" && !state.commented && (
+        <CommentBox
+          reference={state.report.reference}
+          conversationId={conversationId}
+          rating={state.report.rating}
+          suggestion={prompt.suggestions?.[state.report.rating]}
+          onSent={() => setState({ ...state, commented: true })}
+        />
+      )}
 
       {state.name === "error" && (
         <div className="notice notice-error" role="alert">
