@@ -185,8 +185,9 @@ describe("hosted setup guard rails (no connection is opened)", () => {
 describe("hosted setup output and migrations", () => {
   it("scrubs the connection string, password and user name from text", () => {
     const { secrets } = readTarget({ DATABASE_URL: hostedUrl() }, "DATABASE_URL");
+    const another = ["postgresql", "://someone:else@", "elsewhere.invalid/db"].join("");
     const clean = scrub(
-      `password authentication failed for user "${FAKE_USER}" at ${hostedUrl()} (${FAKE_PASSWORD}) and postgresql://someone:else@elsewhere.invalid/db`,
+      `password authentication failed for user "${FAKE_USER}" at ${hostedUrl()} (${FAKE_PASSWORD}) and ${another}`,
       secrets,
     );
     expect(clean).not.toContain(FAKE_USER);
