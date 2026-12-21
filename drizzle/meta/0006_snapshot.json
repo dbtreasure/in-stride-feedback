@@ -1,5 +1,5 @@
 {
-  "id": "d7cc11b1-4980-4161-80be-f80501f589a5",
+  "id": "022629d5-3615-499b-a878-ae83f6cd4aad",
   "prevId": "dbd6f398-99fb-4d79-82d9-a0fcb29f5e6b",
   "version": "7",
   "dialect": "postgresql",
@@ -843,104 +843,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.receipts": {
-      "name": "receipts",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "report_id": {
-          "name": "report_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "state": {
-          "name": "state",
-          "type": "receipt_state",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'queued'"
-        },
-        "provider_email_id": {
-          "name": "provider_email_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "not_sent_reason": {
-          "name": "not_sent_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "receipts_report_id_reports_id_fk": {
-          "name": "receipts_report_id_reports_id_fk",
-          "tableFrom": "receipts",
-          "tableTo": "reports",
-          "columnsFrom": [
-            "report_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "receipts_report_unique": {
-          "name": "receipts_report_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "report_id"
-          ]
-        },
-        "receipts_provider_email_unique": {
-          "name": "receipts_provider_email_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "provider_email_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "receipts_provider_email_matches_state": {
-          "name": "receipts_provider_email_matches_state",
-          "value": "(\"receipts\".\"state\" in ('accepted', 'delivered', 'bounced')) = (\"receipts\".\"provider_email_id\" is not null)"
-        },
-        "receipts_not_sent_reason_matches_state": {
-          "name": "receipts_not_sent_reason_matches_state",
-          "value": "(\"receipts\".\"state\" = 'not_sent') = (\"receipts\".\"not_sent_reason\" is not null)"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.report_tags": {
       "name": "report_tags",
       "schema": "",
@@ -1119,6 +1021,13 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "evidence_version": {
+          "name": "evidence_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
         },
         "created_at": {
           "name": "created_at",
@@ -1671,17 +1580,6 @@
         "attorney",
         "triager",
         "product_owner"
-      ]
-    },
-    "public.receipt_state": {
-      "name": "receipt_state",
-      "schema": "public",
-      "values": [
-        "queued",
-        "accepted",
-        "delivered",
-        "bounced",
-        "not_sent"
       ]
     },
     "public.report_rating": {

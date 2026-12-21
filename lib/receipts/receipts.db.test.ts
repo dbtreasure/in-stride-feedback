@@ -7,6 +7,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { findPersona, type Persona } from "@/lib/access/persona";
 import type { Classifier } from "@/lib/ai/classifier";
+import { fakeTagger, fakeTaggerControl } from "@/lib/ai/fake-tagger";
 import { appendMessage, classifyLatestTurn } from "@/lib/conversations/store";
 import { connect, type DbHandle } from "@/lib/db/client";
 import { attorneys, conversations, jobs, receipts, reports, type Report } from "@/lib/db/schema";
@@ -17,6 +18,7 @@ import { createEmailWebhookHandler } from "@/lib/email/webhook-handler";
 import { PROPOSE_TAGS_JOB, SEND_RECEIPT_JOB } from "@/lib/jobs/kinds";
 import { enqueueJob, retryJob, runDueJobs, type JobHandlers } from "@/lib/jobs/runner";
 import { addComment, saveRating, setComment } from "@/lib/reports/store";
+import { createProposeTagsHandler } from "@/lib/tags/propose-job";
 import { addReportTag } from "@/lib/tags/store";
 import { addInternalComment, addInternalUpvote, escalate } from "@/lib/triage/internal";
 import { createSendReceiptHandler } from "./send-job";
@@ -50,10 +52,14 @@ beforeAll(() => {
   handle = connect(process.env.DATABASE_URL);
 });
 
-beforeEach(() => fakeEmailControl.reset());
+beforeEach(() => {
+  fakeEmailControl.reset();
+  fakeTaggerControl.reset();
+});
 
 afterAll(async () => {
   fakeEmailControl.reset();
+  fakeTaggerControl.reset();
   if (madeConversations.length > 0) {
     await handle.db.delete(reports).where(inArray(reports.conversationId, madeConversations));
     await handle.db.delete(conversations).where(inArray(conversations.id, madeConversations));
@@ -249,6 +255,58 @@ describe("one receipt per report (real Postgres, email fake)", () => {
     expect(await receiptRows(report)).toHaveLength(1);
     expect(await receiptJobs(report)).toHaveLength(1);
     expect(sentFor(report)).toHaveLength(1);
+  });
+
+  it("is still one after a late comment's reassessment has run, failed and been retried by hand", async () => {
+    const report = await newReport();
+    const everyJob: JobHandlers = {
+      ...handlersWith(CONFIGURED),
+      [PROPOSE_TAGS_JOB]: createProposeTagsHandler(async () => fakeTagger),
+    };
+    const runAll = (now: Date) => runDueJobs(handle.db, everyJob, { now, reportId: report.id });
+    // The rating-only assessment and the receipt both finish first.
+    await runAll(start);
+    expect(await cardReceipt(report)).toMatchObject({ state: "accepted" });
+
+    // The late comment writes a reassessment, which keeps failing.
+    fakeTaggerControl.setScript([], { fail: true });
+    const commented = await setComment(handle.db, {
+      reference: report.reference,
+      comment: "The Word file lost every heading.",
+      source: "written",
+    });
+    expect(commented).toMatchObject({ status: "saved", created: true });
+    const reassessments = await handle.db
+      .select()
+      .from(jobs)
+      .where(and(eq(jobs.reportId, report.id), eq(jobs.kind, PROPOSE_TAGS_JOB)));
+    expect(reassessments).toHaveLength(2);
+    // Each due job is made due again, as if its wait had passed.
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
+      await handle.db.update(jobs).set({ runAt: start }).where(eq(jobs.reportId, report.id));
+      await runAll(after(attempt * 3600));
+    }
+    const [failed] = await handle.db
+      .select()
+      .from(jobs)
+      .where(and(eq(jobs.reportId, report.id), eq(jobs.state, "failed")));
+    expect(failed).toMatchObject({ kind: PROPOSE_TAGS_JOB, attempts: 5 });
+
+    expect(await receiptRows(report)).toHaveLength(1);
+    expect(await receiptJobs(report)).toHaveLength(1);
+    expect(sentFor(report)).toHaveLength(1);
+
+    // A staff member retries the failed job, and it succeeds.
+    fakeTaggerControl.reset();
+    expect(await retryJob(handle.db, failed?.id as string, { now: after(7 * 3600) })).not.toBeNull();
+    expect((await runAll(after(7 * 3600))).ran).toBe(1);
+
+    expect(await receiptRows(report)).toHaveLength(1);
+    const [receiptJob, ...others] = await receiptJobs(report);
+    expect(others).toHaveLength(0);
+    expect(receiptJob).toMatchObject({ state: "done", attempts: 1 });
+    expect(sentFor(report)).toHaveLength(1);
+    expect(await cardReceipt(report)).toMatchObject({ state: "accepted" });
   });
 
   it("is not sent again when its job runs a second time, or when another send job is written for the report", async () => {

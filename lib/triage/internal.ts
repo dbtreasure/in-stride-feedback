@@ -167,6 +167,25 @@ export async function internalUpvoteTallies(
   return tallies;
 }
 
+/**
+ * Which of the given reports are escalated, by reference, for the Inbox list
+ * and the Kanban board. Only the fact of the escalation: who asked and why
+ * stay on the triage card. A reference no report has is never in the answer.
+ * Staff only.
+ */
+export async function escalatedReferences(
+  db: Db,
+  references: readonly string[],
+): Promise<Set<string>> {
+  if (references.length === 0) return new Set();
+  const rows = await db
+    .select({ reference: reports.reference })
+    .from(escalations)
+    .innerJoin(reports, eq(reports.id, escalations.reportId))
+    .where(inArray(reports.reference, [...new Set(references)]));
+  return new Set(rows.map((row) => row.reference));
+}
+
 /** The internal upvote tally of one report. */
 export async function internalUpvoteTally(db: Db, reference: string): Promise<number> {
   return (await internalUpvoteTallies(db, [reference])).get(reference) ?? 0;

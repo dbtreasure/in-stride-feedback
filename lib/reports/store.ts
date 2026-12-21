@@ -1,5 +1,6 @@
 import { randomInt } from "node:crypto";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { enqueueReassessment } from "@/lib/assessment/evidence";
 import type { Db } from "@/lib/db/client";
 import {
   COMMENT_SOURCES,
@@ -217,16 +218,24 @@ export async function setComment(
   }
   if (!REFERENCE_PATTERN.test(input.reference)) return { status: "not_found" };
 
-  const [updated] = await db
-    .update(reports)
-    .set({
-      comment,
-      commentSource: input.source,
-      commentedAt: sql`now()`,
-      updatedAt: sql`now()`,
-    })
-    .where(and(eq(reports.reference, input.reference), isNull(reports.comment)))
-    .returning();
+  // The comment is new evidence: the evidence version moves and the
+  // reassessment is written with it, or neither is (docs/adr/0002). A repeat
+  // or a refused comment saves nothing, so it writes no job.
+  const updated = await db.transaction(async (tx) => {
+    const [report] = await tx
+      .update(reports)
+      .set({
+        comment,
+        commentSource: input.source,
+        commentedAt: sql`now()`,
+        evidenceVersion: sql`${reports.evidenceVersion} + 1`,
+        updatedAt: sql`now()`,
+      })
+      .where(and(eq(reports.reference, input.reference), isNull(reports.comment)))
+      .returning();
+    if (report) await enqueueReassessment(tx, { reportId: report.id });
+    return report;
+  });
   if (updated) return { status: "saved", report: updated, created: true };
 
   const existing = await getReportByReference(db, input.reference);

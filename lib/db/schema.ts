@@ -239,6 +239,7 @@ export const reports = pgTable(
     comment: text("comment"),
     commentSource: commentSource("comment_source"),
     commentedAt: timestamp("commented_at", { withTimezone: true }),
+    evidenceVersion: integer("evidence_version").notNull().default(1), // counts up when a comment arrives; see lib/assessment/evidence.ts
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

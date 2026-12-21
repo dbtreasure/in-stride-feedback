@@ -210,6 +210,13 @@ Observed on 2026-12-20, three runs, same result each time: the complete review w
   doing. A later AI run never changes what a staff member decided. **The real
   tagging adapter (`lib/ai/openai-tagger.ts`) has not been run against
   OpenAI; only the fake has been exercised.**
+- `lib/assessment/` — the evidence version rule. A report's evidence version
+  increases when a comment arrives, and the comment writes a reassessment job
+  in the same transaction. A job reads the version before the evidence and
+  its result is stored only if the version is still current
+  (`storeIfEvidenceCurrent`); a result computed from older evidence is
+  discarded. A reassessment replaces only proposals nobody has decided. It is
+  still one report.
 - `lib/receipts/` and `lib/email/` — receipts. Creating a report queues its
   one receipt (a `receipts` row, unique per report, and a `send_receipt` job)
   in the same transaction; a comment, a reassessment or a retry never queues

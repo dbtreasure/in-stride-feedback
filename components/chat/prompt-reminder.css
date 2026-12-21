@@ -1,0 +1,17 @@
+/* The way back to a feedback prompt that has scrolled out of sight: one
+   compact button between the transcript and the composer. */
+
+.prompt-reminder {
+  display: flex;
+  justify-content: flex-end;
+  margin: -0.25rem 0;
+}
+
+.prompt-reminder .button {
+  min-height: 2rem;
+  padding: 0.25rem 0.75rem;
+  font-size: 0.875rem;
+  color: var(--accent);
+  border-color: var(--border);
+  border-radius: 999px;
+}

@@ -8,8 +8,10 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type MouseEvent,
 } from "react";
 import { track } from "@/lib/analytics/events";
+import { keepFocus } from "@/components/feedback/CommentBox";
 import { PromptCard } from "@/components/feedback/PromptCard";
 import {
   ChatRequestError,
@@ -20,6 +22,7 @@ import {
 import type { PromptView } from "@/lib/conversations/store";
 import { SCENARIOS, type ScenarioId } from "@/lib/scenarios/transcripts";
 import { CHAT_LIMITS, type ChatMessage } from "@/lib/chat/types";
+import "./prompt-reminder.css";
 
 interface UiMessage extends ChatMessage {
   /** Stable id, so later features can refer to a specific message. */
@@ -71,7 +74,13 @@ export function Chat({
   /** The scenario being played and the index of its next scripted turn. */
   const [scenario, setScenario] = useState<ScenarioStep | null>(null);
 
+  /** Feedback prompts the attorney has rated or dismissed in this chat. */
+  const [settledPrompts, setSettledPrompts] = useState<readonly string[]>([]);
+  /** The prompt whose card was last seen scrolling out of sight, if any. */
+  const [hiddenPromptId, setHiddenPromptId] = useState<string | null>(null);
+
   const abortRef = useRef<AbortController | null>(null);
+  const openPromptRef = useRef<HTMLElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const inputId = useId();
@@ -86,6 +95,24 @@ export function Chat({
   }, [messages, phase]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
+
+  // The latest feedback prompt still waiting for an answer, if any.
+  const openPromptId =
+    messages.findLast(
+      ({ prompt }) => prompt && !prompt.report && !settledPrompts.includes(prompt.id),
+    )?.prompt?.id ?? null;
+
+  // Later replies can push that prompt's card out of sight. Watch for it, so
+  // a way back can be offered by the composer (see `showOpenPrompt`).
+  useEffect(() => {
+    const card = openPromptRef.current;
+    if (openPromptId === null || !card) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry) setHiddenPromptId(entry.isIntersecting ? null : openPromptId);
+    });
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [openPromptId]);
 
   useEffect(() => {
     if (focusOnMount) inputRef.current?.focus();
@@ -216,6 +243,22 @@ export function Chat({
     inputRef.current?.focus();
   }
 
+  /**
+   * Brings the open feedback prompt's own card back into view. A mouse click
+   * leaves focus where it was (the button keeps it out with `keepFocus`). A
+   * keyboard user, whose focus is on the button about to disappear, is put
+   * on the card's ratings.
+   */
+  function showOpenPrompt(event: MouseEvent<HTMLButtonElement>) {
+    const card = openPromptRef.current;
+    if (!card) return;
+    const fromKeyboard = document.activeElement === event.currentTarget;
+    card.scrollIntoView({ block: "nearest" });
+    if (fromKeyboard) {
+      card.querySelector<HTMLButtonElement>('[role="group"] button')?.focus();
+    }
+  }
+
   function onSubmit(event: FormEvent) {
     event.preventDefault();
     send(input);
@@ -316,7 +359,15 @@ export function Chat({
               <div className="bubble">{message.content}</div>
               {message.stopped && <span className="meta">Stopped early</span>}
               {message.prompt && (
-                <PromptCard prompt={message.prompt} conversationId={conversationId} />
+                <PromptCard
+                  prompt={message.prompt}
+                  conversationId={conversationId}
+                  cardRef={message.prompt.id === openPromptId ? openPromptRef : undefined}
+                  onSettled={() => {
+                    const settled = message.prompt?.id;
+                    if (settled) setSettledPrompts((current) => [...current, settled]);
+                  }}
+                />
               )}
             </li>
           ))}
@@ -367,6 +418,19 @@ export function Chat({
           </div>
         )}
       </div>
+
+      {openPromptId !== null && hiddenPromptId === openPromptId && (
+        <div className="prompt-reminder">
+          <button
+            type="button"
+            className="button button-quiet"
+            onMouseDown={keepFocus}
+            onClick={showOpenPrompt}
+          >
+            Rate the earlier result
+          </button>
+        </div>
+      )}
 
       <form className="composer" onSubmit={onSubmit}>
         <label htmlFor={inputId} className="visually-hidden">
