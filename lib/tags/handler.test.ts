@@ -30,6 +30,7 @@ function routesFor(visitor: Visitor) {
   const every = () => [
     routes.getTagging(new Request(`http://localhost/api/inbox/reports/${REFERENCE}/tagging`), report),
     routes.addTag(post({ tagId: "praise" }), report),
+    routes.addTag(post({ label: "Billing dispute" }), report),
     routes.removeTag(post({ tagId: "praise" }), report),
     routes.decideProposal(post({ tagId: "praise", decision: "approve" }), report),
     routes.retryJob(post({}), { params: Promise.resolve({ reference: REFERENCE, jobId: JOB_ID }) }),
@@ -60,6 +61,6 @@ describe("tagging routes", () => {
     const { getDb, every } = routesFor({ access: "granted", persona: findPersona(id) });
     // The stand-in database is unconfigured, so getting this far answers 503.
     for (const response of await Promise.all(every())) expect(response.status).toBe(503);
-    expect(getDb).toHaveBeenCalledTimes(5);
+    expect(getDb).toHaveBeenCalledTimes(6);
   });
 });
