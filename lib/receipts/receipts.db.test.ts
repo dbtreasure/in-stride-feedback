@@ -15,6 +15,7 @@ import type { EmailConfig } from "@/lib/email/config";
 import { fakeEmailControl, fakeEmailSender } from "@/lib/email/fake-sender";
 import { signedWebhookHeaders } from "@/lib/email/sign-for-test";
 import { createEmailWebhookHandler } from "@/lib/email/webhook-handler";
+import { getChangeToken } from "@/lib/inbox/rows";
 import { PROPOSE_TAGS_JOB, SEND_RECEIPT_JOB } from "@/lib/jobs/kinds";
 import { enqueueJob, retryJob, runDueJobs, type JobHandlers } from "@/lib/jobs/runner";
 import { addComment, saveRating, setComment } from "@/lib/reports/store";
@@ -73,8 +74,8 @@ function newConversation(): string {
   return id;
 }
 
-/** A form report from the seeded attorney, with its jobs due from `start`. */
-async function newReport(): Promise<Report> {
+/** A form report from the seeded attorney, with its jobs due from `start` by default. */
+async function newReport(due = start): Promise<Report> {
   const { report } = await saveRating(handle.db, {
     submissionKey: randomUUID(),
     rating: "not_good",
@@ -82,7 +83,7 @@ async function newReport(): Promise<Report> {
     conversationId: newConversation(),
     attorneyId: attorney.attorneyId ?? undefined,
   });
-  await handle.db.update(jobs).set({ runAt: start }).where(eq(jobs.reportId, report.id));
+  await handle.db.update(jobs).set({ runAt: due }).where(eq(jobs.reportId, report.id));
   return report;
 }
 
@@ -307,6 +308,39 @@ describe("one receipt per report (real Postgres, email fake)", () => {
     expect(receiptJob).toMatchObject({ state: "done", attempts: 1 });
     expect(sentFor(report)).toHaveLength(1);
     expect(await cardReceipt(report)).toMatchObject({ state: "accepted" });
+  });
+
+  it("stops after a lost response if a manual retry runs after the provider forgets its key", async () => {
+    const report = await newReport();
+    const lostResponse = createSendReceiptHandler({
+      getConfig: () => CONFIGURED,
+      getSender: async () => ({
+        async send(message) {
+          await fakeEmailSender.send(message);
+          throw new Error("The acceptance response timed out.");
+        },
+      }),
+    });
+
+    for (let hour = 0; hour < 5; hour++) {
+      await runDueJobs(handle.db, { [SEND_RECEIPT_JOB]: lostResponse }, {
+        now: after(hour * 3600), reportId: report.id,
+      });
+    }
+    expect(sentFor(report)).toHaveLength(1);
+    expect((await cardReceipt(report)).state).toBe("failed");
+
+    // Staff retry in time, but the Inbox is not used again until the next day.
+    const [job] = await receiptJobs(report);
+    expect(await retryJob(handle.db, job!.id, { now: after(6 * 3600) })).not.toBeNull();
+    fakeEmailControl.reset();
+    await useInbox(report, after(24 * 3600));
+
+    expect(sentFor(report)).toHaveLength(0);
+    expect(await cardReceipt(report)).toMatchObject({
+      state: "failed",
+      error: expect.stringContaining("duplicate"),
+    });
   });
 
   it("is not sent again when its job runs a second time, or when another send job is written for the report", async () => {
@@ -563,6 +597,56 @@ describe("a receipt's honest state (real Postgres, email fake)", () => {
 });
 
 describe("the email provider's webhook (real Postgres)", () => {
+  it("ignores an unknown event while a worker is still acquiring the sender", async () => {
+    const report = await newReport(new Date());
+    let status: number | undefined;
+    const preparing = createSendReceiptHandler({
+      getConfig: () => CONFIGURED,
+      getSender: async () => {
+        status = await deliver(webhookRequest(providerEvent("email.bounced", randomUUID())));
+        return fakeEmailSender;
+      },
+    });
+    await runDueJobs(handle.db, { [SEND_RECEIPT_JOB]: preparing }, { reportId: report.id });
+    expect(status).toBe(204);
+    expect((await cardReceipt(report)).state).toBe("accepted");
+  });
+
+  it.each(["delivered", "bounced"])("asks for a retry if %s arrives before acceptance is saved", async (outcome) => {
+    const report = await newReport(new Date());
+    const event = providerEvent(`email.${outcome}`, randomUUID());
+    let earlyStatus: number | undefined;
+    const sending = createSendReceiptHandler({
+      getConfig: () => CONFIGURED,
+      getSender: async () => ({
+        async send() {
+          earlyStatus = await deliver(webhookRequest(event));
+          return { providerEmailId: event.data.email_id };
+        },
+      }),
+    });
+    await runDueJobs(handle.db, { [SEND_RECEIPT_JOB]: sending }, { reportId: report.id });
+    expect(earlyStatus).toBe(500);
+    expect((await cardReceipt(report)).state).toBe("accepted");
+    expect(await deliver(webhookRequest(event))).toBe(204);
+    expect((await cardReceipt(report)).state).toBe(outcome);
+  });
+
+  it("refreshes an open report for delivery and bounce but not repeated events", async () => {
+    const report = await newReport();
+    await useInbox(report, start);
+    const token = () => getChangeToken(handle.db, report.reference);
+    const emailId = await providerEmailId(report);
+    const accepted = await token();
+    await deliver(webhookRequest(providerEvent("email.delivered", emailId)));
+    const delivered = await token();
+    expect(delivered).not.toBe(accepted);
+    await deliver(webhookRequest(providerEvent("email.delivered", emailId)));
+    expect(await token()).toBe(delivered);
+    await deliver(webhookRequest(providerEvent("email.bounced", emailId)));
+    expect(await token()).not.toBe(delivered);
+  });
+
   it("marks an accepted receipt delivered on a signed delivery event, and a repeat changes nothing", async () => {
     const report = await newReport();
     await useInbox(report, start);

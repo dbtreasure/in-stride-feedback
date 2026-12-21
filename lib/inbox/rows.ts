@@ -130,6 +130,7 @@ export async function getChangeToken(db: Db, reference: string): Promise<string 
     select md5(concat_ws('|',
       r.evidence_version,
       r.updated_at,
+      (select concat(rc.state, ':', rc.not_sent_reason) from receipts rc where rc.report_id = r.id),
       (select concat(count(*), ':', max(j.updated_at)) from jobs j where j.report_id = r.id),
       (select concat(count(*), ':', max(p.created_at), ':', max(p.decided_at), ':', count(*) filter (where p.status = 'proposed'))
          from tag_proposals p where p.report_id = r.id),

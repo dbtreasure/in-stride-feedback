@@ -2,7 +2,8 @@ import type { ReceiptNotSentReason } from "@/lib/db/schema";
 
 /**
  * What a triage card says about a report's receipt. `failed` is a receipt
- * whose sending ran out of attempts; `none` is a report that has no receipt.
+ * whose sending stopped without a confirmed acceptance.
+ * `none` is a report that has no receipt.
  */
 export const CARD_RECEIPT_STATES = [
   "none",
@@ -67,7 +68,7 @@ export function receiptStateDetail(receipt: CardReceipt): string {
     case "bounced":
       return "The recipient's mail server rejected the receipt. It was not delivered.";
     case "failed":
-      return `The receipt could not be handed to the email provider in ${receipt.maxAttempts} attempts. Nothing was sent.`;
+      return "We could not confirm whether the email provider accepted this receipt.";
     case "not_sent":
       return NOT_SENT[receipt.notSentReason ?? "no_test_inbox"];
   }

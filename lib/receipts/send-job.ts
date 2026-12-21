@@ -1,13 +1,14 @@
 // Server only. The job that sends a report's receipt.
-import { eq } from "drizzle-orm";
-import { reports } from "@/lib/db/schema";
+import { and, eq } from "drizzle-orm";
+import { jobs, reports } from "@/lib/db/schema";
 import type { EmailConfig } from "@/lib/email/config";
 import type { EmailSender } from "@/lib/email/sender";
-import type { JobHandler } from "@/lib/jobs/runner";
+import { NonRetryableJobError, type JobHandler } from "@/lib/jobs/runner";
 import { buildReceipt } from "./content";
+import { canRetryReceipt } from "./retry";
 import { getReceipt, markReceiptAccepted, markReceiptNotSent } from "./store";
 
-/** Names a report's receipt to the provider, so it is sent once however often the job runs. */
+/** Names a report's receipt throughout the provider's deduplication window. */
 export function receiptIdempotencyKey(reportId: string): string {
   return `receipt/${reportId}`;
 }
@@ -37,6 +38,12 @@ export function createSendReceiptHandler(deps: {
     if (!report || !receipt) throw new Error("The receipt of this job no longer exists.");
     if (receipt.state !== "queued") return;
 
+    if (!canRetryReceipt(job, now)) {
+      throw new NonRetryableJobError(
+        "The provider’s 24-hour retry window has closed. Sending again could duplicate the receipt.",
+      );
+    }
+
     const { testInbox, inboundAddress } = deps.getConfig();
     if (testInbox === null) {
       await markReceiptNotSent(db, { reportId, reason: "no_test_inbox", now });
@@ -48,6 +55,21 @@ export function createSendReceiptHandler(deps: {
     }
 
     const sender = await deps.getSender();
+    // A timeout or dead worker can hide a successful send. Commit the start
+    // before the first request, while this worker still owns the claim.
+    if (job.payload.firstSendAt === null) {
+      const [started] = await db
+        .update(jobs)
+        .set({ payload: { ...job.payload, firstSendAt: now.toISOString() } })
+        .where(and(
+          eq(jobs.id, job.id),
+          eq(jobs.state, "running"),
+          eq(jobs.attempts, job.attempts),
+          eq(jobs.claimedAt, job.claimedAt!),
+        ))
+        .returning({ id: jobs.id });
+      if (!started) return;
+    }
     const { providerEmailId } = await sender.send({
       to: testInbox,
       ...buildReceipt({ reference: report.reference, inboundAddress }),
