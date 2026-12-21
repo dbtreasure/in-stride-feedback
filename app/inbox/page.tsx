@@ -5,9 +5,11 @@ import { Refused } from "@/components/in-stride/Refused";
 import { ROLE_LABEL, STAFF_ROLES, hasRole } from "@/lib/access/persona";
 import { currentVisitor } from "@/lib/access/server";
 import { getDb } from "@/lib/db/client";
+import { listInboxReports, type InboxReport } from "@/lib/inbox/list";
 import { startDueJobs } from "@/lib/jobs/app";
-import { listReports, type ListedReport } from "@/lib/reports/store";
+import type { ListedReport } from "@/lib/reports/store";
 import "./triage.css";
+import "./inbox-flags.css";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Inbox — In Stride (demo)" };
@@ -31,9 +33,9 @@ const COMMENT_SOURCE_LABEL: Record<NonNullable<ListedReport["commentSource"]>, s
   written: "Written by the attorney",
 };
 
-async function loadReports(): Promise<ListedReport[] | null> {
+async function loadReports(): Promise<InboxReport[] | null> {
   try {
-    return await listReports(getDb());
+    return await listInboxReports(getDb());
   } catch (error) {
     console.error("[inbox] could not list reports", error);
     return null;
@@ -100,6 +102,16 @@ export default async function InboxPage() {
                       >
                         <code>{report.reference}</code>
                       </Link>
+                      {report.escalated && (
+                        <span
+                          className="inbox-urgent"
+                          data-testid="inbox-urgent"
+                          role="note"
+                          aria-label="Urgent review requested"
+                        >
+                          Urgent review
+                        </span>
+                      )}
                     </th>
                     <td>{report.attorneyName ?? "Not attributed"}</td>
                     <td>{report.firmName ?? "No firm"}</td>

@@ -139,6 +139,137 @@ test("incomplete work is not prompted until Esquire begins correcting it, and ne
   ).toHaveLength(1);
 });
 
+const reminder = (page: import("@playwright/test").Page) =>
+  page.getByRole("button", { name: "Rate the earlier result" });
+
+/**
+ * Plays the missed-files scenario to its end. The attorney is typing in the
+ * composer while the corrected matrix arrives.
+ */
+async function playMissedFilesToTheEnd(page: import("@playwright/test").Page, draft: string) {
+  await enterEsquire(page);
+  await scriptClassifier(page, [
+    { outcome: "incomplete_work", title: "Evidence matrix" },
+    { outcome: "correction_begun", task: "latest" },
+    { outcome: "complete_work", task: "latest" },
+  ]);
+  const conversationId = await currentConversationId(page);
+  await untilClassified(page, () =>
+    page.getByRole("button", { name: "Scenario: review that misses two files" }).click(),
+  );
+  await untilClassified(page, () =>
+    page.getByRole("button", { name: "Continue scenario" }).click(),
+  );
+  await expect(promptCards(page)).toHaveCount(1);
+  // The prompt is in plain sight when it arrives: nothing else is needed yet.
+  await expect(promptCards(page)).toBeInViewport();
+  await expect(reminder(page)).toHaveCount(0);
+
+  await untilClassified(page, async () => {
+    await page.getByRole("button", { name: "Continue scenario" }).click();
+    await page.getByLabel("Your question").fill(draft);
+  });
+  await expect(page.getByText("Corrected. Evidence matrix")).toBeVisible();
+  await expect(page.getByText("The assistant is writing a reply.")).toHaveCount(0);
+  return conversationId;
+}
+
+function promptsIn(conversationId: string) {
+  return queryDatabase(
+    "select 1 from feedback_prompts p join tasks t on t.id = p.task_id where t.conversation_id = $1",
+    [conversationId],
+  );
+}
+
+test("after the correction streams in, the one prompt about the original result stays reachable", async ({
+  page,
+}) => {
+  const draft = "A follow-up I am halfway through typing";
+  const conversationId = await playMissedFilesToTheEnd(page, draft);
+  const composer = page.getByLabel("Your question");
+
+  // The corrected matrix has pushed the prompt out of sight.
+  await expect(promptCards(page)).toHaveCount(1);
+  await expect(promptCards(page)).not.toBeInViewport();
+  await page.screenshot({ path: "e2e/.results/qa-chat-after-correction.png" });
+
+  // A compact way back to it sits by the composer. It is the same prompt,
+  // not a second one, and it has not taken the attorney out of her draft.
+  await expect(reminder(page)).toBeVisible();
+  await expect(composer).toBeFocused();
+  await expect(composer).toHaveValue(draft);
+  await expect(promptCards(page)).toHaveCount(1);
+  expect(await promptsIn(conversationId)).toHaveLength(1);
+
+  // Clicking it brings the prompt into view and leaves focus and draft alone.
+  await reminder(page).click();
+  await expect(promptCards(page)).toBeInViewport();
+  await expect(promptCards(page)).toContainText(
+    "Before this correction, how was the original result?",
+  );
+  await expect(composer).toBeFocused();
+  await expect(composer).toHaveValue(draft);
+  // With the prompt in view there is nothing to point at.
+  await expect(reminder(page)).toHaveCount(0);
+  await page.screenshot({ path: "e2e/.results/qa-chat-prompt-brought-back.png" });
+
+  // Scrolled away again, the way back returns; still one prompt.
+  await page.getByLabel("Messages").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(reminder(page)).toBeVisible();
+  await reminder(page).click();
+  await expect(promptCards(page)).toBeInViewport();
+
+  // Rated: the suggested comment speaks of the original omission, in the past
+  // tense, now that the corrected matrix is on screen.
+  await promptCards(page).getByRole("button", { name: "Not good" }).click();
+  await expect(promptCards(page).getByText("Thanks, your rating is saved.")).toBeVisible();
+  const field = promptCards(page).getByLabel("What didn't work for you?");
+  const suggestion = (await field.getAttribute("placeholder")) ?? "";
+  expect(suggestion).toBe("The first result left out part of what I asked for.");
+  expect(suggestion).not.toMatch(/still|incomplete/i);
+  await expect(composer).toBeFocused();
+  await expect(composer).toHaveValue(draft);
+
+  // Answered: the way back is gone for good, wherever the chat is scrolled.
+  await page.getByLabel("Messages").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(promptCards(page)).not.toBeInViewport();
+  await expect(reminder(page)).toHaveCount(0);
+
+  expect(await promptsIn(conversationId)).toHaveLength(1);
+  expect(
+    await queryDatabase("select 1 from reports where conversation_id = $1", [conversationId]),
+  ).toHaveLength(1);
+  expect(
+    await queryDatabase("select 1 from tasks where conversation_id = $1", [conversationId]),
+  ).toHaveLength(1);
+});
+
+test("a keyboard user is taken from the way back to the prompt's ratings", async ({ page }) => {
+  await playMissedFilesToTheEnd(page, "Draft");
+  await expect(reminder(page)).toBeVisible();
+  // Reaching it with the keyboard is her own move; the prompt's first rating
+  // is then under her fingers instead of focus being dropped.
+  await reminder(page).focus();
+  await page.keyboard.press("Enter");
+  await expect(promptCards(page)).toBeInViewport();
+  await expect(promptCards(page).getByRole("button", { name: "Terrible" })).toBeFocused();
+  await expect(page.getByLabel("Your question")).toHaveValue("Draft");
+});
+
+test("dismissing the prompt removes the way back to it", async ({ page }) => {
+  const conversationId = await playMissedFilesToTheEnd(page, "Draft");
+  await expect(reminder(page)).toBeVisible();
+  await reminder(page).click();
+  await promptCards(page).getByRole("button", { name: "Dismiss feedback prompt" }).click();
+  await expect(promptCards(page)).toHaveCount(0);
+  await page.getByLabel("Messages").evaluate((el) => el.scrollTo(0, el.scrollHeight));
+  await expect(reminder(page)).toHaveCount(0);
+  await expect(page.getByLabel("Your question")).toHaveValue("Draft");
+  expect(
+    await queryDatabase("select 1 from reports where conversation_id = $1", [conversationId]),
+  ).toHaveLength(0);
+});
+
 test("a classifier outage costs the prompt, not the conversation", async ({ page }) => {
   await enterEsquire(page);
   await scriptClassifier(page, [{ outcome: "none", fail: true }]);
