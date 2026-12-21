@@ -399,6 +399,73 @@ main {
   margin-top: 0.5rem;
 }
 
+/* Esquire feedback: the prompt card, the comment box, the way back to a
+   prompt and the feedback form share the approved walkthrough's palette and
+   compact controls. The colours are set here, on these parts only. */
+.feedback,
+.prompt-card,
+.prompt-reminder {
+  --fb-base: light-dark(#fff, #1b201e);
+  --fb-fg: light-dark(#202a26, #f1f4f2);
+  --fb-hint: light-dark(#54665c, #b3c3bb);
+  --fb-stroke: light-dark(#dce3de, #3b4741);
+  --fb-act: light-dark(#125e46, #9edec4);
+  --fb-tint: light-dark(#eaf4ee, #1e382c);
+  --fb-placeholder: light-dark(#68716f, #adb6b4);
+  color: var(--fb-fg);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+:is(.feedback, .prompt-card, .prompt-reminder) :focus-visible {
+  outline-color: var(--fb-act);
+}
+
+:is(.feedback, .prompt-card, .prompt-reminder) .button {
+  min-height: 0;
+  padding: 8px 12px;
+  font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--fb-fg);
+  background: var(--fb-base);
+  border-color: var(--fb-stroke);
+}
+
+:is(.feedback, .prompt-card, .prompt-reminder) .button:hover:not(:disabled) {
+  border-color: var(--fb-act);
+}
+
+:is(.feedback, .prompt-card) .button-primary {
+  color: var(--fb-base);
+  background: var(--fb-act);
+  border-color: var(--fb-act);
+}
+
+:is(.feedback, .prompt-card) .button-quiet {
+  color: var(--fb-hint);
+  background: transparent;
+  border-color: transparent;
+}
+
+:is(.feedback, .prompt-card) .hint,
+:is(.feedback, .prompt-card) small {
+  font-size: 0.75rem;
+  color: var(--fb-hint);
+}
+
+:is(.feedback, .prompt-card) .notice {
+  padding: 9px 12px;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  :is(.feedback, .prompt-card, .prompt-reminder) .button {
+    min-height: 44px;
+  }
+}
+
 /* Feedback form: floats over the page corner so it never displaces the chat. */
 .feedback {
   position: fixed;
@@ -412,42 +479,58 @@ main {
   max-width: calc(100vw - 1.5rem);
 }
 
-.feedback-toggle {
-  background: var(--surface);
-}
-
 .feedback-panel {
   width: 22rem;
   max-width: 100%;
-  padding: 1rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  padding: 14px;
+  background: var(--fb-base);
+  border: 1px solid var(--fb-stroke);
+  border-radius: 13px;
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.15);
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 9px;
 }
 
 .feedback-panel h2 {
   margin: 0;
-  font-size: 1rem;
+  font-size: 0.875rem;
+  font-weight: 600;
 }
 
 .feedback-panel p {
   margin: 0;
 }
 
+.feedback-panel > .button-quiet {
+  align-self: flex-start;
+  margin-left: -12px;
+}
+
 .ratings {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 0.5rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+/* The saved rating and its reference, under the thank-you. */
+.feedback-saved {
+  font-size: 0.75rem;
+  color: var(--fb-hint);
+  overflow-wrap: anywhere;
 }
 
 .reference {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-weight: 600;
   color: var(--text);
+}
+
+/* A reference moves to the next line whole, and breaks only if it must. */
+:is(.feedback, .prompt-card) .reference {
+  display: inline-block;
+  max-width: 100%;
+  color: var(--fb-fg);
 }
 
 /* Rehearsal scenarios and the feedback prompt under an Esquire reply. */
@@ -462,16 +545,26 @@ main {
   gap: 0.35rem;
 }
 
+/* A reply that earned a prompt gives the card the transcript's width; its
+   own bubble keeps the usual measure. */
+.message-prompted {
+  align-self: stretch;
+  max-width: 100%;
+}
+
+.message-prompted > .bubble {
+  max-width: 88%;
+}
+
 .prompt-card {
   align-self: stretch;
-  margin-top: 0.25rem;
-  padding: 0.75rem;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+  margin-top: 0.5rem;
+  padding: 14px;
+  background: var(--fb-tint);
+  border-radius: 10px;
   display: flex;
   flex-direction: column;
-  gap: 0.5rem;
+  gap: 9px;
 }
 
 .prompt-card p {
@@ -482,24 +575,45 @@ main {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
-  gap: 0.5rem;
+  gap: 8px;
+}
+
+.prompt-card-title {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.prompt-card [role="status"]:empty {
+  display: none;
 }
 
 .prompt-card-close {
-  min-width: 2rem;
-  min-height: 2rem;
+  flex: none;
+  margin: -5px -5px -5px 0;
+  padding: 4px 7px;
   font: inherit;
   font-size: 1.25rem;
   line-height: 1;
-  color: var(--muted);
+  color: var(--fb-hint);
   background: transparent;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: 8px;
   cursor: pointer;
 }
 
-.ratings-row {
-  grid-template-columns: repeat(4, 1fr);
+.prompt-card-close:hover {
+  color: var(--fb-fg);
+  background: var(--fb-base);
+}
+
+@media (pointer: coarse) {
+  .prompt-card-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 
 .scenarios {
@@ -639,11 +753,7 @@ main {
 .comment-box {
   display: flex;
   flex-direction: column;
-  gap: 0.35rem;
-}
-
-.comment-box label {
-  font-weight: 600;
+  gap: 2px;
 }
 
 .comment-box small {
@@ -653,20 +763,33 @@ main {
 .comment-box textarea {
   width: 100%;
   resize: vertical;
-  min-height: 4rem;
+  min-height: 64px;
   max-height: 12rem;
-  padding: 0.5rem 0.625rem;
+  margin-top: 5px;
+  padding: 8px 12px;
   font: inherit;
   line-height: 1.4;
   color: inherit;
-  background: var(--surface);
-  border: 1px solid var(--border);
+  background: var(--fb-base);
+  border: 1px solid var(--fb-stroke);
   border-radius: 8px;
 }
 
 .comment-box textarea::placeholder {
-  color: var(--muted);
+  color: var(--fb-placeholder);
   opacity: 1;
+}
+
+@media (max-width: 480px) {
+  .comment-box textarea {
+    min-height: 104px;
+  }
+}
+
+@media (pointer: coarse) {
+  .comment-box textarea {
+    font-size: 1rem;
+  }
 }
 
 .comment-error {
@@ -676,6 +799,7 @@ main {
 .comment-actions {
   display: flex;
   justify-content: flex-end;
+  margin-top: 7px;
 }
 
 /* The fixed top bar: persona switcher and In Stride destinations. */
