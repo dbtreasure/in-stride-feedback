@@ -15,8 +15,10 @@ export type TriageCardView = {
   rating: ReportRating | null;
   /** ISO 8601 time the report was created. */
   createdAt: string;
-  customerName: string;
-  firmName: string;
+  /** The attorney who sent the report. Null when it is attributed to nobody. */
+  customerName: string | null;
+  /** Their firm when they sent it. Null when the report is attributed to no firm. */
+  firmName: string | null;
   comment: string | null;
   /** Who supplied the comment's wording. Null exactly when there is no comment. */
   commentAuthorship: CommentSource | null;
@@ -41,6 +43,8 @@ export type TriageCardTrigger = {
 
 export const NO_RATING_LABEL = "No rating";
 export const NO_COMMENT_LABEL = "No comment";
+export const NO_CUSTOMER_LABEL = "Not attributed";
+export const NO_FIRM_LABEL = "No firm";
 export const UNPROMPTED_REASON =
   "Esquire did not ask. The attorney sent this report unprompted.";
 
@@ -77,6 +81,15 @@ const MONTHS = [
 
 export function ratingLabel(rating: ReportRating | null): string {
   return rating === null ? NO_RATING_LABEL : RATING_LABELS[rating];
+}
+
+/** The customer as the card names them; the Inbox uses the same words for nobody. */
+export function customerLabel(customerName: string | null): string {
+  return customerName ?? NO_CUSTOMER_LABEL;
+}
+
+export function firmLabel(firmName: string | null): string {
+  return firmName ?? NO_FIRM_LABEL;
 }
 
 /** Who supplied the comment's wording, or null when there is no comment to attribute. */

@@ -4,6 +4,8 @@ import {
   authorshipLabel,
   commentLabel,
   createdLabel,
+  customerLabel,
+  firmLabel,
   ratingLabel,
   roleLabel,
   triggerOutcomeLabel,
@@ -20,6 +22,13 @@ describe("triage card wording", () => {
 
   it("says so when a report has no rating", () => {
     expect(ratingLabel(null)).toBe("No rating");
+  });
+
+  it("names the customer and firm, or says the report is attributed to nobody", () => {
+    expect(customerLabel("Maya Chen")).toBe("Maya Chen");
+    expect(firmLabel("Northline Legal")).toBe("Northline Legal");
+    expect(customerLabel(null)).toBe("Not attributed");
+    expect(firmLabel(null)).toBe("No firm");
   });
 
   it("says who supplied the comment's wording", () => {
