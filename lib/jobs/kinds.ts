@@ -4,3 +4,5 @@
  * job does not load the code that does the work.
  */
 export const PROPOSE_TAGS_JOB = "propose_tags";
+/** Sends a report's one receipt. Written only when the report is created. */
+export const SEND_RECEIPT_JOB = "send_receipt";

@@ -19,6 +19,7 @@ import {
 } from "@/lib/db/schema";
 import { PROPOSE_TAGS_JOB } from "@/lib/jobs/kinds";
 import { enqueueJob } from "@/lib/jobs/runner";
+import { queueReceipt } from "@/lib/receipts/store";
 
 // Crockford base32: no I, L, O or U, so references survive being read aloud.
 const REFERENCE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -153,7 +154,11 @@ export async function saveRating(
           })
           .onConflictDoNothing({ target: reports.submissionKey })
           .returning();
-        if (report) await enqueueJob(tx, { kind: PROPOSE_TAGS_JOB, reportId: report.id });
+        if (report) {
+          await enqueueJob(tx, { kind: PROPOSE_TAGS_JOB, reportId: report.id });
+          // The report's one receipt. Nothing else ever queues one.
+          await queueReceipt(tx, report.id);
+        }
         return report;
       });
       if (inserted) return { report: inserted, created: true };

@@ -501,3 +501,59 @@ export type Job = typeof jobs.$inferSelect;
 export type Tag = typeof tags.$inferSelect;
 export type ReportTag = typeof reportTags.$inferSelect;
 export type TagProposal = typeof tagProposals.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// Receipts (ticket 13). See GLOSSARY.md and docs/adr/0003.
+// ---------------------------------------------------------------------------
+
+/**
+ * How far a receipt has got. `delivered` and `bounced` are only ever written
+ * from the email provider's signed webhook. `delivered` means the recipient's
+ * mail server took the message, nothing more. `not_sent` means the app chose
+ * not to send (see `notSentReason`). A receipt whose job ran out of attempts
+ * stays `queued` here; the card reads that from the job and shows it as failed.
+ */
+export const RECEIPT_STATES = ["queued", "accepted", "delivered", "bounced", "not_sent"] as const;
+export type ReceiptState = (typeof RECEIPT_STATES)[number];
+export const receiptState = pgEnum("receipt_state", RECEIPT_STATES);
+
+/** Why a receipt was not sent: a setting it needs is not configured. */
+export const RECEIPT_NOT_SENT_REASONS = ["no_test_inbox", "no_inbound_address"] as const;
+export type ReceiptNotSentReason = (typeof RECEIPT_NOT_SENT_REASONS)[number];
+
+/**
+ * A receipt: the single thank-you email for a report. The unique report makes
+ * "one receipt per report" a rule of the database.
+ */
+export const receipts = pgTable(
+  "receipts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reportId: uuid("report_id")
+      .notNull()
+      .unique("receipts_report_unique")
+      .references(() => reports.id, { onDelete: "cascade" }),
+    state: receiptState("state").notNull().default("queued"),
+    /** The provider's id for the email, known once it accepted it. Webhook events name it. */
+    providerEmailId: text("provider_email_id").unique("receipts_provider_email_unique"),
+    notSentReason: text("not_sent_reason").$type<ReceiptNotSentReason>(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      "receipts_provider_email_matches_state",
+      sql`(${table.state} in ('accepted', 'delivered', 'bounced')) = (${table.providerEmailId} is not null)`,
+    ),
+    check(
+      "receipts_not_sent_reason_matches_state",
+      sql`(${table.state} = 'not_sent') = (${table.notSentReason} is not null)`,
+    ),
+  ],
+);
+
+export type Receipt = typeof receipts.$inferSelect;
