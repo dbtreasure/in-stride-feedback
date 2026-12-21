@@ -78,19 +78,22 @@ test("staff upvote, discuss and escalate a report; customer counts stay put and 
   await expect(internal.getByTestId("internal-upvote-voters")).toContainText("Tomas Reyes");
 
   await internal.getByLabel("Add an internal comment").fill(NOTE);
-  await internal.getByRole("button", { name: "Add comment" }).click();
+  await internal.getByRole("button", { name: "Add private comment" }).click();
   const thread = internal.getByTestId("internal-thread").getByRole("listitem");
   await expect(thread).toHaveCount(1);
   await expect(thread.first()).toContainText("Tomas Reyes");
   await expect(thread.first()).toContainText(NOTE);
 
-  await internal.getByText("Request urgent product review").click();
-  await internal.getByLabel("Why should a product owner look promptly?").fill(REASON);
-  await internal.getByRole("button", { name: "Escalate" }).click();
+  // The request is a button beside the upvote; only then is the reason asked for.
+  await expect(internal.getByLabel("Why does this need urgent review?")).toHaveCount(0);
+  await internal.getByRole("button", { name: "Request urgent product review" }).click();
+  await expect(internal.getByLabel("Why does this need urgent review?")).toBeFocused();
+  await internal.getByLabel("Why does this need urgent review?").fill(REASON);
+  await internal.getByRole("button", { name: "Send to product owner" }).click();
   const escalation = internal.getByTestId("internal-escalation");
-  await expect(escalation).toContainText("Urgent review requested by Tomas Reyes");
+  await expect(escalation).toContainText("Requested by Tomas Reyes");
   await expect(internal.getByTestId("internal-escalation-reason")).toHaveText(REASON);
-  await expect(internal.getByRole("button", { name: "Escalate" })).toHaveCount(0);
+  await expect(internal.getByRole("button", { name: "Request urgent product review" })).toHaveCount(0);
 
   // The attorney's own words on the card are untouched.
   await expect(page.getByTestId("triage-card-comment")).toHaveText("No comment");
@@ -106,10 +109,10 @@ test("staff upvote, discuss and escalate a report; customer counts stay put and 
   await page.goto(`/inbox/${reference}`);
   await expect(tally).toHaveText("1 internal upvote");
   await expect(internal.getByTestId("internal-escalation-reason")).toHaveText(REASON);
-  await expect(internal.getByRole("button", { name: "Escalate" })).toHaveCount(0);
+  await expect(internal.getByRole("button", { name: "Request urgent product review" })).toHaveCount(0);
   await expect(thread.first()).toContainText(NOTE);
   await internal.getByLabel("Reply in this thread").fill(REPLY);
-  await internal.getByRole("button", { name: "Reply" }).click();
+  await internal.getByRole("button", { name: "Add private comment" }).click();
   await expect(thread).toHaveCount(2);
   await expect(thread.nth(1)).toContainText("Ingrid Solberg");
   await expect(thread.nth(1)).toContainText(REPLY);
@@ -183,8 +186,12 @@ test("the product owner sees which report was escalated from the Inbox list, and
 
   await page.getByRole("link", { name: escalated }).click();
   const internal = page.getByTestId("internal");
-  await internal.getByLabel("Why should a product owner look promptly?").fill(REASON);
-  await internal.getByRole("button", { name: "Escalate" }).click();
+  // The request is a button beside the upvote; only then is the reason asked for.
+  await expect(internal.getByLabel("Why does this need urgent review?")).toHaveCount(0);
+  await internal.getByRole("button", { name: "Request urgent product review" }).click();
+  await expect(internal.getByLabel("Why does this need urgent review?")).toBeFocused();
+  await internal.getByLabel("Why does this need urgent review?").fill(REASON);
+  await internal.getByRole("button", { name: "Send to product owner" }).click();
   await expect(internal.getByTestId("internal-escalation-reason")).toHaveText(REASON);
 
   // The product owner opens the Inbox and opens no report.

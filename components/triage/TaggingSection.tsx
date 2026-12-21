@@ -1,13 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { announceOwnChange } from "@/lib/inbox/own-change";
 import {
   jobStateDetail,
-  jobStateLabel,
+  reviewProgress,
+  suggestionStatusLabel,
   tagProvenance,
   type CardTagging,
 } from "@/lib/tags/view";
+import { TagPicker } from "./TagPicker";
 
 /** How often the section asks again while AI work is still waiting. */
 const REFRESH_MS = 2000;
@@ -15,11 +17,12 @@ const REFRESH_MS = 2000;
 type Change = { path: string; method: "POST" | "DELETE"; body?: unknown };
 
 /**
- * Tag review on a triage card: the report's tags, what AI suggested with a
- * way to approve or dismiss each, and a way to add a tag by hand. It sits
- * directly under the attorney's words; its children (the card's context and
- * private activity) follow, and the state of the background job that asks AI
- * comes last, with the rest of the staff-only activity.
+ * Tag review on a triage card, directly under the attorney's words: what AI
+ * suggested, each with a way to approve or dismiss it, the tags a staff
+ * member has confirmed, and a picker to add a saved tag or name a new one.
+ * Review progress and the state of the job that asks AI sit beside the tags,
+ * with the retry control when it has failed. The card's other sections are
+ * its children and follow it.
  *
  * The hand controls never depend on the job: they work the same while it is
  * pending, retrying, failed or done. Nothing AI suggested is shown as a tag
@@ -39,14 +42,12 @@ export function TaggingSection({
   const [seen, setSeen] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [choice, setChoice] = useState("");
-  const selectId = useId();
   const base = `/api/inbox/reports/${reference}`;
   // A refresh that began before a change must not overwrite that change.
   const version = useRef(0);
 
-  // The server read the report again (it changed while open): show that. The
-  // tag being chosen and any error stay as they are.
+  // The server read the report again (it changed while open): show that. What
+  // is being typed into the picker and any error stay as they are.
   if (initial !== seen) {
     setSeen(initial);
     setTagging(initial);
@@ -103,24 +104,37 @@ export function TaggingSection({
   }, [base, waiting]);
 
   const { tags, proposals, available, job } = tagging;
-  const chosen = available.some((tag) => tag.id === choice) ? choice : "";
+  const heading =
+    proposals.length > 0 ? "Review suggested tags" : tags.length > 0 ? "Tags confirmed" : "Tags";
 
   return (
     <>
-      <section className="triage-task tagging" aria-label="Tags" data-testid="tagging">
-        <h3>{proposals.length > 0 ? "Review suggested tags" : "Tags"}</h3>
+      <section className="task" aria-label="Tags" data-testid="tagging">
+        <h3>
+          {proposals.length === 0 && tags.length > 0 && <span aria-hidden="true">✓ </span>}
+          {heading}
+        </h3>
+
+        {/* Progress sits beside the tags. A finished job is not finished triage. */}
+        <div className="status" data-testid="tagging-job" data-state={job?.state ?? "none"}>
+          <span data-testid="tagging-progress">
+            {reviewProgress({ proposals: proposals.length, tags: tags.length })}
+          </span>
+          {(job === null || job.state !== "done" || proposals.length > 0) && " · "}
+          <span data-testid="tagging-job-state" data-state={job?.state ?? "none"} aria-live="polite">
+            {(job === null || job.state !== "done" || proposals.length > 0) && suggestionStatusLabel(job)}
+          </span>
+        </div>
 
         {proposals.length > 0 && (
-          <div className="tagging-proposals" data-testid="tagging-proposals">
-            <h4 className="cap">Suggested tags</h4>
+          <div className="group" data-testid="tagging-proposals">
+            <div className="cap">Awaiting review · {proposals.length}</div>
             <ul>
               {proposals.map((proposal) => (
-                <li key={proposal.tagId} data-tag={proposal.tagId}>
-                  <p>
-                    <span className="tagging-chip tagging-chip-proposed">{proposal.label}</span>{" "}
-                    <span className="dim">{proposal.reason}</span>
-                  </p>
-                  <span className="tagging-actions">
+                <li key={proposal.tagId} className="row" data-tag={proposal.tagId}>
+                  <span className="chip chip-proposed">{proposal.label}</span>
+                  <span className="dim why">{proposal.reason}</span>
+                  <span className="bar">
                     <button
                       type="button"
                       className="primary"
@@ -158,63 +172,63 @@ export function TaggingSection({
         )}
 
         {tags.length > 0 && (
-          <ul className="tagging-tags" data-testid="tagging-tags">
-            {tags.map((tag) => (
-              <li key={tag.id} data-tag={tag.id}>
-                <span className="tagging-chip">
+          <div className="group">
+            <div className="cap">Confirmed · {tags.length}</div>
+            <ul className="bar" data-testid="tagging-tags">
+              {tags.map((tag) => (
+                <li key={tag.id} className="chip" data-tag={tag.id} title={tagProvenance(tag)}>
                   {tag.label}
+                  <span className="visually-hidden"> · {tagProvenance(tag)}</span>
                   <button
                     type="button"
-                    className="tagging-remove"
+                    className="chip-remove"
                     disabled={busy}
                     aria-label={`Remove tag ${tag.label}`}
                     onClick={() => change({ path: "tags", method: "DELETE", body: { tagId: tag.id } })}
                   >
                     <span aria-hidden="true">×</span>
                   </button>
-                </span>{" "}
-                <span className="dim">{tagProvenance(tag)}</span>
-              </li>
-            ))}
-          </ul>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
         {tags.length === 0 && proposals.length === 0 && (
-          <p className="dim" data-testid="tagging-no-tags">
+          <div className="dim" data-testid="tagging-no-tags">
             No tags yet
-          </p>
+          </div>
         )}
 
-        {available.length > 0 && (
-          <form
-            className="tagging-add"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!chosen) return;
-              setChoice("");
-              void change({ path: "tags", method: "POST", body: { tagId: chosen } });
-            }}
-          >
-            <label htmlFor={selectId} className="visually-hidden">
-              Add a tag
-            </label>
-            <select id={selectId} value={chosen} onChange={(event) => setChoice(event.target.value)}>
-              <option value="">Add a tag by hand…</option>
-              {available.map((tag) => (
-                <option key={tag.id} value={tag.id} title={tag.description}>
-                  {tag.label}
-                </option>
-              ))}
-            </select>
-            <button type="submit" disabled={busy || !chosen}>
-              Add tag
+        <TagPicker
+          available={available}
+          suggested={proposals}
+          applied={tags}
+          disabled={busy}
+          onChoose={(choice) =>
+            change({
+              path: "tags",
+              method: "POST",
+              body: choice.kind === "existing" ? { tagId: choice.tagId } : { label: choice.label },
+            })
+          }
+        />
+
+        {job?.state !== "done" && <div className="dim">{jobStateDetail(job)}</div>}
+        {job?.error && (
+          <div className="dim" data-testid="tagging-job-error">
+            Last error: {job.error}
+          </div>
+        )}
+        {job?.state === "failed" && (
+          <div className="bar">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => change({ path: `jobs/${job.id}/retry`, method: "POST" })}
+            >
+              Retry
             </button>
-          </form>
-        )}
-
-        {job?.state !== "done" && (
-          <p className="dim" aria-live="polite">
-            {jobStateDetail(job)}
-          </p>
+          </div>
         )}
 
         {error && (
@@ -225,36 +239,6 @@ export function TaggingSection({
       </section>
 
       {children}
-
-      <section
-        className="triage-background"
-        aria-label="Background work"
-        data-testid="tagging-job"
-        data-state={job?.state ?? "none"}
-      >
-        <p>
-          <span className="dim">AI tag suggestions ·</span>{" "}
-          {job ? (
-            <b data-testid="tagging-job-state">{jobStateLabel(job.state)}</b>
-          ) : (
-            <span className="dim">Not asked</span>
-          )}
-          {job?.state === "failed" && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => change({ path: `jobs/${job.id}/retry`, method: "POST" })}
-            >
-              Retry
-            </button>
-          )}
-        </p>
-        {job?.error && (
-          <p className="dim" data-testid="tagging-job-error">
-            Last error: {job.error}
-          </p>
-        )}
-      </section>
     </>
   );
 }

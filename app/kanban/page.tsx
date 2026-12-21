@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Refused } from "@/components/in-stride/Refused";
+import { StrideFrame } from "@/components/in-stride/StrideFrame";
 import { ROLE_LABEL, STAFF_ROLES, hasRole } from "@/lib/access/persona";
 import { currentVisitor } from "@/lib/access/server";
 
@@ -26,12 +27,14 @@ export default async function KanbanPage() {
 
   // The board uses the whole workspace: the Inbox list belongs to the Inbox.
   return (
-    <main className="stride stride-board">
-      <h1>Kanban</h1>
-      <p className="dim">
-        The board is not built yet. Work items will appear here once reports
-        can be triaged and grouped.
-      </p>
-    </main>
+    <StrideFrame role={visitor.persona.role}>
+      <main className="board">
+        <h1>Kanban</h1>
+        <p className="dim">
+          The board is not built yet. Work items will appear here once reports
+          can be triaged and grouped.
+        </p>
+      </main>
+    </StrideFrame>
   );
 }

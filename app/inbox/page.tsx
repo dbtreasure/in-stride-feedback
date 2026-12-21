@@ -42,7 +42,7 @@ export default async function InboxPage() {
   // Using the Inbox is what moves waiting background jobs along (docs/adr/0002).
   startDueJobs();
   return (
-    <main className="stride-detail">
+    <main>
       {rows === null ? (
         <div className="notice notice-error" role="alert">
           <p>Reports could not be loaded right now. Reload to try again.</p>

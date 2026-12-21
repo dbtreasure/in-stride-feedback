@@ -76,7 +76,7 @@ export function ReportWatcher({
   }, [reference, router]);
 
   return (
-    <p className="triage-updated" role="status" data-testid="triage-card-updated">
+    <p className="updated" role="status" data-testid="triage-card-updated">
       {changedAt && `Updated while open · ${changedAt} UTC`}
     </p>
   );

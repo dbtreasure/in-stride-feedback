@@ -1,7 +1,8 @@
 import { InternalSection } from "@/components/triage/InternalSection";
 import { ReportWatcher } from "@/components/triage/ReportWatcher";
 import { TaggingSection } from "@/components/triage/TaggingSection";
-import { TriageCard, TriageContext } from "@/components/triage/TriageCard";
+import { TriageCard } from "@/components/triage/TriageCard";
+import { TriageContext } from "@/components/triage/TriageContext";
 import { getDb } from "@/lib/db/client";
 import type { PersonaRole } from "@/lib/db/schema";
 import { getChangeToken, getReportContext, type ReportContext } from "@/lib/inbox/rows";
@@ -60,7 +61,7 @@ export async function ReportPane({
   startDueJobs();
 
   return (
-    <main className="stride-detail" key={reference}>
+    <main key={reference}>
       {loaded.status === "failed" && (
         <div className="notice notice-error" role="alert">
           <p>The report could not be loaded right now. Reload to try again.</p>

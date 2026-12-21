@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import type { InboxRow } from "@/lib/inbox/rows";
 import { rowsFor, triageStatusLabel, type InboxFilter } from "@/lib/inbox/view";
 import { firmLabel } from "@/lib/triage/card-view";
@@ -29,6 +29,7 @@ export function InboxList({
   const pathname = usePathname();
   const [filter, setFilter] = useState<InboxFilter>("recent");
   const [expanded, setExpanded] = useState(false);
+  const listId = useId();
 
   const all = rows ?? [];
   // The Inbox itself shows the newest report; a report's own address shows that one.
@@ -37,11 +38,11 @@ export function InboxList({
   const waiting = rowsFor(all, "needs_triage").length;
 
   return (
-    <aside className="stride-list" aria-label="Reports">
+    <aside aria-label="Reports">
       <h1 className="cap">
         Inbox · {all.length} {all.length === 1 ? "report" : "reports"}
       </h1>
-      <div className="stride-switch" role="group" aria-label="Show">
+      <div className="switch" role="group" aria-label="Show">
         <button type="button" aria-pressed={filter === "recent"} onClick={() => setFilter("recent")}>
           Recent
         </button>
@@ -54,16 +55,7 @@ export function InboxList({
         </button>
       </div>
 
-      {rows === null && (
-        <p className="stride-list-note" role="alert">
-          Reports could not be loaded right now. Reload to try again.
-        </p>
-      )}
-      {rows !== null && shown.length === 0 && (
-        <p className="stride-list-note">{all.length === 0 ? "No reports yet." : "All reports triaged"}</p>
-      )}
-
-      <ul className="stride-rows" data-expanded={expanded} data-testid="inbox-list">
+      <ul id={listId} className={expanded ? "expanded" : undefined} data-testid="inbox-list">
         {shown.map((row) => (
           <li key={row.reference} data-testid="inbox-report" data-needs-triage={row.needsTriage}>
             <Link
@@ -79,7 +71,7 @@ export function InboxList({
                   <>
                     {" · "}
                     <span
-                      className="stride-urgent"
+                      className="notice"
                       role="note"
                       aria-label="Urgent review requested"
                       data-testid="inbox-urgent"
@@ -89,24 +81,32 @@ export function InboxList({
                   </>
                 )}
               </small>
-              {row.comment && <small className="stride-snippet">{row.comment}</small>}
             </Link>
           </li>
         ))}
       </ul>
 
+      {rows === null && (
+        <div className="reel" role="alert">
+          Reports could not be loaded right now. Reload to try again.
+        </div>
+      )}
+      {rows !== null && shown.length === 0 && (
+        <div className="reel">{all.length === 0 ? "No reports yet." : "All reports triaged"}</div>
+      )}
       {shown.length > NARROW_LIMIT && (
         <button
           type="button"
-          className="stride-all"
+          className="all"
           data-many={shown.length > WIDE_LIMIT}
           aria-expanded={expanded}
+          aria-controls={listId}
           onClick={() => setExpanded(!expanded)}
         >
-          {expanded ? "Show fewer reports" : `Show all ${shown.length} in inbox`}
+          {expanded ? "Show recent reports" : `Show all ${shown.length} in inbox`}
         </button>
       )}
-      {footer}
+      {footer && <div className="rule">{footer}</div>}
     </aside>
   );
 }

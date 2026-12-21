@@ -73,10 +73,10 @@ test("the missed-files report carries its comment, authorship and context into t
   );
 
   // The excerpt runs up to the message that earned the prompt, and marks it.
-  // It waits behind a disclosure until a staff member asks for it.
-  const excerpt = card.getByTestId("triage-card-excerpt");
+  // It opens in a view of its own when a staff member asks for it.
+  const excerpt = page.getByTestId("triage-card-excerpt");
   await expect(excerpt).toBeHidden();
-  await card.getByText("Show conversation · 4 messages").click();
+  await card.getByRole("button", { name: "Conversation 4 messages" }).click();
   await expect(excerpt).toBeVisible();
   const messages = excerpt.getByRole("listitem");
   await expect(messages).toHaveCount(4);
@@ -84,8 +84,10 @@ test("the missed-files report carries its comment, authorship and context into t
   await expect(messages.nth(2)).toContainText("Why were those two files skipped?");
   await expect(messages.nth(3)).toContainText("I'm correcting that now.");
   await expect(messages.nth(3).getByTestId("triage-card-earned-prompt")).toBeVisible();
-  await expect(card.getByTestId("triage-card-earned-prompt")).toHaveCount(1);
-  await expect(card.getByText("Corrected. Evidence matrix")).toHaveCount(0);
+  await expect(page.getByTestId("triage-card-earned-prompt")).toHaveCount(1);
+  await expect(page.getByText("Corrected. Evidence matrix")).toHaveCount(0);
+  await page.getByRole("button", { name: "Close conversation" }).click();
+  await expect(excerpt).toBeHidden();
 
   // The reason is the one recorded when Esquire asked, before she answered.
   await expect(card.getByTestId("triage-card-trigger-outcome")).toHaveText(

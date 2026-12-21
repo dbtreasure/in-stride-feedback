@@ -1,8 +1,6 @@
-import { StrideHeader } from "@/components/in-stride/StrideHeader";
 import {
   PERSONAS,
   ROLE_LABEL,
-  STAFF_ROLES,
   type Persona,
 } from "@/lib/access/persona";
 
@@ -13,16 +11,13 @@ const PRODUCT: Record<Persona["role"], string> = {
 };
 
 /**
- * The fixed top bar: the demo persona switcher and, below it for staff, the
- * In Stride bar with its two destinations. The switcher belongs to the demo;
- * the In Stride bar is the product's own navigation. Each persona is a plain
- * form button, so switching works before any script loads; the server sets
- * the cookie and redirects.
+ * The demo persona switcher, above whichever product is showing. It belongs
+ * to the demo; In Stride's own navigation is in its workspace frame. Each
+ * persona is a plain form button, so switching works before any script
+ * loads; the server sets the cookie and redirects.
  */
 export function TopBar({ persona }: { persona: Persona | null }) {
-  const staff = persona !== null && STAFF_ROLES.includes(persona.role);
   return (
-    <>
     <header className="topbar">
       <form
         className="topbar-personas"
@@ -51,7 +46,5 @@ export function TopBar({ persona }: { persona: Persona | null }) {
         ))}
       </form>
     </header>
-    {staff && <StrideHeader role={persona.role} />}
-    </>
   );
 }

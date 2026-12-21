@@ -609,9 +609,9 @@ main {
 }
 
 .topbar-persona[aria-pressed="true"] {
-  color: var(--surface);
-  background: var(--text);
-  border-color: var(--text);
+  color: light-dark(#fff, #1b201e);
+  background: light-dark(#125e46, #9edec4);
+  border-color: light-dark(#125e46, #9edec4);
 }
 
 .topbar-persona[aria-pressed="true"] small {

@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   actAs,
+  addTag,
   enterEsquire,
   scriptClassifier,
   scriptTagger,
@@ -123,8 +124,7 @@ test("the list stays beside the selected report, marks it, and switches between 
   const waiting = page.getByTestId("inbox-needs-triage-count");
   const before = Number(await waiting.innerText());
   const tagging = page.getByTestId("tagging");
-  await tagging.getByLabel("Add a tag").selectOption({ label: "Slow" });
-  await tagging.getByRole("button", { name: "Add tag" }).click();
+  await addTag(tagging, "Slow");
   await expect(row(older)).toContainText("Triaged");
   await expect(card.getByTestId("triage-card-status")).toHaveText("Triaged");
   await expect(waiting).toHaveText(String(before - 1));
@@ -149,7 +149,7 @@ test("the list stays beside the selected report, marks it, and switches between 
   await expect(row(older).locator("a")).not.toHaveAttribute("aria-current");
 });
 
-test("the report leads with title, customer, rating, quote and wording source, then tag review, then context, then private activity", async ({
+test("the report leads with title, customer, rating, quote and wording source, then tag review, context, the staff action row and private discussion", async ({
   page,
 }) => {
   await enterEsquire(page);
@@ -168,6 +168,8 @@ test("the report leads with title, customer, rating, quote and wording source, t
   await page.goto(`/inbox/${reference}`);
   const card = page.getByTestId("triage-card");
   const tagging = page.getByTestId("tagging");
+  const internal = page.getByTestId("internal");
+  const section = (name: string) => card.getByRole("region", { name, exact: true });
 
   // The lead: title from the task, then who, the rating, her words and their source.
   await expect(card.getByRole("heading", { level: 2 })).toHaveText("Evidence matrix");
@@ -176,35 +178,52 @@ test("the report leads with title, customer, rating, quote and wording source, t
   await expect(card.getByTestId("triage-card-rating")).toHaveText("Not good");
   await expect(card.getByTestId("triage-card-comment")).toHaveText(COMMENT);
   await expect(card.getByTestId("triage-card-authorship")).toHaveText("Written by the attorney");
-  await expect(card.locator("header")).toContainText("Feedback prompt");
+  await expect(card).toContainText("Esquire · Feedback prompt");
   expect(await precedes(card.getByTestId("triage-card-title"), card.getByTestId("triage-card-comment"))).toBe(true);
 
-  // Tag review comes next, before any context.
-  await expect(page.getByTestId("tagging-job").getByTestId("tagging-job-state")).toHaveText("Done");
+  // Tag review comes next, before any context; then the staff row and discussion.
+  await expect(tagging.getByTestId("tagging-job-state")).toHaveAttribute("data-state", "done");
   const proposals = tagging.getByTestId("tagging-proposals").getByRole("listitem");
   await expect(proposals).toHaveText([
     /Incomplete work.*The comment says files were skipped\./,
     /Slow.*From the rating\./,
   ]);
   expect(await precedes(card.getByTestId("triage-card-authorship"), tagging)).toBe(true);
-  expect(await precedes(tagging, card.getByTestId("triage-context"))).toBe(true);
-  expect(await precedes(card.getByTestId("triage-context"), page.getByTestId("internal"))).toBe(true);
-  expect(await precedes(page.getByTestId("internal"), page.getByTestId("tagging-job"))).toBe(true);
+  expect(await precedes(tagging, section("What happened"))).toBe(true);
+  expect(await precedes(section("What happened"), section("Why we asked"))).toBe(true);
+  expect(await precedes(section("Why we asked"), section("Who they are"))).toBe(true);
+  expect(await precedes(section("Who they are"), internal)).toBe(true);
+  expect(
+    await precedes(
+      internal.getByRole("button", { name: "Upvote", exact: true }),
+      internal.getByRole("heading", { name: "Private discussion · 0" }),
+    ),
+  ).toBe(true);
 
-  // With suggestions waiting there is no "No tags yet", and no lecture.
+  // Progress is beside the tags, in words about suggestions; no footer says "Done".
   await expect(tagging.getByRole("heading", { name: "Review suggested tags" })).toBeVisible();
+  await expect(tagging.getByTestId("tagging-progress")).toHaveText(
+    "2 suggestions awaiting review · No tags confirmed",
+  );
+  await expect(tagging.getByTestId("tagging-job-state")).toHaveText("Suggestions ready");
+  await expect(page.getByTestId("tagging-job")).toHaveCount(1);
+  await expect(tagging.getByTestId("tagging-job")).toHaveCount(1);
+  await expect(page.getByRole("region", { name: "Background work" })).toHaveCount(0);
+  await expect(card.getByText("Done", { exact: true })).toHaveCount(0);
   await expect(tagging.getByTestId("tagging-no-tags")).toHaveCount(0);
   await expect(card).not.toContainText("Not tags until you approve them");
   await expect(tagging.getByRole("button", { name: "Approve Incomplete work" })).toBeVisible();
   await expect(tagging.getByRole("button", { name: "Dismiss Incomplete work" })).toBeVisible();
   await expect(tagging.getByLabel("Add a tag")).toBeVisible();
 
-  // Each applied tag is a chip with a compact × named for the tag.
+  // Each confirmed tag is a chip with a compact × named for the tag.
   await tagging.getByRole("button", { name: "Approve Incomplete work" }).click();
-  await tagging.getByLabel("Add a tag").selectOption({ label: "Praise" });
-  await tagging.getByRole("button", { name: "Add tag" }).click();
+  await addTag(tagging, "Praise");
   const chips = tagging.getByTestId("tagging-tags").getByRole("listitem");
   await expect(chips).toHaveCount(2);
+  await expect(tagging.getByTestId("tagging-progress")).toHaveText(
+    "1 suggestion awaiting review · 2 tags confirmed",
+  );
   for (const name of ["Incomplete work", "Praise"]) {
     const remove = tagging.getByRole("button", { name: `Remove tag ${name}`, exact: true });
     await expect(remove).toHaveText("×");
@@ -213,38 +232,180 @@ test("the report leads with title, customer, rating, quote and wording source, t
   }
   await tagging.getByRole("button", { name: "Remove tag Praise", exact: true }).click();
   await expect(chips).toHaveText([/Incomplete work/]);
+  // Once nothing waits, the panel says the tags are confirmed, not "Done".
+  await tagging.getByRole("button", { name: "Dismiss Slow" }).click();
+  await expect(tagging.getByRole("heading", { name: "Tags confirmed" })).toBeVisible();
+  await expect(tagging.getByTestId("tagging-progress")).toHaveText(
+    "Nothing awaiting review · 1 tag confirmed",
+  );
+  await expect(tagging.getByTestId("tagging-job-state")).toHaveText("");
 
-  // Context: three short sections, in order, from what was recorded.
-  const context = card.getByTestId("triage-context");
-  await expect(context.getByRole("heading", { level: 3 })).toHaveText([
-    "What happened",
-    "Why Esquire asked",
-    "Who they are",
-  ]);
-  await expect(context.getByTestId("triage-card-what-happened")).toHaveText(
+  // Context: three short sections from what was recorded.
+  await expect(section("What happened").getByTestId("triage-card-what-happened")).toHaveText(
     "Maya Chen rated “Evidence matrix” Not good when Esquire asked about it.",
   );
-  await expect(context.getByTestId("triage-card-trigger-outcome")).toHaveText(
+  await expect(section("Why we asked").getByTestId("triage-card-trigger-outcome")).toHaveText(
     "Esquire delivered complete work",
   );
-  await expect(context.getByTestId("triage-card-who")).toHaveText(
+  await expect(section("Who they are").getByTestId("triage-card-who")).toHaveText(
     "Maya Chen · Northline Legal · Account: Trial, no paid revenue",
   );
 
-  // The conversation is collapsed until asked for.
-  const transcript = context.getByTestId("triage-card-transcript");
-  const excerpt = context.getByTestId("triage-card-excerpt");
-  await expect(transcript).not.toHaveAttribute("open");
-  await expect(excerpt).toBeHidden();
-  await transcript.locator("summary").click();
-  await expect(excerpt).toBeVisible();
-  await expect(excerpt.getByTestId("triage-card-earned-prompt")).toHaveCount(1);
+  // The four branded actions open previews that say they are demos, and call nobody.
+  const outside: string[] = [];
+  page.on("request", (request) => {
+    if (!request.url().startsWith(new URL(page.url()).origin)) outside.push(request.url());
+  });
+  const previews: [string, string, string, string][] = [
+    ["What happened", "PostHog Replay session", "PostHog session · Demo", "PostHog is not connected"],
+    ["Why we asked", "Logfire View trigger trace", "Logfire event trace · Demo", "Logfire is not connected"],
+    ["Who they are", "PostHog User activity", "PostHog user activity · Demo", "PostHog is not connected"],
+    ["Who they are", "HubSpot Contact", "HubSpot contact · Demo", "HubSpot is not connected"],
+  ];
+  for (const [where, action, title, says] of previews) {
+    const button = section(where).getByRole("button", { name: action });
+    await expect(button).toHaveAttribute("aria-expanded", "false");
+    await button.click();
+    const preview = section(where).getByTestId("triage-demo-preview");
+    await expect(preview).toContainText(title);
+    await expect(preview).toContainText(says);
+    await expect(preview).not.toContainText(/Maya|Northline/);
+    await preview.getByRole("button", { name: "Close preview" }).click();
+    await expect(section(where).getByTestId("triage-demo-preview")).toHaveCount(0);
+  }
+  await expect(page).toHaveURL(new RegExp(`/inbox/${reference}$`));
+  expect(outside).toEqual([]);
 
-  // Private activity follows, and says whose it is.
-  const internal = page.getByTestId("internal");
+  // The conversation is not on the page until asked for; it opens over the
+  // report, bounded, and closing it returns to the same place.
+  const excerpt = page.getByTestId("triage-card-excerpt");
+  const open = section("What happened").getByRole("button", { name: /^Conversation \d+ messages?$/ });
+  await expect(card.locator("details")).toHaveCount(0);
+  await expect(excerpt).toBeHidden();
+  const pane = page.locator(".stride-context main");
+  await pane.evaluate((node) => node.scrollTo(0, 120));
+  const scrolled = await pane.evaluate((node) => node.scrollTop);
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: `Conversation for report ${reference}` });
+  await expect(dialog).toBeVisible();
+  await expect(excerpt.getByRole("listitem").first()).toContainText("Attorney");
+  await expect(excerpt.getByTestId("triage-card-earned-prompt")).toHaveCount(1);
+  const dialogBox = await dialog.boundingBox();
+  const viewport = page.viewportSize();
+  expect(dialogBox && viewport && dialogBox.height <= viewport.height).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(open).toBeFocused();
+  expect(await pane.evaluate((node) => node.scrollTop)).toBe(scrolled);
+  await expect(card.getByTestId("triage-card-reference")).toHaveText(reference);
+
+  // The staff action row: the request is a plain button beside the upvote,
+  // and the reason is asked for only once it is pressed.
+  const request = internal.getByRole("button", { name: "Request urgent product review" });
+  const upvote = internal.getByRole("button", { name: "Upvote", exact: true });
+  const [requestBox, upvoteBox] = [await request.boundingBox(), await upvote.boundingBox()];
+  expect(requestBox && upvoteBox && Math.abs(requestBox.y - upvoteBox.y) < 4).toBe(true);
+  await expect(internal.locator("details, summary")).toHaveCount(0);
+  await expect(internal.getByLabel("Why does this need urgent review?")).toHaveCount(0);
+  await request.click();
+  await expect(internal.getByLabel("Why does this need urgent review?")).toBeFocused();
+  await expect(internal.getByRole("button", { name: "Send to product owner" })).toBeDisabled();
+  await internal.getByRole("button", { name: "Cancel" }).click();
+  await expect(internal.getByLabel("Why does this need urgent review?")).toHaveCount(0);
+
+  // Private discussion follows, and says whose it is.
   await expect(internal.getByRole("heading", { name: "Private discussion · 0" })).toBeVisible();
   await expect(internal).toContainText("Visible to staff only");
-  await expect(internal).toContainText("Staff support, not customer demand");
+  await internal.getByRole("button", { name: /^Show internal voters/ }).click();
+  await expect(internal.getByText("Staff support, not customer demand")).toBeVisible();
+});
+
+test("the tag picker searches saved tags by typing and never offers to create one that exists", async ({
+  page,
+}) => {
+  await enterEsquire(page);
+  await scriptTagger(page);
+  const reference = await sendFormReport(page, "fine");
+  await actAs(page, "Triager");
+  await page.goto(`/inbox/${reference}`);
+  const tagging = page.getByTestId("tagging");
+  const picker = tagging.getByRole("combobox", { name: "Add a tag" });
+  const options = tagging.getByRole("option");
+  const chips = tagging.getByTestId("tagging-tags").getByRole("listitem");
+
+  // Typing narrows the saved tags, whatever the case; the keyboard applies one.
+  await picker.fill("EXPORT");
+  await expect(picker).toHaveAttribute("aria-expanded", "true");
+  await expect(options).toHaveText(["Word export"]);
+  await picker.fill("o");
+  expect(await options.count()).toBeGreaterThan(1);
+  await picker.fill("  word   EXPORT ");
+  await expect(options).toHaveText(["Word export"]);
+  await picker.press("Enter");
+  await expect(chips).toHaveText([/Word export/]);
+  await expect(picker).toHaveValue("");
+  await expect(picker).toBeFocused();
+
+  // A tag already on the report cannot be added or created again.
+  await picker.fill("word export");
+  await expect(options).toHaveCount(0);
+  await expect(tagging.getByText("“Word export” is already on this report")).toBeVisible();
+
+  // Arrow keys move the mark; Escape closes the list without applying.
+  await picker.fill("s");
+  const first = await options.nth(0).innerText();
+  await expect(options.nth(0)).toHaveAttribute("aria-selected", "true");
+  await picker.press("ArrowDown");
+  await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");
+  await expect(options.nth(0)).toHaveAttribute("aria-selected", "false");
+  await picker.press("Escape");
+  await expect(picker).toHaveAttribute("aria-expanded", "false");
+  await expect(chips).toHaveCount(1);
+  expect(first.length).toBeGreaterThan(0);
+
+  // A name no saved tag has is offered as a new tag, once.
+  await picker.fill("Billing question");
+  await expect(options).toHaveText(["Create “Billing question”"]);
+});
+
+// Depends on the tag storage contract: POST .../tags accepting { label }.
+test("a triager creates a tag by name, and it is saved for reuse without duplicates", async ({
+  page,
+}) => {
+  await enterEsquire(page);
+  await scriptTagger(page);
+  const first = await sendFormReport(page, "fine");
+  const second = await sendFormReport(page, "great");
+  const name = `Billing ${crypto.randomUUID().slice(0, 8)}`;
+  await actAs(page, "Triager");
+  await page.goto(`/inbox/${first}`);
+  const tagging = page.getByTestId("tagging");
+  const picker = tagging.getByRole("combobox", { name: "Add a tag" });
+  const chips = tagging.getByTestId("tagging-tags").getByRole("listitem");
+
+  await picker.fill(`  ${name.toLowerCase()}  `);
+  await tagging.getByRole("option", { name: `Create “${name.toLowerCase()}”` }).click();
+  await expect(chips).toHaveCount(1);
+  await expect(chips).toContainText([new RegExp(name, "i")]);
+  await expect(
+    tagging.getByRole("button", { name: new RegExp(`^Remove tag ${name}$`, "i") }),
+  ).toBeVisible();
+
+  // On another report the saved tag is found by typing, and not offered again as new.
+  await page.goto(`/inbox/${second}`);
+  await picker.fill(name.toUpperCase());
+  await expect(tagging.getByRole("option")).toHaveCount(1);
+  await expect(tagging.getByRole("option", { name: /^Create/ })).toHaveCount(0);
+  await picker.press("Enter");
+  await expect(chips).toHaveCount(1);
+  await expect(chips).toContainText([new RegExp(name, "i")]);
+
+  // The attorney may not create tags.
+  await actAs(page, "Attorney");
+  const refused = await page.request.post(`/api/inbox/reports/${first}/tags`, {
+    data: { label: "From the attorney" },
+  });
+  expect(refused.status()).toBe(403);
 });
 
 test("at 390 wide the Inbox stacks a compact list above the report and nothing is cut off", async ({
@@ -284,7 +445,7 @@ test("at 390 wide the Inbox stacks a compact list above the report and nothing i
   expect(await visibleRows()).toBeGreaterThanOrEqual(3);
   await rows.filter({ hasText: oldest }).getByRole("link").click();
   await expect(card.getByTestId("triage-card-reference")).toHaveText(oldest);
-  await page.getByRole("button", { name: "Show fewer reports" }).click();
+  await page.getByRole("button", { name: "Show recent reports" }).click();
   // Collapsed again, the selected report's row still shows.
   await expect(rows.filter({ hasText: oldest })).toBeVisible();
 
@@ -300,12 +461,11 @@ test("at 390 wide the Inbox stacks a compact list above the report and nothing i
   );
   expect(overflow).toEqual([]);
   const tagging = page.getByTestId("tagging");
-  await tagging.getByLabel("Add a tag").selectOption({ label: "Slow" });
-  await tagging.getByRole("button", { name: "Add tag" }).click();
+  await addTag(tagging, "Slow");
   await expect(tagging.getByRole("button", { name: "Remove tag Slow", exact: true })).toBeVisible();
   const internal = page.getByTestId("internal");
   await internal.getByLabel("Add an internal comment").fill("Readable at phone width.");
-  await internal.getByRole("button", { name: "Add comment" }).click();
+  await internal.getByRole("button", { name: "Add private comment" }).click();
   await expect(internal.getByTestId("internal-thread").getByRole("listitem")).toHaveCount(1);
 });
 
@@ -350,7 +510,7 @@ test("a late comment shows on the already-open report without a reload, and unse
   const card = staff.getByTestId("triage-card");
   const tagging = staff.getByTestId("tagging");
   const internal = staff.getByTestId("internal");
-  const jobState = staff.getByTestId("tagging-job").getByTestId("tagging-job-state");
+  const jobState = tagging.getByTestId("tagging-job-state");
   const tags = tagging.getByTestId("tagging-tags").getByRole("listitem");
   const proposals = tagging.getByTestId("tagging-proposals").getByRole("listitem");
   const row = staff.getByTestId("inbox-report").filter({ hasText: reference });
@@ -358,15 +518,15 @@ test("a late comment shows on the already-open report without a reload, and unse
 
   // She approves one suggestion, leaves the other, and is part-way through
   // three things: the Needs triage view, a tag chosen by hand, and a note.
-  await expect(jobState).toHaveText("Done");
+  await expect(jobState).toHaveAttribute("data-state", "done");
   await expect(card.getByTestId("triage-card-comment")).toHaveText("No comment");
   await tagging.getByRole("button", { name: "Approve Slow" }).click();
   await expect(tags).toHaveText([/Slow.*Proposed by AI, approved by Tomas Reyes/]);
   await expect(proposals).toHaveText([/Praise.*From the rating alone\./]);
   await needs.click();
-  await tagging.getByLabel("Add a tag").selectOption({ label: "Lost formatting" });
-  await internal.getByText("Request urgent product review").click();
-  await internal.getByLabel("Why should a product owner look promptly?").fill("Half a reason");
+  await tagging.getByLabel("Add a tag").fill("Lost form");
+  await internal.getByRole("button", { name: "Request urgent product review" }).click();
+  await internal.getByLabel("Why does this need urgent review?").fill("Half a reason");
   const draft = internal.getByLabel("Add an internal comment");
   await draft.fill("Unsent note about the rating");
   await expect(draft).toBeFocused();
@@ -386,18 +546,17 @@ test("a late comment shows on the already-open report without a reload, and unse
   await expect(proposals).toHaveText([/Incomplete work.*The comment says files were skipped\./], {
     timeout: 20_000,
   });
-  await expect(jobState).toHaveText("Done");
+  await expect(jobState).toHaveAttribute("data-state", "done");
+  await expect(jobState).toHaveText("Suggestions ready");
   await expect(card.getByTestId("triage-card-updated")).toContainText("Updated while open");
-  await expect(row).toContainText(COMMENT);
+  await expect(row).toContainText("Needs triage");
 
   // What she decided and what she had not sent are as she left them.
   await expect(tags).toHaveText([/Slow.*Proposed by AI, approved by Tomas Reyes/]);
   await expect(draft).toHaveValue("Unsent note about the rating");
   await expect(draft).toBeFocused();
-  await expect(internal.getByLabel("Why should a product owner look promptly?")).toHaveValue(
-    "Half a reason",
-  );
-  await expect(tagging.getByLabel("Add a tag")).toHaveValue("lost_formatting");
+  await expect(internal.getByLabel("Why does this need urgent review?")).toHaveValue("Half a reason");
+  await expect(tagging.getByLabel("Add a tag")).toHaveValue("Lost form");
   await expect(needs).toHaveAttribute("aria-pressed", "true");
   await expect(row.locator("a")).toHaveAttribute("aria-current", "page");
   await expect(staff).toHaveURL(new RegExp(`/inbox/${reference}$`));
