@@ -153,14 +153,6 @@ main {
   gap: 4px;
 }
 
-.scenario-name {
-  display: inline-block;
-}
-
-.scenario-name::first-letter {
-  text-transform: uppercase;
-}
-
 .esquire .button {
   min-height: 0;
   padding: 8px 12px;
@@ -320,6 +312,47 @@ main {
 
 .message-assistant .bubble {
   margin: 2px 0;
+}
+
+/* A scripted evidence matrix: the walkthrough's compact three-column grid,
+   as a real table whose cells wrap on a narrow screen. */
+.bubble-matrix {
+  white-space: normal;
+}
+
+.bubble-matrix p {
+  margin: 2px 0;
+}
+
+.matrix {
+  width: 100%;
+  margin: 9px 0 8px;
+  table-layout: fixed;
+  border-collapse: collapse;
+  border-top: 1px solid var(--border);
+  font-size: 0.75rem;
+  text-align: left;
+}
+
+.matrix th,
+.matrix td {
+  padding: 8px 8px 0 0;
+  vertical-align: top;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.matrix thead th {
+  font-weight: 700;
+}
+
+.matrix :is(th, td):last-child {
+  padding-right: 0;
+}
+
+.matrix-note {
+  font-size: 0.75rem;
+  color: var(--muted);
 }
 
 .typing {

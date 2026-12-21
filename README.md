@@ -310,6 +310,16 @@ turned off, so conversations are not exported to OpenAI's tracing dashboard.
 
 Limits: 60 messages per conversation, 8,000 characters per message.
 
+## Hosted database setup
+
+`npm run db:hosted:setup` migrates and seeds a **new, empty** hosted Postgres database (Neon through Vercel). You run it by hand: no build, install or deployment step runs it or any migration, and a unit test guards that. It never resets, drops or deletes anything, seeds only the fictional base demo data and only into a fresh database, and is a dry run unless `--apply` is given. It reads the connection string from an environment variable of the process (default `DATABASE_URL`, or the name given with `--url-env=<NAME>`), never from a file or an argument, and prints only the host and database name. `--confirm-host=<hostname>` is required and must match.
+
+```bash
+vercel env run -e production -- node scripts/hosted-db-setup.mjs --url-env=DATABASE_URL_UNPOOLED --confirm-host=<direct-host>
+```
+
+Add `--apply` to write, then `--verify` to check. The full operator steps, the fallback and what each option does are in [docs/hosted-db-setup.md](docs/hosted-db-setup.md). Promoting the app to production is a separate step.
+
 ## Deploying to Vercel
 
 Project settings (values are entered in the Vercel dashboard, never committed):
