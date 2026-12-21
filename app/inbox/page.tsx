@@ -44,8 +44,8 @@ export default async function InboxPage() {
   return (
     <main>
       {rows === null ? (
-        <div className="notice notice-error" role="alert">
-          <p>Reports could not be loaded right now. Reload to try again.</p>
+        <div className="notice-box" role="alert">
+          Reports could not be loaded right now. Reload to try again.
         </div>
       ) : (
         <p className="dim">No reports yet.</p>

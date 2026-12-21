@@ -1,4 +1,5 @@
 import { InternalSection } from "@/components/triage/InternalSection";
+import { ReceiptSection } from "@/components/triage/ReceiptSection";
 import { ReportWatcher } from "@/components/triage/ReportWatcher";
 import { TaggingSection } from "@/components/triage/TaggingSection";
 import { TriageCard } from "@/components/triage/TriageCard";
@@ -7,6 +8,8 @@ import { getDb } from "@/lib/db/client";
 import type { PersonaRole } from "@/lib/db/schema";
 import { getChangeToken, getReportContext, type ReportContext } from "@/lib/inbox/rows";
 import { startDueJobs } from "@/lib/jobs/app";
+import { getCardReceipt } from "@/lib/receipts/store";
+import type { CardReceipt } from "@/lib/receipts/view";
 import { getCardTagging } from "@/lib/tags/store";
 import type { CardTagging } from "@/lib/tags/view";
 import type { TriageCardView } from "@/lib/triage/card-view";
@@ -18,6 +21,7 @@ type Loaded =
       card: TriageCardView;
       context: ReportContext;
       tagging: CardTagging | null;
+      receipt: CardReceipt | null;
       token: string | null;
     }
   | { status: "missing" }
@@ -28,7 +32,7 @@ async function load(reference: string): Promise<Loaded> {
     const db = getDb();
     // Read first: a change that lands while the rest is read is then noticed.
     const token = await getChangeToken(db, reference).catch(() => null);
-    const [card, context, tagging] = await Promise.all([
+    const [card, context, tagging, receipt] = await Promise.all([
       getTriageCard(db, reference),
       getReportContext(db, reference),
       // The report stays readable even if its tags cannot be loaded.
@@ -36,8 +40,13 @@ async function load(reference: string): Promise<Loaded> {
         console.error("[triage] could not load the card's tags", error);
         return null;
       }),
+      getCardReceipt(db, reference).catch((error: unknown) => {
+        console.error("[triage] could not load the card's receipt", error);
+        return null;
+      }),
     ]);
-    return card && context ? { status: "found", card, context, tagging, token } : { status: "missing" };
+    return card && context
+      ? { status: "found", card, context, tagging, receipt, token } : { status: "missing" };
   } catch (error) {
     console.error("[triage] could not load the triage card", error);
     return { status: "failed" };
@@ -63,45 +72,52 @@ export async function ReportPane({
   return (
     <main key={reference}>
       {loaded.status === "failed" && (
-        <div className="notice notice-error" role="alert">
-          <p>The report could not be loaded right now. Reload to try again.</p>
+        <div className="notice-box" role="alert">
+          The report could not be loaded right now. Reload to try again.
         </div>
       )}
       {loaded.status === "missing" && (
         <p className="dim">There is no report with the reference {reference}.</p>
       )}
-      {loaded.status === "found" && (
-        <TriageCard
-          card={loaded.card}
-          context={loaded.context}
-          notice={
-            loaded.token && <ReportWatcher reference={loaded.card.reference} token={loaded.token} />
-          }
-        >
-          {loaded.tagging ? (
-            <TaggingSection reference={loaded.card.reference} initial={loaded.tagging}>
-              <TriageContext card={loaded.card} context={loaded.context} />
-              <InternalSection
-                reference={loaded.card.reference}
-                initial={loaded.card.internal}
-                viewer={viewer}
-              />
-            </TaggingSection>
-          ) : (
-            <>
-              <div className="notice notice-error" role="alert">
-                <p>The tags could not be loaded right now. Reload to try again.</p>
-              </div>
-              <TriageContext card={loaded.card} context={loaded.context} />
-              <InternalSection
-                reference={loaded.card.reference}
-                initial={loaded.card.internal}
-                viewer={viewer}
-              />
-            </>
-          )}
-        </TriageCard>
-      )}
+      {loaded.status === "found" && <Found loaded={loaded} viewer={viewer} />}
     </main>
+  );
+}
+
+function Found({
+  loaded,
+  viewer,
+}: {
+  loaded: Extract<Loaded, { status: "found" }>;
+  viewer: { personaId: string; role: PersonaRole };
+}) {
+  const { card, context, tagging, receipt, token } = loaded;
+  // What follows tag review: context, the staff row and discussion, then the receipt.
+  const rest = (
+    <>
+      <TriageContext card={card} context={context} />
+      <InternalSection reference={card.reference} initial={card.internal} viewer={viewer} />
+      <ReceiptSection receipt={receipt} />
+    </>
+  );
+  return (
+    <TriageCard
+      card={card}
+      context={context}
+      notice={token && <ReportWatcher reference={card.reference} token={token} />}
+    >
+      {tagging ? (
+        <TaggingSection reference={card.reference} initial={tagging}>
+          {rest}
+        </TaggingSection>
+      ) : (
+        <>
+          <div className="notice-box" role="alert">
+            The tags could not be loaded right now. Reload to try again.
+          </div>
+          {rest}
+        </>
+      )}
+    </TriageCard>
   );
 }

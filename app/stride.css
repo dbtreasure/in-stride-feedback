@@ -628,6 +628,14 @@
   color: var(--faint);
 }
 
+/* A state, not a control: plain text, no pill. */
+.stride-context .receipt .receipt-state {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  font-weight: 600;
+}
+
 .stride-context .receipt .hint {
   margin: 0;
   font-size: 12px;
