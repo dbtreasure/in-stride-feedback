@@ -10,6 +10,9 @@ import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { fakeGrouper, fakeGrouperControl } from "@/lib/ai/fake-grouper";
 import type { Grouper, GrouperInput } from "@/lib/ai/grouper";
+import { buildGrouperInput } from "@/lib/ai/openai-grouper";
+import { buildTaggerInput } from "@/lib/ai/openai-tagger";
+import { createProposeTagsHandler } from "@/lib/tags/propose-job";
 import { connect, type DbHandle } from "@/lib/db/client";
 import {
   feedbackGroups,
@@ -27,7 +30,7 @@ import { countDistinctFirms } from "@/lib/reports/firms";
 import { WORD_REPORTS, seedWordReports } from "@/lib/demo/word-reports.mjs";
 import { appJobHandlers } from "@/lib/jobs/registry";
 import { addInternalUpvote } from "@/lib/triage/internal";
-import { ASSESSMENT_JOB_KINDS, PROPOSE_GROUP_JOB } from "@/lib/jobs/kinds";
+import { ASSESSMENT_JOB_KINDS, PROPOSE_GROUP_JOB, PROPOSE_TAGS_JOB } from "@/lib/jobs/kinds";
 import { enqueueJob, runDueJobs, type JobHandlers } from "@/lib/jobs/runner";
 import { saveRating, setComment } from "@/lib/reports/store";
 import { getTriageCard } from "@/lib/triage/store";
@@ -607,6 +610,7 @@ describe("storing a group proposal (real Postgres, AI fake: not evidence of clas
       source: "form",
       firmName: "Barton Law",
       rating: "not_good",
+      emailSubject: null,
       comment: "Much the same as the first.",
       commentAuthorship: "written",
       excerpt: [],
@@ -619,6 +623,44 @@ describe("storing a group proposal (real Postgres, AI fake: not evidence of clas
       ],
     });
     expect(shown[0]?.groups.flatMap((g) => g.reports.map((r) => r.reference))).not.toContain(second.reference);
+  });
+
+  it("includes subject-only emails in tagging, grouping, and later model comparisons", async () => {
+    const inboundAddress = "feedback@in-stride.example";
+    const emailId = randomUUID();
+    const subject = "Cannot open a filing due in ten minutes";
+    fakeEmailReaderControl.receive({
+      emailId, from: "sender@example.com", to: [inboundAddress], receivedFor: [inboundAddress],
+      subject, text: "", html: null,
+    });
+    const result = await ingestInboundEmail(handle.db, {
+      reader: fakeEmailReader, inboundAddress, emailId, now: start,
+    });
+    if (result.status !== "created") throw new Error(result.status);
+    made.push(result.report.id);
+    const grouping: string[] = [];
+    const tagging: string[] = [];
+    const record: JobHandlers = {
+      [PROPOSE_TAGS_JOB]: createProposeTagsHandler(async () => ({
+        async proposeTags(input) {
+          tagging.push(buildTaggerInput(input));
+          return { tags: [] };
+        },
+      })),
+      [PROPOSE_GROUP_JOB]: createProposeGroupHandler(async () => ({
+        async proposeGroup(input) {
+          grouping.push(buildGrouperInput(input));
+          return { placement: { kind: "new", title: `Filing blocked${marker}` }, reason: "Cannot open.", duplicateOf: null };
+        },
+      })),
+    };
+    const next = await newReport("I cannot open my filing.");
+    for (const report of [result.report, next]) {
+      await runDueJobs(handle.db, record, { now: start, reportId: report.id });
+    }
+    expect(tagging[0]).toContain(subject);
+    expect(grouping[0]).toContain(subject);
+    expect(grouping[1]).toContain(subject);
   });
 
   it("keeps archived groups and reports out of model comparisons and new proposals", async () => {

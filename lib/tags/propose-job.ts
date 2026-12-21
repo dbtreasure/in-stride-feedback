@@ -37,6 +37,7 @@ export function createProposeTagsHandler(getTagger: () => Promise<Tagger>): JobH
     const result = await tagger.proposeTags({
       source: report.source,
       rating: card.rating,
+      emailSubject: card.emailSubject,
       comment: card.comment,
       commentAuthorship: card.commentAuthorship,
       trigger: card.trigger,

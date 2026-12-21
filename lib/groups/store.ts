@@ -200,6 +200,7 @@ export async function storeGroupProposal(
 }
 
 type LoadedRow = ReviewRow & {
+  emailSubject: string | null;
   id: string;
   groupId: string | null;
   monthlyRecurringRevenueCents: number | null;
@@ -220,6 +221,7 @@ async function loadRows(db: Db | Tx, activeOnly = false): Promise<LoadedRow[]> {
       firmName: firms.name,
       monthlyRecurringRevenueCents: firms.monthlyRecurringRevenueCents,
       rating: reports.rating,
+      emailSubject: reports.emailSubject,
       comment: reports.comment,
       placedReportId: reportGroupings.reportId,
       placedGroupId: reportGroupings.groupId,
@@ -253,6 +255,7 @@ async function loadRows(db: Db | Tx, activeOnly = false): Promise<LoadedRow[]> {
       firmName: row.firmName,
       monthlyRecurringRevenueCents: row.monthlyRecurringRevenueCents,
       rating: row.rating,
+      emailSubject: row.emailSubject,
       comment: row.comment,
       state: placed ? "member" : row.proposalStatus === "held" ? "held" : "proposed",
       groupId: placed ? row.placedGroupId : row.proposedGroupId,
@@ -341,7 +344,7 @@ export async function listGroupsForModel(
     reports: rows
       .filter((row) => row.groupId === group.id && row.id !== exceptReportId)
       .slice(0, MODEL_REPORTS_PER_GROUP)
-      .map(({ reference, firmName, rating, comment }) => ({ reference, firmName, rating, comment })),
+      .map(({ reference, firmName, rating, emailSubject, comment }) => ({ reference, firmName, rating, emailSubject, comment })),
   }));
 }
 
