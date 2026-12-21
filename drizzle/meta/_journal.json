@@ -78,6 +78,13 @@
       "when": 1797816035933,
       "tag": "0010_kanban_placements",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1797817804590,
+      "tag": "0011_prioritization_order",
+      "breakpoints": true
     }
   ]
 }

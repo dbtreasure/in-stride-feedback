@@ -768,3 +768,51 @@ export const workItemPlacements = pgTable(
 );
 
 export type WorkItemPlacement = typeof workItemPlacements.$inferSelect;
+
+// ---- Ticket 11: prioritization profiles (keep this block contiguous) ----
+
+/** The prioritization profiles a product owner can apply to the Kanban. */
+export const RANKING_PROFILES = ["reach", "revenue"] as const;
+export type RankingProfile = (typeof RANKING_PROFILES)[number];
+
+/**
+ * The place a prioritization profile gave a work item when the product owner
+ * applied it: which profile, and the item's position in that profile's
+ * ordering (1 is first). A work item has a row only while its lane is the one
+ * the profile gave it. Placing the item by hand removes the row, and that is
+ * how a later preview knows to leave the item where the owner put it.
+ */
+export const workItemRankings = pgTable(
+  "work_item_rankings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    groupId: uuid("group_id")
+      .unique()
+      .references(() => feedbackGroups.id, { onDelete: "cascade" }),
+    reportId: uuid("report_id")
+      .unique()
+      .references(() => reports.id, { onDelete: "cascade" }),
+    profile: text("profile", { enum: RANKING_PROFILES }).notNull(),
+    position: integer("position").notNull(),
+    /** The product owner who applied the profile. */
+    appliedBy: text("applied_by")
+      .notNull()
+      .references(() => personas.id),
+    appliedAt: timestamp("applied_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      "work_item_rankings_one_owner",
+      sql`(${table.groupId} is null) <> (${table.reportId} is null)`,
+    ),
+    check(
+      "work_item_rankings_profile_known",
+      sql`${table.profile} in ('reach', 'revenue')`,
+    ),
+    check("work_item_rankings_position_positive", sql`${table.position} > 0`),
+  ],
+);
+
+export type WorkItemRanking = typeof workItemRankings.$inferSelect;

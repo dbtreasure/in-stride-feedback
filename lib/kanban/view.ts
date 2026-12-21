@@ -1,4 +1,4 @@
-import type { PlacementLane } from "@/lib/db/schema";
+import type { PlacementLane, RankingProfile } from "@/lib/db/schema";
 import type { GroupCounts } from "@/lib/groups/view";
 import { summaryTitle } from "@/lib/reports/title";
 
@@ -93,6 +93,11 @@ export type WorkItem = {
   savedLane: BoardLane;
   /** True once delivery status owns the lane: the board cannot move the item. */
   locked: boolean;
+  /**
+   * The place an applied prioritization profile gave the item (1 is first).
+   * Null when no profile placed it, or the owner has placed it by hand since.
+   */
+  ranking: { profile: RankingProfile; position: number } | null;
 };
 
 export function groupKey(groupId: string): string {
