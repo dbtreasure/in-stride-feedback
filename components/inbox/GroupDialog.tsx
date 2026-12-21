@@ -6,7 +6,7 @@ import { Badge, type Actions } from "./GroupDetail";
 import { count, received, type Review, type Candidate } from "./model";
 
 function Proposal({
-  candidate: { report, reason, destination },
+  candidate: { report, reason, duplicateOf, destination },
   manual,
   included,
   toggle,
@@ -49,6 +49,12 @@ function Proposal({
         <p>{report.comment ? `“${report.comment}”` : "No comment submitted."}</p>
         <b>{manual ? "Selection" : "Why it matches"}</b>{" "}
         {manual ? "Selected manually for this group." : reason || "No reason provided."}
+        {duplicateOf && (
+          <p>
+            <b>Likely duplicate of {duplicateOf.reference}</b>{" "}
+            <span>{duplicateOf.reason}</span>
+          </p>
+        )}
         <div className="bar between">
           <span>{count(report.voters.length, "staff vote")}</span>
           <Badge item={report} />

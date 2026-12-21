@@ -1,3 +1,4 @@
+import type { ReviewRow } from "@/lib/groups/view";
 import type { StaffData, StaffFacts, StaffGroup, StaffReport } from "@/lib/staff/types";
 import type { InboxView } from "./navigation";
 
@@ -5,6 +6,7 @@ export type Item = StaffReport | StaffGroup;
 export type Candidate = {
   report: StaffReport;
   reason: string | null;
+  duplicateOf?: ReviewRow["duplicateOf"];
   held?: boolean;
   destination?: StaffGroup;
 };
@@ -58,7 +60,9 @@ export function inboxModel(data: StaffData, view: InboxView) {
     for (const row of group.rows) {
       const report = reports.get(row.reference);
       if (!report || report.archived || report.groupId || row.state === "member") continue;
-      candidates.push({ report, reason: row.reason, held: row.state === "held", destination });
+      candidates.push({
+        report, reason: row.reason, duplicateOf: row.duplicateOf, held: row.state === "held", destination,
+      });
     }
     if (group.status === "approved") matches.push(...candidates);
     else if (candidates.length >= 2) {

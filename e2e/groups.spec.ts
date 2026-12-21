@@ -154,7 +154,6 @@ test("a triager holds one report back, approves each group, and every original s
   const review = await (await page.request.get("/api/inbox/groups")).json();
   const suggested = review.review.groups.find((g: { title: string }) => g.title === HEADINGS);
   expect(suggested.status).toBe("proposed");
-  expect(suggested.rows[1].duplicateOf.reference).toBe(references[0]);
   expect(review.review.standAlone).toContainEqual(expect.objectContaining({ reference: missedFiles }));
 
   // Inspecting evidence must never change inclusion, membership or team read state.
@@ -167,6 +166,11 @@ test("a triager holds one report back, approves each group, and every original s
     await expect(toggle).toHaveAttribute("aria-expanded", "true");
     await expect(candidate.locator(".evidence")).toContainText(report.comment);
     await expect(candidate.locator(".evidence")).toContainText("Scripted: mentions lost headings.");
+    if (report.reference === references[1]) {
+      const evidence = candidate.locator(".evidence");
+      await expect(evidence.getByText(`Likely duplicate of ${references[0]}`)).toBeVisible();
+      await expect(evidence.getByText("Fake grouper: scripted likely duplicate.")).toBeVisible();
+    }
     await expect(candidate.getByRole("checkbox")).toBeChecked({ checked: report.reference !== HELD });
   }
   await expect(row(page, HELD)).toContainText("Hale Law");
@@ -224,6 +228,7 @@ test("a triager holds one report back, approves each group, and every original s
   // The omitted original is a proposed match now. Previewing that match changes nothing.
   await page.getByRole("button", { name: /May match existing work/ }).click();
   await expect(row(page, HELD)).toContainText(HEADINGS);
+  await expect(row(page, HELD).getByRole("checkbox")).not.toBeChecked();
   await row(page, HELD).locator(".expand").click();
   await capture(page, "existing-work");
   await dialog.getByRole("button", { name: "Cancel" }).click();
