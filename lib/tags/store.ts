@@ -13,6 +13,7 @@ import {
 } from "@/lib/db/schema";
 import { PROPOSE_TAGS_JOB } from "@/lib/jobs/kinds";
 import type { Tx } from "@/lib/jobs/runner";
+import { STAFF_TAG_DESCRIPTION, normalizeTagLabel, staffTagId, tagLabelKey } from "./label";
 import { cardJob, type CardTagging } from "./view";
 
 const REFERENCE_PATTERN = /^ESQ-[0-9A-HJKMNP-TV-Z]{8}$/;
@@ -21,9 +22,15 @@ const REFERENCE_PATTERN = /^ESQ-[0-9A-HJKMNP-TV-Z]{8}$/;
 export const MAX_PROPOSALS = 5;
 const MAX_REASON_CHARS = 500;
 
-/** The seeded tag list, in the order staff see it. */
+/** Tags staff make are placed from here on, after any seeded list. */
+const FIRST_STAFF_TAG_POSITION = 1000;
+
+/**
+ * The tag list, in the order staff see it: the seeded tags, then the tags
+ * staff made, oldest first.
+ */
 export async function listTags(db: Db | Tx): Promise<Tag[]> {
-  return db.select().from(tags).orderBy(asc(tags.position));
+  return db.select().from(tags).orderBy(asc(tags.position), asc(tags.label));
 }
 
 async function reportIdFor(db: Db | Tx, reference: string): Promise<string | null> {
@@ -92,8 +99,10 @@ export type TagChangeResult =
   | { status: "ok" }
   /** There is no report with this reference. */
   | { status: "not_found" }
-  /** The tag is not in the seeded list. */
+  /** The tag is not in the tag list. */
   | { status: "unknown_tag" }
+  /** The typed label is empty, too long or not plain visible text. */
+  | { status: "invalid_label" }
   /** AI has no undecided proposal of this tag for this report. */
   | { status: "no_proposal" };
 
@@ -132,7 +141,30 @@ export async function decideTagProposal(
 }
 
 /**
- * A staff member adds a tag from the seeded list by hand. It needs no
+ * Puts a tag of the tag list on a report for a staff member. If AI has an
+ * undecided proposal of it, that proposal becomes approved. A tag the report
+ * already has is left as it is.
+ */
+async function applyTag(tx: Tx, reportId: string, tagId: string, personaId: string): Promise<void> {
+  const [approved] = await tx
+    .update(tagProposals)
+    .set({ status: "approved", decidedBy: personaId, decidedAt: sql`now()` })
+    .where(
+      and(
+        eq(tagProposals.reportId, reportId),
+        eq(tagProposals.tagId, tagId),
+        eq(tagProposals.status, "proposed"),
+      ),
+    )
+    .returning({ id: tagProposals.id });
+  await tx
+    .insert(reportTags)
+    .values({ reportId, tagId, origin: approved ? "proposal" : "manual", addedBy: personaId })
+    .onConflictDoNothing();
+}
+
+/**
+ * A staff member adds a tag from the tag list by hand. It needs no
  * proposal and no finished job. Adding a tag AI has proposed approves that
  * proposal. Adding a tag the report already has changes nothing.
  */
@@ -145,27 +177,51 @@ export async function addReportTag(
     if (reportId === null) return { status: "not_found" };
     const [tag] = await tx.select({ id: tags.id }).from(tags).where(eq(tags.id, input.tagId));
     if (!tag) return { status: "unknown_tag" };
+    await applyTag(tx, reportId, tag.id, input.personaId);
+    return { status: "ok" };
+  });
+}
 
-    const [approved] = await tx
-      .update(tagProposals)
-      .set({ status: "approved", decidedBy: input.personaId, decidedAt: sql`now()` })
-      .where(
-        and(
-          eq(tagProposals.reportId, reportId),
-          eq(tagProposals.tagId, input.tagId),
-          eq(tagProposals.status, "proposed"),
-        ),
-      )
-      .returning({ id: tagProposals.id });
-    await tx
-      .insert(reportTags)
-      .values({
-        reportId,
-        tagId: input.tagId,
-        origin: approved ? "proposal" : "manual",
-        addedBy: input.personaId,
-      })
-      .onConflictDoNothing();
+/**
+ * A staff member types a tag's label and adds it by hand. The tag that
+ * already has that label is used, whatever the case and spacing typed, and
+ * keeps its own label; otherwise the tag is made and joins the tag list for
+ * every report. Repeating it changes nothing, and staff typing the same
+ * label at the same moment end with one tag: its id comes from the label
+ * alone (see `staffTagId`), so the primary key lets only one of them make it.
+ *
+ * No tag is made for an unknown report or an unacceptable label.
+ */
+export async function addReportTagByLabel(
+  db: Db,
+  input: { reference: string; label: unknown; personaId: string },
+): Promise<TagChangeResult> {
+  const label = normalizeTagLabel(input.label);
+  if (label === null) return { status: "invalid_label" };
+  const key = tagLabelKey(label);
+
+  return db.transaction(async (tx) => {
+    const reportId = await reportIdFor(tx, input.reference);
+    if (reportId === null) return { status: "not_found" };
+
+    // The list is small, and comparing here keeps one rule for "same label".
+    const withLabel = async () => (await listTags(tx)).find((tag) => tagLabelKey(tag.label) === key);
+    let tag = await withLabel();
+    if (!tag) {
+      // Waits for anyone making the same tag right now, then finds theirs.
+      await tx
+        .insert(tags)
+        .values({
+          id: staffTagId(label),
+          label,
+          description: STAFF_TAG_DESCRIPTION,
+          position: sql<number>`(select greatest(coalesce(max(${tags.position}), -1) + 1, ${FIRST_STAFF_TAG_POSITION}) from ${tags})`,
+        })
+        .onConflictDoNothing();
+      tag = await withLabel();
+      if (!tag) throw new Error("A tag could not be made for this label.");
+    }
+    await applyTag(tx, reportId, tag.id, input.personaId);
     return { status: "ok" };
   });
 }
