@@ -50,7 +50,7 @@ test("complete work earns one feedback prompt, after the result, and no second",
   // touching the draft.
   await expect(promptCards(page)).toHaveCount(1);
   await expect(page.getByText("Files reviewed: 5 of 5")).toBeVisible();
-  await expect(promptCards(page)).toContainText("How did this turn out?");
+  await expect(promptCards(page)).toContainText("How useful was this result?");
   await expect(promptCards(page)).toContainText("Evidence matrix");
   await expect(page.getByLabel("Your question")).toBeFocused();
   await expect(page.getByLabel("Your question")).toHaveValue(draft);
@@ -118,7 +118,7 @@ test("incomplete work is not prompted until Esquire begins correcting it, and ne
   await expect(page.getByText("I'm correcting that now.")).toBeVisible();
   await expect(promptCards(page)).toHaveCount(1);
   await expect(promptCards(page)).toContainText(
-    "Before this correction, how was the original result?",
+    "How did the original result go?",
   );
 
   // The corrected, complete matrix arrives on the same task: no second prompt.
@@ -205,7 +205,7 @@ test("after the correction streams in, the one prompt about the original result 
   await reminder(page).click();
   await expect(promptCards(page)).toBeInViewport();
   await expect(promptCards(page)).toContainText(
-    "Before this correction, how was the original result?",
+    "How did the original result go?",
   );
   await expect(composer).toBeFocused();
   await expect(composer).toHaveValue(draft);
@@ -268,6 +268,58 @@ test("dismissing the prompt removes the way back to it", async ({ page }) => {
   expect(
     await queryDatabase("select 1 from reports where conversation_id = $1", [conversationId]),
   ).toHaveLength(0);
+});
+
+test("on a 390 px wide screen the four ratings sit wholly inside the prompt card", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await enterEsquire(page);
+  await scriptClassifier(page, [{ outcome: "complete_work", title: "Evidence matrix" }]);
+  await untilClassified(page, () =>
+    page.getByRole("button", { name: "Scenario: complete five-file review" }).click(),
+  );
+  const card = promptCards(page);
+  await expect(card).toHaveCount(1);
+  await card.scrollIntoViewIfNeeded();
+
+  const box = async (locator: import("@playwright/test").Locator) => {
+    const found = await locator.boundingBox();
+    if (!found) throw new Error("Expected a rendered element.");
+    return found;
+  };
+  /** Wholly inside the card and, across the page, inside the viewport. */
+  const expectInside = async (locator: import("@playwright/test").Locator) => {
+    const outer = await box(card);
+    const inner = await box(locator);
+    expect(inner.width).toBeGreaterThan(0);
+    expect(inner.x).toBeGreaterThanOrEqual(outer.x);
+    expect(inner.x + inner.width).toBeLessThanOrEqual(outer.x + outer.width);
+    expect(inner.y).toBeGreaterThanOrEqual(outer.y);
+    expect(inner.y + inner.height).toBeLessThanOrEqual(outer.y + outer.height);
+    expect(inner.x).toBeGreaterThanOrEqual(0);
+    expect(inner.x + inner.width).toBeLessThanOrEqual(390);
+  };
+
+  for (const name of ["Terrible", "Not good", "Fine", "Great"]) {
+    const button = card.getByRole("button", { name, exact: true });
+    await expectInside(button);
+    // Not cut off by the card or the transcript either: all of it can be seen.
+    await expect(button).toBeInViewport({ ratio: 1 });
+  }
+  await expectInside(card.getByRole("button", { name: "Dismiss feedback prompt" }));
+  // Nothing makes the page scroll sideways.
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+  ).toBe(true);
+
+  // Rated: the comment box and its one action stay inside the card too.
+  await card.getByRole("button", { name: "Not good" }).click();
+  await expect(card.getByText("Thanks, your rating is saved.")).toBeVisible();
+  await card.scrollIntoViewIfNeeded();
+  await expectInside(card.getByLabel("What didn't work for you?"));
+  await expectInside(card.getByRole("button", { name: "Send comment" }));
+  await expectInside(card.getByTestId("report-reference"));
 });
 
 test("a classifier outage costs the prompt, not the conversation", async ({ page }) => {

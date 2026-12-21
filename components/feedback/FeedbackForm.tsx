@@ -200,7 +200,7 @@ export function FeedbackForm({ conversationId }: { conversationId: string }) {
                     : "Thanks, your rating is saved."}
                 </strong>
               </p>
-              <p className="hint">
+              <p className="feedback-saved">
                 You rated this{" "}
                 <span data-testid="saved-rating">
                   {RATINGS.find((r) => r.value === state.report.rating)?.label}
