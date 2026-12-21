@@ -269,6 +269,105 @@ export type Trigger = typeof triggers.$inferSelect;
 export type FeedbackPrompt = typeof feedbackPrompts.$inferSelect;
 
 // ---------------------------------------------------------------------------
+// Internal material on a triage card: internal comments, internal upvotes and
+// escalations (see GLOSSARY.md). Staff only. Kept in tables of their own, apart
+// from the attorney's words in `reports`, so no attorney-facing read can reach
+// them by accident.
+//
+// The length limits in the checks are lib/triage/internal-rules.ts's.
+//
+// Each row is owned by the report whose triage card it was made on. The owner
+// column is nullable and guarded by a "has owner" check so that a feedback
+// group or work item can own rows later by adding one more nullable owner
+// column and widening that check; no existing row or column is rewritten.
+// ---------------------------------------------------------------------------
+
+/** An internal comment: a private message in a triage card's staff thread. */
+export const internalComments = pgTable(
+  "internal_comments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reportId: uuid("report_id").references(() => reports.id, { onDelete: "cascade" }),
+    /** The staff persona who wrote it. */
+    personaId: text("persona_id")
+      .notNull()
+      .references(() => personas.id),
+    body: text("body").notNull(),
+    /** Order of arrival; the thread reads oldest first. */
+    position: bigint("position", { mode: "number" })
+      .notNull()
+      .generatedAlwaysAsIdentity(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("internal_comments_report_idx").on(table.reportId, table.position),
+    check("internal_comments_has_owner", sql`${table.reportId} is not null`),
+    check(
+      "internal_comments_body_length",
+      sql`char_length(${table.body}) between 1 and 4000`,
+    ),
+  ],
+);
+
+/**
+ * An internal upvote: one staff persona's support on one triage card. The
+ * unique pair makes "one per persona per card" a rule of the database.
+ */
+export const internalUpvotes = pgTable(
+  "internal_upvotes",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reportId: uuid("report_id").references(() => reports.id, { onDelete: "cascade" }),
+    personaId: text("persona_id")
+      .notNull()
+      .references(() => personas.id),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique("internal_upvotes_report_persona_unique").on(table.reportId, table.personaId),
+    check("internal_upvotes_has_owner", sql`${table.reportId} is not null`),
+  ],
+);
+
+/**
+ * An escalation: a triager's request, with a reason, for a product owner's
+ * prompt review. It records who asked and why and carries no priority. A card
+ * is escalated at most once.
+ */
+export const escalations = pgTable(
+  "escalations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reportId: uuid("report_id")
+      .unique("escalations_report_unique")
+      .references(() => reports.id, { onDelete: "cascade" }),
+    /** The triager who asked. */
+    requestedBy: text("requested_by")
+      .notNull()
+      .references(() => personas.id),
+    reason: text("reason").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check("escalations_has_owner", sql`${table.reportId} is not null`),
+    check(
+      "escalations_reason_length",
+      sql`char_length(${table.reason}) between 1 and 2000`,
+    ),
+  ],
+);
+
+export type InternalComment = typeof internalComments.$inferSelect;
+export type InternalUpvote = typeof internalUpvotes.$inferSelect;
+export type Escalation = typeof escalations.$inferSelect;
+
+// ---------------------------------------------------------------------------
 // Background jobs and report tags (ticket 06). See docs/adr/0002.
 // ---------------------------------------------------------------------------
 

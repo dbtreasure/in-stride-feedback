@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Refused } from "@/components/in-stride/Refused";
+import { InternalSection } from "@/components/triage/InternalSection";
 import { TaggingSection } from "@/components/triage/TaggingSection";
 import { TriageCard } from "@/components/triage/TriageCard";
 import { ROLE_LABEL, STAFF_ROLES, hasRole } from "@/lib/access/persona";
@@ -13,6 +14,7 @@ import type { CardTagging } from "@/lib/tags/view";
 import type { TriageCardView } from "@/lib/triage/card-view";
 import { getTriageCard } from "@/lib/triage/store";
 import "../triage.css";
+import "../internal.css";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Report — In Stride (demo)" };
@@ -95,6 +97,11 @@ export default async function TriageCardPage({
                 <p>The tags could not be loaded right now. Reload to try again.</p>
               </div>
             )}
+            <InternalSection
+              reference={loaded.card.reference}
+              initial={loaded.card.internal}
+              viewer={{ personaId: visitor.persona.id, role: visitor.persona.role }}
+            />
           </TriageCard>
         )}
       </main>

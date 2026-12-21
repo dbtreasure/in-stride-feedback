@@ -1,5 +1,5 @@
 {
-  "id": "c7ddbb4e-e81f-428f-85c9-914da5454cc8",
+  "id": "f6ea7f9a-4ae9-4efe-b202-a90484bdaa9c",
   "prevId": "09375068-236f-41da-bc1e-dd499721b301",
   "version": "7",
   "dialect": "postgresql",
@@ -110,6 +110,95 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.escalations": {
+      "name": "escalations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "report_id": {
+          "name": "report_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "requested_by": {
+          "name": "requested_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "escalations_report_id_reports_id_fk": {
+          "name": "escalations_report_id_reports_id_fk",
+          "tableFrom": "escalations",
+          "tableTo": "reports",
+          "columnsFrom": [
+            "report_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "escalations_requested_by_personas_id_fk": {
+          "name": "escalations_requested_by_personas_id_fk",
+          "tableFrom": "escalations",
+          "tableTo": "personas",
+          "columnsFrom": [
+            "requested_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "escalations_report_unique": {
+          "name": "escalations_report_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "report_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "escalations_has_owner": {
+          "name": "escalations_has_owner",
+          "value": "\"escalations\".\"report_id\" is not null"
+        },
+        "escalations_reason_length": {
+          "name": "escalations_reason_length",
+          "value": "char_length(\"escalations\".\"reason\") between 1 and 2000"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.feedback_prompts": {
@@ -244,8 +333,8 @@
       },
       "isRLSEnabled": false
     },
-    "public.jobs": {
-      "name": "jobs",
+    "public.internal_comments": {
+      "name": "internal_comments",
       "schema": "",
       "columns": {
         "id": {
@@ -255,58 +344,40 @@
           "notNull": true,
           "default": "gen_random_uuid()"
         },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
         "report_id": {
           "name": "report_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },
-        "payload": {
-          "name": "payload",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::jsonb"
-        },
-        "state": {
-          "name": "state",
-          "type": "job_state",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'pending'"
-        },
-        "attempts": {
-          "name": "attempts",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "run_at": {
-          "name": "run_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "claimed_at": {
-          "name": "claimed_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_error": {
-          "name": "last_error",
+        "persona_id": {
+          "name": "persona_id",
           "type": "text",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
+        },
+        "body": {
+          "name": "body",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "internal_comments_position_seq",
+            "schema": "public",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "cache": "1",
+            "cycle": false
+          }
         },
         "created_at": {
           "name": "created_at",
@@ -314,39 +385,11 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
         }
       },
       "indexes": {
-        "jobs_due_idx": {
-          "name": "jobs_due_idx",
-          "columns": [
-            {
-              "expression": "state",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "run_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "jobs_report_idx": {
-          "name": "jobs_report_idx",
+        "internal_comments_report_idx": {
+          "name": "internal_comments_report_idx",
           "columns": [
             {
               "expression": "report_id",
@@ -355,13 +398,7 @@
               "nulls": "last"
             },
             {
-              "expression": "kind",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
+              "expression": "position",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -374,9 +411,9 @@
         }
       },
       "foreignKeys": {
-        "jobs_report_id_reports_id_fk": {
-          "name": "jobs_report_id_reports_id_fk",
-          "tableFrom": "jobs",
+        "internal_comments_report_id_reports_id_fk": {
+          "name": "internal_comments_report_id_reports_id_fk",
+          "tableFrom": "internal_comments",
           "tableTo": "reports",
           "columnsFrom": [
             "report_id"
@@ -386,15 +423,112 @@
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
+        },
+        "internal_comments_persona_id_personas_id_fk": {
+          "name": "internal_comments_persona_id_personas_id_fk",
+          "tableFrom": "internal_comments",
+          "tableTo": "personas",
+          "columnsFrom": [
+            "persona_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "jobs_attempts_not_negative": {
-          "name": "jobs_attempts_not_negative",
-          "value": "\"jobs\".\"attempts\" >= 0"
+        "internal_comments_has_owner": {
+          "name": "internal_comments_has_owner",
+          "value": "\"internal_comments\".\"report_id\" is not null"
+        },
+        "internal_comments_body_length": {
+          "name": "internal_comments_body_length",
+          "value": "char_length(\"internal_comments\".\"body\") between 1 and 4000"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.internal_upvotes": {
+      "name": "internal_upvotes",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "report_id": {
+          "name": "report_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "persona_id": {
+          "name": "persona_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "internal_upvotes_report_id_reports_id_fk": {
+          "name": "internal_upvotes_report_id_reports_id_fk",
+          "tableFrom": "internal_upvotes",
+          "tableTo": "reports",
+          "columnsFrom": [
+            "report_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "internal_upvotes_persona_id_personas_id_fk": {
+          "name": "internal_upvotes_persona_id_personas_id_fk",
+          "tableFrom": "internal_upvotes",
+          "tableTo": "personas",
+          "columnsFrom": [
+            "persona_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "internal_upvotes_report_persona_unique": {
+          "name": "internal_upvotes_report_persona_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "report_id",
+            "persona_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "internal_upvotes_has_owner": {
+          "name": "internal_upvotes_has_owner",
+          "value": "\"internal_upvotes\".\"report_id\" is not null"
         }
       },
       "isRLSEnabled": false
@@ -552,99 +686,6 @@
           "value": "(\"personas\".\"role\" = 'attorney') = (\"personas\".\"attorney_id\" is not null)"
         }
       },
-      "isRLSEnabled": false
-    },
-    "public.report_tags": {
-      "name": "report_tags",
-      "schema": "",
-      "columns": {
-        "report_id": {
-          "name": "report_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "tag_id": {
-          "name": "tag_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "origin": {
-          "name": "origin",
-          "type": "tag_origin",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "added_by": {
-          "name": "added_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "report_tags_report_id_reports_id_fk": {
-          "name": "report_tags_report_id_reports_id_fk",
-          "tableFrom": "report_tags",
-          "tableTo": "reports",
-          "columnsFrom": [
-            "report_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "report_tags_tag_id_tags_id_fk": {
-          "name": "report_tags_tag_id_tags_id_fk",
-          "tableFrom": "report_tags",
-          "tableTo": "tags",
-          "columnsFrom": [
-            "tag_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "report_tags_added_by_personas_id_fk": {
-          "name": "report_tags_added_by_personas_id_fk",
-          "tableFrom": "report_tags",
-          "tableTo": "personas",
-          "columnsFrom": [
-            "added_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "report_tags_report_id_tag_id_pk": {
-          "name": "report_tags_report_id_tag_id_pk",
-          "columns": [
-            "report_id",
-            "tag_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.reports": {
@@ -877,195 +918,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.tag_proposals": {
-      "name": "tag_proposals",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "report_id": {
-          "name": "report_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "tag_id": {
-          "name": "tag_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "reason": {
-          "name": "reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "tag_proposal_status",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'proposed'"
-        },
-        "job_id": {
-          "name": "job_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "evidence_version": {
-          "name": "evidence_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "decided_by": {
-          "name": "decided_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "decided_at": {
-          "name": "decided_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "tag_proposals_report_id_reports_id_fk": {
-          "name": "tag_proposals_report_id_reports_id_fk",
-          "tableFrom": "tag_proposals",
-          "tableTo": "reports",
-          "columnsFrom": [
-            "report_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "tag_proposals_tag_id_tags_id_fk": {
-          "name": "tag_proposals_tag_id_tags_id_fk",
-          "tableFrom": "tag_proposals",
-          "tableTo": "tags",
-          "columnsFrom": [
-            "tag_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "tag_proposals_job_id_jobs_id_fk": {
-          "name": "tag_proposals_job_id_jobs_id_fk",
-          "tableFrom": "tag_proposals",
-          "tableTo": "jobs",
-          "columnsFrom": [
-            "job_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "tag_proposals_decided_by_personas_id_fk": {
-          "name": "tag_proposals_decided_by_personas_id_fk",
-          "tableFrom": "tag_proposals",
-          "tableTo": "personas",
-          "columnsFrom": [
-            "decided_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "tag_proposals_report_tag_unique": {
-          "name": "tag_proposals_report_tag_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "report_id",
-            "tag_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "tag_proposals_decision_complete": {
-          "name": "tag_proposals_decision_complete",
-          "value": "(\"tag_proposals\".\"status\" = 'proposed') = (\"tag_proposals\".\"decided_by\" is null) and (\"tag_proposals\".\"decided_by\" is null) = (\"tag_proposals\".\"decided_at\" is null)"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.tags": {
-      "name": "tags",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "label": {
-          "name": "label",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "description": {
-          "name": "description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "position": {
-          "name": "position",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "tags_label_unique": {
-          "name": "tags_label_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "label"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.tasks": {
       "name": "tasks",
       "schema": "",
@@ -1258,17 +1110,6 @@
         "written"
       ]
     },
-    "public.job_state": {
-      "name": "job_state",
-      "schema": "public",
-      "values": [
-        "pending",
-        "running",
-        "retrying",
-        "done",
-        "failed"
-      ]
-    },
     "public.message_role": {
       "name": "message_role",
       "schema": "public",
@@ -1303,23 +1144,6 @@
         "prompt",
         "form",
         "email"
-      ]
-    },
-    "public.tag_origin": {
-      "name": "tag_origin",
-      "schema": "public",
-      "values": [
-        "proposal",
-        "manual"
-      ]
-    },
-    "public.tag_proposal_status": {
-      "name": "tag_proposal_status",
-      "schema": "public",
-      "values": [
-        "proposed",
-        "approved",
-        "dismissed"
       ]
     },
     "public.trigger_outcome": {

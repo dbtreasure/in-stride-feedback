@@ -10,6 +10,7 @@ import {
   triggers,
 } from "@/lib/db/schema";
 import type { TriageCardView } from "./card-view";
+import { getInternal } from "./internal";
 
 const REFERENCE_PATTERN = /^ESQ-[0-9A-HJKMNP-TV-Z]{8}$/;
 
@@ -99,5 +100,6 @@ export async function getTriageCard(
       report.triggerOutcome === null || report.triggerReason === null
         ? null
         : { outcome: report.triggerOutcome, reason: report.triggerReason },
+    internal: await getInternal(db, report.id),
   };
 }
