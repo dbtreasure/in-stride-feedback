@@ -1,8 +1,9 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import pg from "pg";
-import { WORD_REPORTS, seedWordReports } from "../lib/demo/word-reports.mjs";
+import { WORD_REPORTS } from "../lib/demo/word-reports.mjs";
 import { actAs, enterEsquire, queryDatabase } from "./support/app";
 import { e2eDatabaseUrl } from "./support/env.mjs";
+import { test } from "./support/raw-reports";
 
 // The Kanban as staff use it, run against the actual app: seven columns, a
 // card for every active report and one for each approved group, AI flags kept
@@ -22,7 +23,14 @@ const REASON = "Kestrel-reason: the omitted amendment may change the delivery de
 const words = WORD_REPORTS.map((report) => report.reference);
 const COLUMNS = ["Urgent", "Needs decision", "Declined", "Backlog", "To do", "In progress", "Done"];
 
-const id = (prefix: string, n: number) => `${prefix}1000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+test.beforeEach(async ({ archiveReports, seedRawWordReports }) => {
+  await archiveReports();
+  await seedRawWordReports([
+    { ...MISSED, comment: MISSED_COMMENT },
+    { ...DELIVERING, comment: "Citations lose their links in the exported PDF." },
+    { ...DELIVERED, comment: "Uploaded exhibits kept their old names." },
+  ]);
+});
 
 async function withDatabase<T>(work: (client: pg.Client) => Promise<T>): Promise<T> {
   const client = new pg.Client({ connectionString: e2eDatabaseUrl() });
@@ -33,64 +41,6 @@ async function withDatabase<T>(work: (client: pg.Client) => Promise<T>): Promise
     await client.end();
   }
 }
-
-/**
- * Starts from the reports as they arrive: nothing grouped, placed, voted for,
- * flagged or archived. Every other report in the test database is archived
- * for the length of this file, so the board holds exactly the fourteen written
- * here, and restored afterwards.
- */
-async function resetBoard(): Promise<void> {
-  await withDatabase(async (client) => {
-    await client.query("delete from work_item_placements");
-    await client.query("delete from work_item_rankings");
-    await client.query("delete from linear_drafts");
-    await client.query("delete from report_groupings");
-    await client.query("delete from group_proposals");
-    await client.query("delete from feedback_groups");
-    for (const table of ["escalations", "internal_upvotes"]) {
-      await client.query(
-        `delete from ${table} where report_id in (select id from reports where reference like 'ESQ-KANB%' or reference like 'ESQ-W0RD%')`,
-      );
-    }
-    await client.query("delete from reports where reference like 'ESQ-W0RD%'");
-    await seedWordReports(client, {});
-    const own: [typeof MISSED, string][] = [
-      [MISSED, MISSED_COMMENT],
-      [DELIVERING, "Citations lose their links in the exported PDF."],
-      [DELIVERED, "Uploaded exhibits kept their old names."],
-    ];
-    for (const [report, comment] of own) {
-      await client.query(
-        `insert into reports
-           (reference, submission_key, source, attorney_id, firm_id, rating,
-            comment, comment_source, commented_at)
-         values ($1, $2, 'form', $3, $4, 'terrible', $5, 'accepted', now())
-         on conflict do nothing`,
-        [report.reference, `e2e-kanban-${report.reference}`, id("a", report.attorney), id("f", report.firm), comment],
-      );
-    }
-    await client.query(
-      `update reports set archived_at = null, potential_urgency = false, urgency_reviewed = false
-        where reference like 'ESQ-KANB%' or reference like 'ESQ-W0RD%'`,
-    );
-    const hidden = await client.query<{ reference: string }>(
-      `update reports set archived_at = now()
-        where archived_at is null and reference not like 'ESQ-KANB%' and reference not like 'ESQ-W0RD%'
-        returning reference`,
-    );
-    archivedHere.push(...hidden.rows.map((row) => row.reference));
-  });
-}
-
-/** The reports of other checks that this one archived to have the board to itself. */
-const archivedHere: string[] = [];
-
-test.afterAll(async () => {
-  await withDatabase((client) =>
-    client.query("update reports set archived_at = null where reference = any($1)", [archivedHere]),
-  );
-});
 
 /** A triager's approved feedback group holding exactly these reports; its work item key. */
 async function approveGroup(title: string, members: readonly string[]): Promise<string> {
@@ -150,7 +100,6 @@ const delivered = `report:${DELIVERED.reference}`;
 test("an attorney gets none of the board, and staff find every report on it in seven columns before anything is triaged", async ({
   page,
 }) => {
-  await resetBoard();
   await enterEsquire(page);
 
   // An attorney gets none of it: no page, no data, no move, no vote.
@@ -234,7 +183,6 @@ test("an attorney gets none of the board, and staff find every report on it in s
 });
 
 test("cards stay still on hover and open from the whole surface, including on a phone", async ({ page }) => {
-  await resetBoard();
   const group = await approveGroup(HEADINGS, words.slice(0, 9));
   await enterEsquire(page);
   await actAs(page, "Triager");
@@ -278,7 +226,6 @@ test("cards stay still on hover and open from the whole surface, including on a 
 test("an AI flag and confirmed urgency look different, and staff put a card in Urgent or clear it from the board", async ({
   page,
 }) => {
-  await resetBoard();
   const headings = await approveGroup(HEADINGS, words.slice(0, 9));
   await enterEsquire(page);
   await actAs(page, "Triager");
@@ -361,7 +308,6 @@ test("either staff role places cards immediately on the board; delivery lanes ca
   page,
 }) => {
   test.setTimeout(120_000);
-  await resetBoard();
   const headings = await approveGroup(HEADINGS, words.slice(0, 9));
   const blocked = await approveGroup(BLOCKED, words.slice(9));
   await enterEsquire(page);
@@ -445,7 +391,6 @@ test("staff vote on a report and on a group, each counted once, sort by votes, a
   page,
 }) => {
   test.setTimeout(120_000);
-  await resetBoard();
   const headings = await approveGroup(HEADINGS, words.slice(0, 9));
   const blocked = await approveGroup(BLOCKED, words.slice(9));
   await enterEsquire(page);

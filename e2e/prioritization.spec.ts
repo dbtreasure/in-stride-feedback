@@ -1,8 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
-import pg from "pg";
-import { WORD_REPORTS, seedWordReports } from "../lib/demo/word-reports.mjs";
+import { expect, type Page } from "@playwright/test";
+import { WORD_REPORTS } from "../lib/demo/word-reports.mjs";
 import { actAs, enterEsquire, groupReports, queryDatabase } from "./support/app";
-import { e2eDatabaseUrl } from "./support/env.mjs";
+import { test } from "./support/raw-reports";
 
 // Reach and Revenue previews on the Kanban, run against the actual app with
 // the seeded numbers: the eleven Word reports grouped by hand through the
@@ -20,65 +19,13 @@ const MISSED_COMMENT = "I didn’t realize two files were skipped until I checke
 const MISSED_TITLE = "I didn’t realize two files were skipped until I checked the…";
 const words = WORD_REPORTS.map((report) => report.reference);
 
-const id = (prefix: string, n: number) => `${prefix}1000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-
-/** The reports of other checks that this one archived to have the board to itself. */
-const archivedHere: string[] = [];
-
-test.afterAll(async () => {
-  await queryDatabase("update reports set archived_at = null where reference = any($1)", [archivedHere]);
+test.beforeEach(async ({ archiveReports, seedRawWordReports }) => {
+  await archiveReports();
+  await seedRawWordReports([
+    { ...MISSED, comment: MISSED_COMMENT },
+    { ...DELIVERING, comment: "Citations lose their links in the exported PDF." },
+  ]);
 });
-
-/**
- * Starts from the reports as they arrive: no groups, no placements, nothing
- * flagged. Every other report is archived for the length of this file, so the
- * board holds exactly the thirteen written here.
- */
-async function resetBoard(): Promise<void> {
-  const client = new pg.Client({ connectionString: e2eDatabaseUrl() });
-  await client.connect();
-  try {
-    await client.query("delete from work_item_rankings");
-    await client.query("delete from linear_drafts");
-    await client.query("delete from work_item_placements");
-    await client.query("delete from report_groupings");
-    await client.query("delete from group_proposals");
-    await client.query("delete from feedback_groups");
-    await client.query(
-      "delete from escalations where report_id in (select id from reports where reference like 'ESQ-PR1R%' or reference like 'ESQ-W0RD%')",
-    );
-    await client.query(
-      "delete from internal_upvotes where report_id in (select id from reports where reference like 'ESQ-PR1R%' or reference like 'ESQ-W0RD%')",
-    );
-    await seedWordReports(client, {});
-    const own: [typeof MISSED, string][] = [
-      [MISSED, MISSED_COMMENT],
-      [DELIVERING, "Citations lose their links in the exported PDF."],
-    ];
-    for (const [report, comment] of own) {
-      await client.query(
-        `insert into reports
-           (reference, submission_key, source, attorney_id, firm_id, rating,
-            comment, comment_source, commented_at)
-         values ($1, $2, 'form', $3, $4, 'terrible', $5, 'accepted', now())
-         on conflict do nothing`,
-        [report.reference, `e2e-prioritization-${report.reference}`, id("a", report.attorney), id("f", report.firm), comment],
-      );
-    }
-    await client.query(
-      `update reports set archived_at = null, potential_urgency = false, urgency_reviewed = false
-        where reference like 'ESQ-PR1R%' or reference like 'ESQ-W0RD%'`,
-    );
-    const hidden = await client.query<{ reference: string }>(
-      `update reports set archived_at = now()
-        where archived_at is null and reference not like 'ESQ-PR1R%' and reference not like 'ESQ-W0RD%'
-        returning reference`,
-    );
-    archivedHere.push(...hidden.rows.map((row) => row.reference));
-  } finally {
-    await client.end();
-  }
-}
 
 interface ApiItem {
   key: string;
@@ -182,7 +129,10 @@ async function arrange(page: Page) {
 /** One item is already in delivery: staged by staff, then moved on by its delivery status. */
 async function deliver(page: Page, delivering: string): Promise<void> {
   expect((await page.request.post("/api/kanban/placements", { data: { item: delivering, lane: "backlog" } })).status()).toBe(200);
-  await queryDatabase("update work_item_placements set saved_lane = 'in_progress', draft_lane = null");
+  await queryDatabase(
+    "update work_item_placements set saved_lane = 'in_progress', draft_lane = null where report_id = (select id from reports where reference = $1)",
+    [DELIVERING.reference],
+  );
 }
 
 test("staff preview Reach and Revenue, override by hand, and save through Review changes; both roles see the same", async ({
@@ -190,7 +140,6 @@ test("staff preview Reach and Revenue, override by hand, and save through Review
   browser,
 }) => {
   test.setTimeout(240_000);
-  await resetBoard();
   await enterEsquire(page);
 
   // An attorney may save nothing.
@@ -526,7 +475,6 @@ test("a preview on a filtered board says what it changes outside the filter, lis
   page,
 }) => {
   test.setTimeout(120_000);
-  await resetBoard();
   await enterEsquire(page);
   const { groupIds, headings, blocked, missed, delivering } = await arrange(page);
   await actAs(page, "Product owner");
@@ -633,7 +581,6 @@ test("a manual move over an applied Reach plan persists for both staff roles and
   browser,
 }) => {
   test.setTimeout(120_000);
-  await resetBoard();
   await enterEsquire(page);
   const { headings, blocked, missed } = await arrange(page);
   await actAs(page, "Product owner");

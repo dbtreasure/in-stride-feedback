@@ -1,8 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
-import pg from "pg";
-import { WORD_REPORTS, seedWordReports } from "../lib/demo/word-reports.mjs";
+import { expect, type Page } from "@playwright/test";
+import { WORD_REPORTS } from "../lib/demo/word-reports.mjs";
 import { actAs, addTag, enterEsquire, queryDatabase, scriptGrouper, scriptTagger } from "./support/app";
-import { e2eDatabaseUrl } from "./support/env.mjs";
+import { test } from "./support/raw-reports";
 
 // Feedback group proposals and approval, run against the actual app with the
 // eleven raw Word reports seeded and the fake grouping model
@@ -16,16 +15,6 @@ const BLOCKED = "Export never produced a file";
 const references = WORD_REPORTS.map((report) => report.reference);
 /** Hale Law's report, the one the triager holds back. */
 const HELD = references[2] as string;
-
-async function seedRawWordReports(): Promise<void> {
-  const client = new pg.Client({ connectionString: e2eDatabaseUrl() });
-  await client.connect();
-  try {
-    await seedWordReports(client, {});
-  } finally {
-    await client.end();
-  }
-}
 
 const group = (page: Page, title: string) =>
   page.getByTestId("inbox-group").filter({ hasText: title });
@@ -96,6 +85,7 @@ test.afterEach(async ({ page }) => {
 
 test("a triager holds one report back, approves each group, and every original still opens", async ({
   page,
+  seedRawWordReports,
 }) => {
   test.setTimeout(120_000);
   await enterEsquire(page);
