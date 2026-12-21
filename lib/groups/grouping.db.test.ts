@@ -10,6 +10,9 @@ import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { fakeGrouper, fakeGrouperControl } from "@/lib/ai/fake-grouper";
 import type { Grouper, GrouperInput } from "@/lib/ai/grouper";
+import { buildGrouperInput } from "@/lib/ai/openai-grouper";
+import { buildTaggerInput } from "@/lib/ai/openai-tagger";
+import { createProposeTagsHandler } from "@/lib/tags/propose-job";
 import { connect, type DbHandle } from "@/lib/db/client";
 import {
   feedbackGroups,
@@ -27,11 +30,12 @@ import { countDistinctFirms } from "@/lib/reports/firms";
 import { WORD_REPORTS, seedWordReports } from "@/lib/demo/word-reports.mjs";
 import { appJobHandlers } from "@/lib/jobs/registry";
 import { addInternalUpvote } from "@/lib/triage/internal";
-import { ASSESSMENT_JOB_KINDS, PROPOSE_GROUP_JOB } from "@/lib/jobs/kinds";
+import { ASSESSMENT_JOB_KINDS, PROPOSE_GROUP_JOB, PROPOSE_TAGS_JOB } from "@/lib/jobs/kinds";
 import { enqueueJob, runDueJobs, type JobHandlers } from "@/lib/jobs/runner";
 import { saveRating, setComment } from "@/lib/reports/store";
 import { getTriageCard } from "@/lib/triage/store";
 import { findPersona } from "@/lib/access/persona";
+import { actionSchema, applyStaffAction } from "@/lib/staff/actions";
 import { createGroupHandlers } from "./handler";
 import { createProposeGroupHandler } from "./propose-job";
 import {
@@ -40,6 +44,7 @@ import {
   getGroupCounts,
   getGroupReview,
   listApprovedGroups,
+  listGroupsForModel,
   listStandAloneReports,
   placeReport,
   storeGroupProposal,
@@ -68,7 +73,7 @@ beforeEach(() => fakeGrouperControl.reset());
 afterAll(async () => {
   fakeGrouperControl.reset();
   if (made.length > 0) await handle.db.delete(reports).where(inArray(reports.id, made));
-  await handle.db.delete(feedbackGroups).where(like(feedbackGroups.title, `%${marker}`));
+  await handle.db.delete(feedbackGroups).where(like(feedbackGroups.title, `%${marker}%`));
   await handle.close();
 });
 
@@ -329,6 +334,41 @@ describe("the eleven raw Word reports through the real job path (real Postgres, 
   });
 });
 
+describe("staff grouping decisions", () => {
+  it("keeps explicit exclusions for later review across approvals and AI reassessment", async () => {
+    const db = handle.db;
+    const title = `Hold for review${marker}`;
+    const actor = findPersona("triager")!;
+    const [first, second, held, pending] = await Promise.all([
+      newReport("First"), newReport("Second"), newReport("Hold"), newReport("Pending"),
+    ]);
+    fakeGrouperControl.setScript([], { fallback: { group: title } });
+    for (const report of [first, second, held, pending]) await useInbox(report);
+    const groupId = (await group(title))!.id;
+    await applyStaffAction(db, actor, actionSchema.parse({
+      type: "group", groupId, title, references: [first.reference, second.reference],
+      excluded: [{ reference: held.reference, groupId }],
+    }));
+    const state = async (report: Report) => (await getCardGrouping(db, report.reference))?.proposal?.state;
+    expect(await state(held)).toBe("held");
+    expect(await state(pending)).toBe("proposed");
+
+    const later = await newReport("Later");
+    await useInbox(later);
+    await applyStaffAction(db, actor, actionSchema.parse({
+      type: "assign", assignments: [{ reference: pending.reference, groupId }],
+      excluded: [{ reference: later.reference, groupId }],
+    }));
+    fakeGrouperControl.reset();
+    for (const report of [held, later]) {
+      await enqueueJob(db, { kind: PROPOSE_GROUP_JOB, reportId: report.id, now: start });
+      await useInbox(report);
+      expect(await state(report)).toBe("held");
+    }
+    expect((await group(title))?.counts.reports).toBe(3);
+  });
+});
+
 describe("counting firms (real Postgres, AI fake: not evidence of classification)", () => {
   it("counts a firm once for a follow-up and its original, and no firm for an unknown sender", async () => {
     const title = `Counting${marker}`;
@@ -570,6 +610,7 @@ describe("storing a group proposal (real Postgres, AI fake: not evidence of clas
       source: "form",
       firmName: "Barton Law",
       rating: "not_good",
+      emailSubject: null,
       comment: "Much the same as the first.",
       commentAuthorship: "written",
       excerpt: [],
@@ -582,6 +623,91 @@ describe("storing a group proposal (real Postgres, AI fake: not evidence of clas
       ],
     });
     expect(shown[0]?.groups.flatMap((g) => g.reports.map((r) => r.reference))).not.toContain(second.reference);
+  });
+
+  it("includes subject-only emails in tagging, grouping, and later model comparisons", async () => {
+    const inboundAddress = "feedback@in-stride.example";
+    const emailId = randomUUID();
+    const subject = "Cannot open a filing due in ten minutes";
+    fakeEmailReaderControl.receive({
+      emailId, from: "sender@example.com", to: [inboundAddress], receivedFor: [inboundAddress],
+      subject, text: "", html: null,
+    });
+    const result = await ingestInboundEmail(handle.db, {
+      reader: fakeEmailReader, inboundAddress, emailId, now: start,
+    });
+    if (result.status !== "created") throw new Error(result.status);
+    made.push(result.report.id);
+    const grouping: string[] = [];
+    const tagging: string[] = [];
+    const record: JobHandlers = {
+      [PROPOSE_TAGS_JOB]: createProposeTagsHandler(async () => ({
+        async proposeTags(input) {
+          tagging.push(buildTaggerInput(input));
+          return { tags: [] };
+        },
+      })),
+      [PROPOSE_GROUP_JOB]: createProposeGroupHandler(async () => ({
+        async proposeGroup(input) {
+          grouping.push(buildGrouperInput(input));
+          return { placement: { kind: "new", title: `Filing blocked${marker}` }, reason: "Cannot open.", duplicateOf: null };
+        },
+      })),
+    };
+    const next = await newReport("I cannot open my filing.");
+    for (const report of [result.report, next]) {
+      await runDueJobs(handle.db, record, { now: start, reportId: report.id });
+    }
+    expect(tagging[0]).toContain(subject);
+    expect(grouping[0]).toContain(subject);
+    expect(grouping[1]).toContain(subject);
+  });
+
+  it("keeps archived groups and reports out of model comparisons and new proposals", async () => {
+    const db = handle.db;
+    const actor = findPersona("triager")!;
+    const title = `Archived work${marker}`;
+    const [first, second, extra, active, archived, next] = await Promise.all([
+      newReport("First"), newReport("Second"), newReport("Open suggestion"),
+      newReport("Active"), newReport("Archived"), newReport("Next"),
+    ]);
+    const references = [first.reference, second.reference];
+    await applyStaffAction(db, actor, { type: "group", title, references });
+    const groupId = (await group(title))!.id;
+    const live = `Live work${marker}`;
+    fakeGrouperControl.setScript([{ group: title }, { group: live }, { group: live }, { group: title }]);
+    for (const report of [extra, active, archived]) await useInbox(report);
+    await applyStaffAction(db, actor, { type: "archive", references, archived: true });
+    await applyStaffAction(db, actor, { type: "archive", references: [archived.reference], archived: true });
+    const shown = await listGroupsForModel(db, next.id);
+    expect(shown.find((g) => g.id === groupId)).toBeUndefined();
+    expect(shown.find((g) => g.title === live)?.reports.map((r) => r.reference)).toEqual([active.reference]);
+
+    await useInbox(next);
+    const proposal = (await getCardGrouping(db, next.reference))?.proposal;
+    expect(proposal?.group).toMatchObject({ status: "proposed" });
+    expect(proposal?.group?.id).not.toBe(groupId);
+    expect((await group(title))?.counts.reports).toBe(2);
+  });
+
+  it("rejects a group or duplicate that was archived while the model was running", async () => {
+    const db = handle.db;
+    const actor = findPersona("triager")!;
+    const title = `Archived in flight${marker}`;
+    const [a, b, next] = await Promise.all([newReport("First"), newReport("Second"), newReport("Next")]);
+    const references = [a.reference, b.reference];
+    await applyStaffAction(db, actor, { type: "group", title, references });
+    const groupId = (await group(title))!.id;
+    const [job] = await db.select().from(jobs).where(eq(jobs.reportId, next.id));
+    await applyStaffAction(db, actor, { type: "archive", references, archived: true });
+    const store = (placement: Parameters<typeof storeGroupProposal>[1]["result"]["placement"]) =>
+      storeGroupProposal(db, {
+        reportId: next.id, jobId: job!.id, evidenceVersion: 2,
+        result: { placement, reason: "Related.", duplicateOf: { reference: a.reference, reason: "Same issue." } },
+      });
+    await expect(store({ kind: "existing", groupId })).rejects.toThrow();
+    await store({ kind: "stand_alone" });
+    expect((await getCardGrouping(db, next.reference))?.proposal?.duplicateOf).toBeNull();
   });
 
   it("replaces an undecided proposal, records the evidence version the job read, and drops the proposed group left empty", async () => {

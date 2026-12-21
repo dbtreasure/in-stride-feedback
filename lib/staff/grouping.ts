@@ -15,6 +15,7 @@ import { MAX_GROUP_TITLE_CHARS } from "@/lib/groups/store";
 import { groupDraftCondition } from "@/lib/linear/links";
 import { LINEAR_REPORT_COMMENT_JOB } from "@/lib/jobs/kinds";
 import { enqueueJob, type Tx } from "@/lib/jobs/runner";
+import { holdExcludedProposals } from "./exclusions";
 import type { GroupingAction } from "./types";
 
 /** Only these messages are safe to return to staff in the API response. */
@@ -185,6 +186,10 @@ export async function mutateGrouping(db: Db, actor: Persona, action: GroupingAct
       .orderBy(asc(reports.id))
       .for("update");
     if (selected.length !== references.length) throw stale();
+    if (action.excluded?.some(({ reference, groupId }) =>
+      references.includes(reference) || (action.type === "group" && groupId !== action.groupId)
+    )) throw stale();
+    await holdExcludedProposals(tx, action.excluded ?? [], actor.id);
 
     const ids = selected.map(({ id }) => id);
     const placed = await tx.select().from(reportGroupings).where(inArray(reportGroupings.reportId, ids));

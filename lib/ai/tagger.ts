@@ -10,6 +10,7 @@ import type {
 export interface TaggerInput {
   source: ReportSource;
   rating: ReportRating | null;
+  emailSubject: string | null;
   comment: string | null;
   /** Who supplied the comment's wording. An accepted suggestion is Esquire's wording, not the attorney's. */
   commentAuthorship: CommentSource | null;

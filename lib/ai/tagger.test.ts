@@ -5,6 +5,7 @@ import type { TaggerInput } from "./tagger";
 
 const input: TaggerInput = {
   source: "prompt",
+  emailSubject: null,
   rating: "not_good",
   comment: "Two files were skipped.",
   commentAuthorship: "edited",

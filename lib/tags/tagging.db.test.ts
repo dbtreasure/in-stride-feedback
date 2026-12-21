@@ -14,6 +14,9 @@ import { seedDemoData } from "@/lib/demo/seed.mjs";
 import { PROPOSE_TAGS_JOB } from "@/lib/jobs/kinds";
 import { enqueueJob, retryJob, runDueJobs, type JobHandlers } from "@/lib/jobs/runner";
 import { setComment, saveRating } from "@/lib/reports/store";
+import { applyStaffAction } from "@/lib/staff/actions";
+import { staffSnapshot } from "@/lib/staff/server";
+import { reportKey } from "@/lib/kanban/view";
 import { getTriageCard } from "@/lib/triage/store";
 import { createTaggingHandlers } from "./handler";
 import { createProposeTagsHandler } from "./propose-job";
@@ -212,6 +215,48 @@ describe("tag proposals (real Postgres, seeded tag list)", () => {
     expect(await removeReportTag(handle.db, by("triager", report, "lost_formatting"))).toEqual({ status: "ok" });
     section = await tagging(report);
     expect(section.tags.map((tag) => tag.id)).toEqual(["word_export"]);
+  });
+
+  it("keeps a provisional urgency flag until staff review it, even when AI changes its mind", async () => {
+    const report = await newReport();
+    const db = handle.db;
+    const flagged = async () => (await staffSnapshot(db, "triager")).reports
+      .find((row) => row.reference === report.reference)?.aiFlagged;
+    fakeTaggerControl.setScript([
+      { potentialUrgency: true }, { potentialUrgency: false }, { potentialUrgency: true },
+    ]);
+    await useInbox(report, start);
+    expect(await flagged()).toBe(true);
+    await setComment(db, { reference: report.reference, comment: "New evidence", source: "written" });
+    await db.update(jobs).set({ runAt: start }).where(eq(jobs.reportId, report.id));
+    await useInbox(report, start);
+    expect(await flagged()).toBe(true);
+    await applyStaffAction(db, findPersona("triager")!, {
+      type: "urgency", key: reportKey(report.reference), urgent: false,
+    });
+    await enqueueJob(db, { kind: PROPOSE_TAGS_JOB, reportId: report.id, now: start });
+    await useInbox(report, start);
+    expect(await flagged()).toBe(false);
+  });
+
+  it("withdraws undecided tags as soon as a comment arrives, before reassessment runs", async () => {
+    const report = await newReport();
+    fakeTaggerControl.setScript([{ tags: [{ tagId: "slow" }] }]);
+    await useInbox(report, start);
+    expect((await tagging(report)).proposals).toHaveLength(1);
+
+    await setComment(handle.db, {
+      reference: report.reference,
+      comment: "The file arrived quickly but its headings were gone.",
+      source: "written",
+    });
+    const slow = by("triager", report, "slow");
+    expect((await tagging(report)).proposals).toEqual([]);
+    expect(await decideTagProposal(handle.db, { ...slow, decision: "approve" })).toEqual({
+      status: "no_proposal",
+    });
+    await addReportTag(handle.db, slow);
+    expect((await tagging(report)).tags).toMatchObject([{ id: "slow", origin: "manual" }]);
   });
 
   it("refuses a decision with no proposal behind it, a tag outside the list, and an unknown report", async () => {
