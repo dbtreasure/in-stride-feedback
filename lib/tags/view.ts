@@ -10,7 +10,7 @@ export type CardTagging = {
   tags: CardTag[];
   /** What AI proposed and nobody has decided yet. Not tags. */
   proposals: CardTagProposal[];
-  /** Tags from the seeded list that could still be added by hand. */
+  /** Tags from the tag list, seeded or made by staff, that could still be added by hand. */
   available: { id: string; label: string; description: string }[];
   /** The background job that asks AI for proposals. Null when the report has none. */
   job: CardJob | null;

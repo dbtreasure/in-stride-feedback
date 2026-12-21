@@ -34,11 +34,12 @@ export async function POST(request: Request): Promise<Response> {
   if (typeof body !== "object" || body === null) {
     return Response.json({ error: USAGE }, { status: 400 });
   }
-  const { classifier, tagger, taggerFallback, releaseTagger, email, emailFallback, sentEmails } =
+  const { classifier, tagger, taggerFallback, releaseTagger, email, emailFallback, sentEmails, receivedEmail } =
     body as Record<string, unknown>;
   const wantsEmail = email !== undefined || emailFallback !== undefined || sentEmails === true;
   const wanted =
     wantsEmail ||
+    receivedEmail !== undefined ||
     classifier !== undefined ||
     tagger !== undefined ||
     taggerFallback !== undefined ||
@@ -49,7 +50,8 @@ export async function POST(request: Request): Promise<Response> {
     (tagger !== undefined && !(Array.isArray(tagger) && tagger.every(isTaggerStep))) ||
     (taggerFallback !== undefined && !isTaggerStep(taggerFallback)) ||
     (email !== undefined && !(Array.isArray(email) && email.every(isEmailStep))) ||
-    (emailFallback !== undefined && !isEmailStep(emailFallback))
+    (emailFallback !== undefined && !isEmailStep(emailFallback)) ||
+    (receivedEmail !== undefined && !isReceivedEmail(receivedEmail))
   ) {
     return Response.json({ error: USAGE }, { status: 400 });
   }
@@ -83,11 +85,18 @@ export async function POST(request: Request): Promise<Response> {
     // What the fake provider accepted: nothing was sent anywhere.
     if (sentEmails === true) answer.sentEmails = fakeEmailControl.sent();
   }
+  if (isReceivedEmail(receivedEmail)) {
+    // Placed in the fake provider only: no email is received from anywhere.
+    // The check then posts the signed event that names it.
+    const { fakeEmailReaderControl } = await import("@/lib/email/fake-reader");
+    fakeEmailReaderControl.receive({ ...receivedEmail, receivedFor: receivedEmail.to, html: null });
+    answer.receivedEmail = receivedEmail.emailId;
+  }
   return Response.json(answer);
 }
 
 const USAGE =
-  "Send any of { classifier: [...], tagger: [...], taggerFallback: {...}, releaseTagger: true, email: [...], emailFallback: {...}, sentEmails: true }.";
+  "Send any of { classifier: [...], tagger: [...], taggerFallback: {...}, releaseTagger: true, email: [...], emailFallback: {...}, sentEmails: true, receivedEmail: { emailId, from, to: [...], subject, text } }.";
 
 function isClassifierScript(steps: unknown): boolean {
   return (
@@ -122,4 +131,20 @@ function isTaggerStep(step: unknown): boolean {
 /** A fake email step: `{ fail? }`. */
 function isEmailStep(step: unknown): boolean {
   return typeof step === "object" && step !== null && !Array.isArray(step);
+}
+
+/** An email for the fake provider to hold: `{ emailId, from, to, subject, text }`. */
+function isReceivedEmail(
+  value: unknown,
+): value is { emailId: string; from: string; to: string[]; subject: string; text: string } {
+  if (typeof value !== "object" || value === null) return false;
+  const { emailId, from, to, subject, text } = value as Record<string, unknown>;
+  return (
+    typeof emailId === "string" &&
+    typeof from === "string" &&
+    Array.isArray(to) &&
+    to.every((entry) => typeof entry === "string") &&
+    typeof subject === "string" &&
+    typeof text === "string"
+  );
 }

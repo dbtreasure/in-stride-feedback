@@ -7,6 +7,7 @@ import {
   COMMENT_BASES,
   InvalidReportInputError,
   isConversationId,
+  isRatedReport,
   type CommentBasis,
 } from "./store";
 
@@ -134,7 +135,8 @@ export function createCommentHandler(deps: CommentHandlerDeps) {
         comment,
         basis,
       });
-      if (result.status === "not_found") {
+      // A report without a rating came by email and is no attorney's to comment on.
+      if (result.status === "not_found" || !isRatedReport(result.report)) {
         return errorResponse(
           404,
           "not_found",

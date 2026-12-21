@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
+import { EmailSection } from "@/components/inbound/EmailSection";
 import { Refused } from "@/components/in-stride/Refused";
 import { InternalSection } from "@/components/triage/InternalSection";
 import { ReceiptSection } from "@/components/triage/ReceiptSection";
@@ -97,6 +98,7 @@ export default async function TriageCardPage({
         )}
         {loaded.status === "found" && (
           <TriageCard card={loaded.card}>
+            <EmailSection card={loaded.card} />
             {loaded.tagging ? (
               <TaggingSection reference={loaded.card.reference} initial={loaded.tagging} />
             ) : (

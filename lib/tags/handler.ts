@@ -1,8 +1,10 @@
 import { STAFF_ROLES, refusalFor, type Visitor } from "@/lib/access/persona";
 import type { Db } from "@/lib/db/client";
 import { retryJob } from "@/lib/jobs/runner";
+import { normalizeTagLabel } from "./label";
 import {
   addReportTag,
+  addReportTagByLabel,
   decideTagProposal,
   getCardTagging,
   removeReportTag,
@@ -92,6 +94,8 @@ export function createTaggingHandlers(deps: TaggingHandlerDeps) {
         return null;
       case "not_found":
         return NO_REPORT();
+      case "invalid_label":
+        return BAD_LABEL();
       case "unknown_tag":
         return refuse(400, "unknown_tag", "That tag is not in the tag list.");
       case "no_proposal":
@@ -100,6 +104,12 @@ export function createTaggingHandlers(deps: TaggingHandlerDeps) {
   }
 
   const BAD_BODY = () => refuse(400, "invalid_request", "Send a tag id.");
+  const BAD_LABEL = () =>
+    refuse(
+      400,
+      "invalid_request",
+      "Send either a tag id, or a label of 1 to 40 visible characters for a new tag.",
+    );
 
   return {
     /** The tagging section: tags, undecided proposals, addable tags and the job's state. */
@@ -108,13 +118,23 @@ export function createTaggingHandlers(deps: TaggingHandlerDeps) {
       return asStaff(request, reference, async () => null);
     },
 
-    /** Adds a tag from the seeded list by hand. Body: `{ tagId }`. */
+    /**
+     * Adds a tag by hand. Body: `{ tagId }` for a tag in the tag list, or
+     * `{ label }` to add the tag with that label, making it if there is none.
+     * Exactly one of the two.
+     */
     async addTag(request: Request, context: ReportContext): Promise<Response> {
       const { reference } = await context.params;
       return asStaff(request, reference, async (db, personaId) => {
-        const body = await tagIdFrom(request);
-        if (!body) return BAD_BODY();
-        return stopFor(await addReportTag(db, { reference, tagId: body.tagId as string, personaId }));
+        const body: unknown = await request.json().catch(() => null);
+        if (typeof body !== "object" || body === null) return BAD_LABEL();
+        const { tagId, label } = body as Record<string, unknown>;
+        if (label === undefined) {
+          if (typeof tagId !== "string" || tagId.length > 100) return BAD_LABEL();
+          return stopFor(await addReportTag(db, { reference, tagId, personaId }));
+        }
+        if (tagId !== undefined || normalizeTagLabel(label) === null) return BAD_LABEL();
+        return stopFor(await addReportTagByLabel(db, { reference, label, personaId }));
       });
     },
 
