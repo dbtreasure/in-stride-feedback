@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countReports, countsLabel, initiallyExcluded, previewCounts, type ReviewRow } from "./view";
+import { countsLabel, initiallyExcluded, previewCounts, summedRevenue, type ReviewRow } from "./view";
 
 const row = (reference: string, firmId: string | null, state: ReviewRow["state"]): ReviewRow => ({
   reference,
@@ -13,17 +13,17 @@ const row = (reference: string, firmId: string | null, state: ReviewRow["state"]
   duplicateOf: null,
 });
 
-describe("counting reports", () => {
-  it("counts every report, each firm once with its revenue once, and no firm for a report without one", () => {
+describe("a set of reports' revenue", () => {
+  it("adds each firm's revenue once, and nothing for a report without a firm", () => {
     expect(
-      countReports([
+      summedRevenue([
         { firmId: "a", monthlyRecurringRevenueCents: 50_000 },
         { firmId: "a", monthlyRecurringRevenueCents: 50_000 },
         { firmId: "b", monthlyRecurringRevenueCents: 1_200_000 },
         { firmId: null, monthlyRecurringRevenueCents: null },
       ]),
-    ).toEqual({ reports: 4, firms: 2, monthlyRecurringRevenueCents: 1_250_000 });
-    expect(countReports([])).toEqual({ reports: 0, firms: 0, monthlyRecurringRevenueCents: 0 });
+    ).toBe(1_250_000);
+    expect(summedRevenue([])).toBe(0);
   });
 });
 

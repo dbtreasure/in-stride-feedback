@@ -3,6 +3,7 @@ import type {
   MessageRole,
   PersonaRole,
   ReportRating,
+  ReportSource,
   TriggerOutcome,
 } from "@/lib/db/schema";
 
@@ -29,6 +30,23 @@ export type TriageCardView = {
   trigger: TriageCardTrigger | null;
   /** Staff discussion and support on the card. Never part of anything an attorney is sent. */
   internal: InternalView;
+  /** How the report reached us: the feedback prompt, the feedback form, or email. */
+  source: ReportSource;
+  /** True for an emailed report whose sender matched no known attorney. */
+  unknownSender: boolean;
+  /** The sender's address and the subject of an emailed report, as received: untrusted plain text. Null otherwise. */
+  emailFrom: string | null;
+  emailSubject: string | null;
+  /** The reference of the original report, when this one is a follow-up. */
+  followUpOf: string | null;
+  /** The follow-ups received on this report, oldest first. */
+  followUps: FollowUpView[];
+};
+
+export type FollowUpView = {
+  reference: string;
+  /** ISO 8601 time the follow-up was received. */
+  createdAt: string;
 };
 
 /**
@@ -89,6 +107,21 @@ export const NO_RATING_LABEL = "No rating";
 export const NO_COMMENT_LABEL = "No comment";
 export const NO_CUSTOMER_LABEL = "Not attributed";
 export const NO_FIRM_LABEL = "No firm";
+export const UNKNOWN_SENDER_LABEL = "Unknown sender";
+/** The account warning on an unknown sender's report. */
+export const UNKNOWN_SENDER_WARNING =
+  "This address matches no known attorney. The report is attributed to no account, counts for no firm, and was sent no receipt.";
+
+const SOURCE_LABELS: Record<ReportSource, string> = {
+  prompt: "Feedback prompt",
+  form: "Feedback form",
+  email: "Email",
+};
+
+export function sourceLabel(source: ReportSource): string {
+  return SOURCE_LABELS[source];
+}
+
 export const UNPROMPTED_REASON =
   "Esquire did not ask. The attorney sent this report unprompted.";
 

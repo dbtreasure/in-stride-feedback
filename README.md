@@ -26,8 +26,8 @@ Then edit `.env.local`:
 | `DEV_POSTGRES_PASSWORD` | local Docker only | for `npm run db:up` | Password for the local development database. Must match the one in `DATABASE_URL`. |
 | `DEMO_ACCESS_CODE` | server | on deployments | Shared access code, at least 16 characters. See [Access gate](#access-gate). |
 | `TEST_INBOX_EMAIL` | server, and `npm run db:seed` | for receipts | The one address the app may ever email. Every receipt goes here, whatever address an attorney has; it is also given to the seeded attorney the attorney persona acts as. Use a test inbox you own. Unset, no receipt is sent and the seeded attorney gets a placeholder that cannot receive mail. |
-| `INBOUND_EMAIL_ADDRESS` | server | for receipts | The address attorneys write to. A receipt's follow-up link starts an email to it. Unset, no receipt is sent. |
-| `RESEND_API_KEY` | server | for receipts | Key for the email provider (Resend). Use a personal development key. Unset, sending a receipt fails and is retried. |
+| `INBOUND_EMAIL_ADDRESS` | server | for receipts and inbound email | The address attorneys write to. A receipt's follow-up link starts an email to it, and only email sent to it becomes a report. Unset, no receipt is sent and every received-email event is refused (answered 500, so the provider sends it again). |
+| `RESEND_API_KEY` | server | for receipts and inbound email | Key for the email provider (Resend). Use a personal development key. Unset, sending a receipt fails and is retried, and a received email cannot be fetched. |
 | `RESEND_WEBHOOK_SECRET` | server | for delivery status | Signing secret of the Resend webhook (`whsec_...`). Unset, the webhook route refuses every request. |
 | `NEXT_PUBLIC_POSTHOG_KEY` | browser | no | PostHog project token. Unset disables analytics and the library is never downloaded. |
 | `NEXT_PUBLIC_POSTHOG_HOST` | browser | no | PostHog ingestion host. Defaults to `https://us.i.posthog.com`. |
@@ -257,6 +257,29 @@ Observed on 2026-12-20, three runs, same result each time: the complete review w
   been run against Resend: no account exists yet, no email has been sent, and
   what they assume about Resend's API is listed at the top of each file. Only
   the fake provider and a stubbed `fetch` have been exercised.**
+- `lib/inbound/` — inbound email. The same signed webhook takes
+  `email.received`. The event only names an email, so the message is fetched
+  through the email reader (`lib/email/reader.ts`: real adapter
+  `resend-reader.ts`, fake `fake-reader.ts`) and `ingestInboundEmail` turns it
+  into one report: source email, no rating, the message as its comment. The
+  provider's email id is unique on `reports`, so a repeated event creates
+  nothing. A sender whose address is a seeded attorney's is attributed to that
+  attorney and firm and queued one receipt; any other sender is kept as an
+  unknown sender, attributed to no firm and sent no receipt. A known report
+  reference in the subject makes the report a follow-up linked to the original
+  (`follow_up_of`), which is never changed. `countDistinctFirms`
+  (`lib/reports/firms.ts`) is the rule for firm counts: an original and its
+  follow-up count a firm once, an unknown sender counts for none. The report
+  gets the same assessment jobs as any other, started the next time the Inbox
+  is used. The email is untrusted: its text is cut to size, stored and shown
+  as plain text, and its HTML is never rendered (`lib/inbound/text.ts`). The
+  From header is taken as given; nothing yet checks the provider's SPF, DKIM
+  or DMARC result. **None of this has been run against Resend. The route
+  tests use fixtures constructed from Resend's documentation, not captured
+  payloads (`lib/inbound/fixtures/README.md`); the event name, its fields, the
+  fetch endpoint and whether the managed inbound address works without a
+  verified domain are all unverified. Inbound email against a deployed app is
+  a manual check still to be done and recorded here.**
 - `app/api/chat/route.ts` — the Node.js route. Wires the environment and the
   agent into the handler.
 - `lib/chat/handler.ts` — validates the request, checks configuration, runs the

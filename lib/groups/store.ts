@@ -17,9 +17,10 @@ import {
 } from "@/lib/db/schema";
 import { PROPOSE_GROUP_JOB } from "@/lib/jobs/kinds";
 import type { Tx } from "@/lib/jobs/runner";
+import { countDistinctFirms } from "@/lib/reports/firms";
 import { cardJob } from "@/lib/tags/view";
 import {
-  countReports,
+  summedRevenue,
   type CardGrouping,
   type GroupCounts,
   type GroupReview,
@@ -178,6 +179,7 @@ export async function storeGroupProposal(
 }
 
 type LoadedRow = ReviewRow & {
+  id: string;
   groupId: string | null;
   monthlyRecurringRevenueCents: number | null;
 };
@@ -190,6 +192,7 @@ async function loadRows(db: Db | Tx): Promise<LoadedRow[]> {
   const duplicate = alias(reports, "duplicate");
   const rows = await db
     .select({
+      id: reports.id,
       reference: reports.reference,
       customerName: attorneys.name,
       firmId: reports.firmId,
@@ -224,6 +227,7 @@ async function loadRows(db: Db | Tx): Promise<LoadedRow[]> {
     // AI's words are shown with a decided report only where its proposal was the one approved.
     const fromProposal = placed ? row.proposalStatus === "approved" : true;
     return {
+      id: row.id,
       reference: row.reference,
       customerName: row.customerName,
       firmId: row.firmId,
@@ -276,21 +280,20 @@ export async function getGroupReview(db: Db): Promise<GroupReview> {
       ),
   ]);
 
-  const reviewGroups: ReviewGroup[] = groups.flatMap((group) => {
+  const reviewGroups: ReviewGroup[] = [];
+  for (const group of groups) {
     const own = rows.filter((row) => row.groupId === group.id);
     // A proposed group nobody is proposed for any more has nothing to review.
-    if (own.length === 0 && group.status === "proposed") return [];
-    return [
-      {
-        id: group.id,
-        title: group.title,
-        status: group.status,
-        rehearsal: group.rehearsal,
-        rows: own.map(reviewRow),
-        counts: countReports(own.filter((row) => row.state === "member")),
-      },
-    ];
-  });
+    if (own.length === 0 && group.status === "proposed") continue;
+    reviewGroups.push({
+      id: group.id,
+      title: group.title,
+      status: group.status,
+      rehearsal: group.rehearsal,
+      rows: own.map(reviewRow),
+      counts: await countMembers(db, own.filter((row) => row.state === "member")),
+    });
+  }
   return {
     groups: reviewGroups,
     standAlone: rows.filter((row) => row.groupId === null).map(reviewRow),
@@ -591,9 +594,30 @@ export async function getCardGrouping(db: Db, reference: string): Promise<CardGr
 // or held report is in no count, and internal upvotes are no part of them.
 // ---------------------------------------------------------------------------
 
+/**
+ * Counts reports a staff member placed together. Firms are counted by the one
+ * rule every firm count uses (lib/reports/firms.ts): a firm with several
+ * reports, such as an original and its follow-up, once, and a report from an
+ * unknown sender for no firm. Each counted firm's revenue is added once.
+ */
+async function countMembers(
+  db: Db | Tx,
+  members: readonly { id: string; firmId: string | null; monthlyRecurringRevenueCents: number | null }[],
+): Promise<GroupCounts> {
+  return {
+    reports: members.length,
+    firms: await countDistinctFirms(
+      db,
+      members.map((member) => member.id),
+    ),
+    monthlyRecurringRevenueCents: summedRevenue(members),
+  };
+}
+
 async function memberRows(db: Db | Tx, where: ReturnType<typeof and>) {
   return db
     .select({
+      id: reports.id,
       groupId: reportGroupings.groupId,
       reference: reports.reference,
       firmId: reports.firmId,
@@ -617,7 +641,7 @@ export async function getGroupCounts(db: Db, groupId: string): Promise<GroupCoun
     .from(feedbackGroups)
     .where(eq(feedbackGroups.id, groupId));
   if (!group) return null;
-  return countReports(await memberRows(db, and(eq(reportGroupings.groupId, groupId))));
+  return countMembers(db, await memberRows(db, and(eq(reportGroupings.groupId, groupId))));
 }
 
 /** An approved feedback group with its counts. */
@@ -640,16 +664,18 @@ export async function listApprovedGroups(db: Db): Promise<CountedGroup[]> {
       .orderBy(asc(feedbackGroups.createdAt), asc(feedbackGroups.title)),
     memberRows(db, and(isNotNull(reportGroupings.groupId))),
   ]);
-  return groups.map((group) => {
+  const counted: CountedGroup[] = [];
+  for (const group of groups) {
     const own = members.filter((member) => member.groupId === group.id);
-    return {
+    counted.push({
       id: group.id,
       title: group.title,
       rehearsal: group.rehearsal,
       references: own.map((member) => member.reference),
-      counts: countReports(own),
-    };
-  });
+      counts: await countMembers(db, own),
+    });
+  }
+  return counted;
 }
 
 /** A report a staff member decided stands alone, with its counts: one report, its firm if it has one. */
@@ -658,5 +684,7 @@ export type CountedStandAlone = { reference: string; counts: GroupCounts };
 /** Every report that stands alone by a staff member's decision, oldest first. */
 export async function listStandAloneReports(db: Db): Promise<CountedStandAlone[]> {
   const rows = await memberRows(db, and(isNull(reportGroupings.groupId)));
-  return rows.map((row) => ({ reference: row.reference, counts: countReports([row]) }));
+  const counted: CountedStandAlone[] = [];
+  for (const row of rows) counted.push({ reference: row.reference, counts: await countMembers(db, [row]) });
+  return counted;
 }

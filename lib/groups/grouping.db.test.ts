@@ -20,6 +20,10 @@ import {
   type Report,
 } from "@/lib/db/schema";
 import { demoAttorneys } from "@/lib/demo/data.mjs";
+import { fakeEmailReader, fakeEmailReaderControl } from "@/lib/email/fake-reader";
+import type { ReceivedEmail } from "@/lib/email/reader";
+import { ingestInboundEmail } from "@/lib/inbound/ingest";
+import { countDistinctFirms } from "@/lib/reports/firms";
 import { WORD_REPORTS, seedWordReports } from "@/lib/demo/word-reports.mjs";
 import { appJobHandlers } from "@/lib/jobs/registry";
 import { addInternalUpvote } from "@/lib/triage/internal";
@@ -350,6 +354,66 @@ describe("counting firms (real Postgres, AI fake: not evidence of classification
       firms: 1,
       monthlyRecurringRevenueCents: 1_800_000,
     });
+  });
+
+  it("proposes a group for an emailed report, and counts an original, its emailed follow-up and an unknown sender as three reports from one firm", async () => {
+    const title = `Emailed${marker}`;
+    const inbound = "feedback@in-stride.example";
+    fakeGrouperControl.setScript([], { fallback: { group: title } });
+    // Owen Bell of Bell & Reed (lib/demo/data.mjs) rates in Esquire, then
+    // writes in citing the reference; a stranger writes in about the same thing.
+    const original = await newReport("The export lost my headings.", attorneyAt(1));
+    const email = (over: Partial<ReceivedEmail>): ReceivedEmail => ({
+      emailId: randomUUID(),
+      from: "Owen Bell <owen.bell@bell-reed.example>",
+      to: [inbound],
+      receivedFor: [inbound],
+      subject: "Headings",
+      text: "Every heading is plain text.",
+      html: null,
+      ...over,
+    });
+    const emailed: Report[] = [];
+    for (const message of [
+      email({ subject: `Re: ${original.reference} still happening` }),
+      email({ from: "stranger@unknown-firm.example" }),
+    ]) {
+      fakeEmailReaderControl.receive(message);
+      const result = await ingestInboundEmail(handle.db, {
+        reader: fakeEmailReader,
+        inboundAddress: inbound,
+        emailId: message.emailId,
+      });
+      if (result.status !== "created") throw new Error(`The email was not ingested: ${result.status}`);
+      made.push(result.report.id);
+      emailed.push(result.report);
+    }
+    fakeEmailReaderControl.reset();
+    const [followUp, unknown] = emailed as [Report, Report];
+    expect(followUp).toMatchObject({ source: "email", rating: null, followUpOf: original.id });
+    expect(unknown).toMatchObject({ source: "email", rating: null, unknownSender: true, firmId: null });
+
+    // The emailed reports were given their group job like any other report.
+    await useInbox(original);
+    const later = new Date(Date.now() + 60_000);
+    for (const report of emailed) expect(await useInbox(report, later)).toEqual({ ran: 1 });
+
+    const proposed = (await group(title)) as ReviewGroup;
+    expect(proposed.rows.map((row) => [row.reference, row.state, row.rating, row.firmName])).toEqual([
+      [original.reference, "proposed", "not_good", "Bell & Reed"],
+      [followUp.reference, "proposed", null, "Bell & Reed"],
+      [unknown.reference, "proposed", null, null],
+    ]);
+
+    await approveGroup(handle.db, { groupId: proposed.id, excluded: [], personaId: "triager" });
+
+    const ids = [original.id, followUp.id, unknown.id];
+    expect(await countDistinctFirms(handle.db, ids)).toBe(1);
+    expect(await getGroupCounts(handle.db, proposed.id)).toMatchObject({ reports: 3, firms: 1 });
+    expect((await group(title))?.counts).toMatchObject({ reports: 3, firms: 1 });
+    expect(
+      (await listApprovedGroups(handle.db)).find((approved) => approved.id === proposed.id)?.counts,
+    ).toMatchObject({ reports: 3, firms: 1 });
   });
 
   it("answers null for a group that does not exist", async () => {

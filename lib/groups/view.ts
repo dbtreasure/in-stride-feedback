@@ -19,19 +19,19 @@ export type GroupCounts = {
   monthlyRecurringRevenueCents: number;
 };
 
-/** Counts a set of reports. Each firm's revenue is added once. */
-export function countReports(
+/** The summed monthly recurring revenue of the firms behind a set of reports, each firm once. */
+export function summedRevenue(
   reports: readonly { firmId: string | null; monthlyRecurringRevenueCents?: number | null }[],
-): GroupCounts {
+): number {
   const revenueByFirm = new Map<string, number>();
   for (const report of reports) {
     if (report.firmId !== null) {
       revenueByFirm.set(report.firmId, report.monthlyRecurringRevenueCents ?? 0);
     }
   }
-  let monthlyRecurringRevenueCents = 0;
-  for (const cents of revenueByFirm.values()) monthlyRecurringRevenueCents += cents;
-  return { reports: reports.length, firms: revenueByFirm.size, monthlyRecurringRevenueCents };
+  let cents = 0;
+  for (const firm of revenueByFirm.values()) cents += firm;
+  return cents;
 }
 
 /**
@@ -80,18 +80,19 @@ export type GroupReview = {
 };
 
 /**
- * What approving the group now would make of it: the reports already in it
- * plus every proposed or held report not ticked off. Revenue is left out; the
- * review shows reports and firms.
+ * What approving the group now would make of it, shown before anything is
+ * saved: the reports already in it plus every proposed or held report not
+ * ticked off. The firms are a preview of the stored count's rule
+ * (lib/reports/firms.ts), applied to the rows on screen: a firm once however
+ * many reports it has, and no firm for a report without one.
  */
 export function previewCounts(
   rows: readonly ReviewRow[],
   excluded: ReadonlySet<string>,
 ): { reports: number; firms: number } {
-  const { reports, firms } = countReports(
-    rows.filter((row) => row.state === "member" || !excluded.has(row.reference)),
-  );
-  return { reports, firms };
+  const included = rows.filter((row) => row.state === "member" || !excluded.has(row.reference));
+  const firms = new Set(included.flatMap((row) => (row.firmId === null ? [] : [row.firmId])));
+  return { reports: included.length, firms: firms.size };
 }
 
 /** The references a triager would hold back if they changed nothing: those already held. */

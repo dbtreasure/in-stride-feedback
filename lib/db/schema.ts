@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   bigint,
   boolean,
   check,
@@ -236,11 +237,22 @@ export const reports = pgTable(
     promptId: uuid("prompt_id")
       .unique()
       .references(() => feedbackPrompts.id, { onDelete: "set null" }),
-    rating: reportRating("rating").notNull(),
+    /** Null only for a report received by email, which carries no rating. */
+    rating: reportRating("rating"),
     comment: text("comment"),
     commentSource: commentSource("comment_source"),
     commentedAt: timestamp("commented_at", { withTimezone: true }),
     evidenceVersion: integer("evidence_version").notNull().default(1), // counts up when a comment arrives; see lib/assessment/evidence.ts
+    // Inbound email (ticket 14); see lib/inbound/ingest.ts. All null or false unless the source is email.
+    /** The provider's id for the received email. Unique, so a repeated event creates nothing. */
+    inboundEmailId: text("inbound_email_id").unique(),
+    /** The sender's address and the subject as received: untrusted plain text. */
+    emailFrom: text("email_from"),
+    emailSubject: text("email_subject"),
+    /** True when the sender's address matched no known attorney (see GLOSSARY.md). */
+    unknownSender: boolean("unknown_sender").notNull().default(false),
+    /** The original report a follow-up cites. The original itself is never changed. */
+    followUpOf: uuid("follow_up_of").references((): AnyPgColumn => reports.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -259,6 +271,17 @@ export const reports = pgTable(
       "reports_comment_length",
       sql`${table.comment} is null or char_length(${table.comment}) between 1 and 4000`,
     ),
+    index("reports_follow_up_of_idx").on(table.followUpOf),
+    check("reports_rating_unless_email", sql`${table.rating} is not null or ${table.source} = 'email'`),
+    check(
+      "reports_inbound_email_matches_source",
+      sql`(${table.source} = 'email') = (${table.inboundEmailId} is not null) and (${table.source} = 'email' or (${table.emailFrom} is null and ${table.emailSubject} is null and ${table.followUpOf} is null and not ${table.unknownSender}))`,
+    ),
+    check(
+      "reports_unknown_sender_unattributed",
+      sql`not ${table.unknownSender} or (${table.attorneyId} is null and ${table.firmId} is null)`,
+    ),
+    check("reports_follow_up_not_self", sql`${table.followUpOf} is null or ${table.followUpOf} <> ${table.id}`),
   ],
 );
 

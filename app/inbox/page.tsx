@@ -8,18 +8,12 @@ import { getDb } from "@/lib/db/client";
 import { listInboxReports, type InboxReport } from "@/lib/inbox/list";
 import { startDueJobs } from "@/lib/jobs/app";
 import type { ListedReport } from "@/lib/reports/store";
+import { ratingLabel } from "@/lib/triage/card-view";
 import "./triage.css";
 import "./inbox-flags.css";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Inbox — In Stride (demo)" };
-
-const RATING_LABEL: Record<ListedReport["rating"], string> = {
-  terrible: "Terrible",
-  not_good: "Not good",
-  fine: "Fine",
-  great: "Great",
-};
 
 const SOURCE_LABEL: Record<ListedReport["source"], string> = {
   prompt: "Feedback prompt",
@@ -113,9 +107,12 @@ export default async function InboxPage() {
                         </span>
                       )}
                     </th>
-                    <td>{report.attorneyName ?? "Not attributed"}</td>
+                    <td>
+                      {report.attorneyName ?? "Not attributed"}
+                      {report.unknownSender && <small data-testid="unknown-sender"> Unknown sender</small>}
+                    </td>
                     <td>{report.firmName ?? "No firm"}</td>
-                    <td>{RATING_LABEL[report.rating]}</td>
+                    <td data-testid="report-rating">{ratingLabel(report.rating)}</td>
                     <td>
                       {report.comment ? (
                         <>
@@ -130,7 +127,15 @@ export default async function InboxPage() {
                         <span className="muted">No comment</span>
                       )}
                     </td>
-                    <td>{SOURCE_LABEL[report.source]}</td>
+                    <td>
+                      <span data-testid="report-source">{SOURCE_LABEL[report.source]}</span>
+                      {report.followUpOf && (
+                        <small data-testid="follow-up-of">
+                          {" "}
+                          Follow-up of <Link href={`/inbox/${report.followUpOf}`}>{report.followUpOf}</Link>
+                        </small>
+                      )}
+                    </td>
                     <td>
                       <time dateTime={report.createdAt.toISOString()}>
                         {report.createdAt.toISOString().slice(0, 16).replace("T", " ")} UTC
