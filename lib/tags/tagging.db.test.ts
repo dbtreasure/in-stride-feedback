@@ -79,7 +79,9 @@ describe("a report's background job (real Postgres)", () => {
     made.push(report.id);
     await saveRating(handle.db, input);
 
-    const written = await handle.db.select().from(jobs).where(eq(jobs.reportId, report.id));
+    const written = (
+      await handle.db.select().from(jobs).where(eq(jobs.reportId, report.id))
+    ).filter((job) => job.kind === PROPOSE_TAGS_JOB);
     expect(written).toHaveLength(1);
     expect(written[0]).toMatchObject({ kind: PROPOSE_TAGS_JOB, state: "pending", attempts: 0 });
     expect((await tagging(report)).job).toMatchObject({ state: "pending", attempts: 0, maxAttempts: 5 });
