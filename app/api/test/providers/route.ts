@@ -5,6 +5,7 @@ import {
   readCookie,
 } from "@/lib/access/gate";
 import type { FakeClassifierStep } from "@/lib/ai/fake-classifier";
+import type { FakeGrouperRule, FakeGrouperStep } from "@/lib/ai/fake-grouper";
 import type { FakeTaggerStep } from "@/lib/ai/fake-tagger";
 import { getProviderMode } from "@/lib/ai/provider-mode";
 import { TRIGGER_OUTCOMES } from "@/lib/db/schema";
@@ -37,7 +38,9 @@ export async function POST(request: Request): Promise<Response> {
   const { classifier, tagger, taggerFallback, releaseTagger, email, emailFallback, sentEmails, receivedEmail } =
     body as Record<string, unknown>;
   const wantsEmail = email !== undefined || emailFallback !== undefined || sentEmails === true;
+  const grouper = grouperScript(body as Record<string, unknown>);
   const wanted =
+    grouper !== null ||
     wantsEmail ||
     receivedEmail !== undefined ||
     classifier !== undefined ||
@@ -46,6 +49,7 @@ export async function POST(request: Request): Promise<Response> {
     releaseTagger === true;
   if (
     !wanted ||
+    grouper === "invalid" ||
     (classifier !== undefined && !isClassifierScript(classifier)) ||
     (tagger !== undefined && !(Array.isArray(tagger) && tagger.every(isTaggerStep))) ||
     (taggerFallback !== undefined && !isTaggerStep(taggerFallback)) ||
@@ -74,6 +78,15 @@ export async function POST(request: Request): Promise<Response> {
       answer.tagger = fakeTaggerControl.remaining();
     }
   }
+  if (grouper !== null) {
+    const { fakeGrouperControl } = await import("@/lib/ai/fake-grouper");
+    // Held calls are let go first, so they answer as they were scripted.
+    if (grouper.release) answer.releasedGrouper = fakeGrouperControl.release();
+    if (grouper.script) {
+      fakeGrouperControl.setScript(grouper.script.steps, grouper.script);
+      answer.grouper = fakeGrouperControl.remaining();
+    }
+  }
   if (wantsEmail) {
     const { fakeEmailControl } = await import("@/lib/email/fake-sender");
     if (email !== undefined || emailFallback !== undefined) {
@@ -95,8 +108,54 @@ export async function POST(request: Request): Promise<Response> {
   return Response.json(answer);
 }
 
+type GrouperScript = { steps: FakeGrouperStep[]; rules: FakeGrouperRule[]; fallback: FakeGrouperStep };
+
+/**
+ * What the request asks of the fake grouping model: null when nothing,
+ * "invalid" when it is malformed. `grouper`, `grouperRules` and
+ * `grouperFallback` together replace its script.
+ */
+function grouperScript(
+  body: Record<string, unknown>,
+): { release: boolean; script: GrouperScript | null } | "invalid" | null {
+  const { grouper, grouperRules, grouperFallback, releaseGrouper } = body;
+  const scripted =
+    grouper !== undefined || grouperRules !== undefined || grouperFallback !== undefined;
+  if (!scripted && releaseGrouper !== true) return null;
+  const isStep = (step: unknown) =>
+    typeof step === "object" &&
+    step !== null &&
+    !Array.isArray(step) &&
+    (!("group" in step) || typeof step.group === "string");
+  const isRule = (rule: unknown) =>
+    typeof rule === "object" &&
+    rule !== null &&
+    "commentIncludes" in rule &&
+    Array.isArray(rule.commentIncludes) &&
+    rule.commentIncludes.every((phrase: unknown) => typeof phrase === "string") &&
+    "step" in rule &&
+    isStep(rule.step);
+  if (
+    (grouper !== undefined && !(Array.isArray(grouper) && grouper.every(isStep))) ||
+    (grouperRules !== undefined && !(Array.isArray(grouperRules) && grouperRules.every(isRule))) ||
+    (grouperFallback !== undefined && !isStep(grouperFallback))
+  ) {
+    return "invalid";
+  }
+  return {
+    release: releaseGrouper === true,
+    script: scripted
+      ? {
+          steps: (grouper ?? []) as FakeGrouperStep[],
+          rules: (grouperRules ?? []) as FakeGrouperRule[],
+          fallback: (grouperFallback ?? {}) as FakeGrouperStep,
+        }
+      : null,
+  };
+}
+
 const USAGE =
-  "Send any of { classifier: [...], tagger: [...], taggerFallback: {...}, releaseTagger: true, email: [...], emailFallback: {...}, sentEmails: true, receivedEmail: { emailId, from, to: [...], subject, text } }.";
+  "Send any of { classifier: [...], tagger: [...], taggerFallback: {...}, releaseTagger: true, email: [...], emailFallback: {...}, sentEmails: true, receivedEmail: { emailId, from, to: [...], subject, text }, grouper: [...], grouperRules: [...], grouperFallback: {...}, releaseGrouper: true }.";
 
 function isClassifierScript(steps: unknown): boolean {
   return (

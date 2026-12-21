@@ -19,6 +19,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:seed": "node scripts/seed-db.mjs",
+    "db:seed:word-reports": "node scripts/seed-word-reports.mjs",
+    "db:seed:rehearsal-groups": "node scripts/seed-rehearsal-groups.mjs",
     "db:test:prepare": "node scripts/prepare-db.mjs --test"
   },
   "dependencies": {
