@@ -1,4 +1,5 @@
-import type { AccessDecision } from "@/lib/access/gate";
+import { refusalFor, type Visitor } from "@/lib/access/persona";
+import { getProviderMode } from "@/lib/ai/provider-mode";
 import { SCENARIOS } from "@/lib/scenarios/transcripts";
 import {
   isScenarioRequest,
@@ -36,8 +37,8 @@ export interface ChatHandlerDeps {
   /** Pause between pieces of a scripted reply. Defaults to a short one. */
   scenarioPauseMs?: number;
   /** Decides whether this request may use the assistant at all. */
-  checkAccess: (request: Request) => AccessDecision;
-  getApiKey: () => string | undefined;
+  getVisitor: (request: Request) => Visitor;
+  getProviderEnv: () => Readonly<Record<string, string | undefined>>;
   runAgent: ChatRunner;
   logError?: (message: string, error: unknown) => void;
 }
@@ -78,21 +79,8 @@ export function createChatHandler(deps: ChatHandlerDeps) {
   const logError = deps.logError ?? ((m, e) => console.error(m, e));
 
   return async function handleChat(request: Request): Promise<Response> {
-    const access = deps.checkAccess(request);
-    if (access === "locked") {
-      return errorResponse(
-        503,
-        "access_locked",
-        "This demo is locked because no access code is configured on the server.",
-      );
-    }
-    if (access !== "granted") {
-      return errorResponse(
-        401,
-        "unauthorized",
-        "Enter the demo access code to use the assistant. Reload the page to sign in again.",
-      );
-    }
+    const refusal = refusalFor(deps.getVisitor(request), ["attorney"]);
+    if (refusal) return refusal;
 
     let body: unknown;
     try {
@@ -133,7 +121,15 @@ export function createChatHandler(deps: ChatHandlerDeps) {
       );
       run = async () => inPieces(turn.esquire, deps.scenarioPauseMs ?? 12);
     } else {
-      if (!deps.getApiKey()?.trim()) {
+      const env = deps.getProviderEnv();
+      if (getProviderMode(env).mode !== "real") {
+        return errorResponse(
+          503,
+          "missing_config",
+          "Live research is disabled in this provider mode. Choose a scripted scenario instead.",
+        );
+      }
+      if (!env.OPENAI_API_KEY?.trim()) {
         return errorResponse(
           503,
           "missing_config",

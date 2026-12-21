@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { findPersona } from "@/lib/access/persona";
 import type { Classifier } from "@/lib/ai/classifier";
 import { createPromptHandler } from "@/lib/conversations/handler";
 import { appendMessage } from "@/lib/conversations/store";
@@ -62,7 +63,11 @@ async function ratedFromPrompt() {
   await appendMessage(handle.db, { id: randomUUID(), conversationId, role: "user", content: "ask" });
   await appendMessage(handle.db, { id: randomUUID(), conversationId, role: "assistant", content: "reply" });
 
-  const prompts = createPromptHandler({ ...deps, getClassifier: async () => classifier });
+  const prompts = createPromptHandler({
+    getVisitor: () => ({ access: "granted", persona: findPersona("attorney") }),
+    getDb: deps.getDb,
+    getClassifier: async () => classifier,
+  });
   const prompted = await prompts(post("/api/prompts", { conversationId }));
   const promptBody = await prompted.text();
   const { prompt } = JSON.parse(promptBody) as {

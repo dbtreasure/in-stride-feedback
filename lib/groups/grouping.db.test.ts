@@ -31,6 +31,7 @@ import { ASSESSMENT_JOB_KINDS, PROPOSE_GROUP_JOB } from "@/lib/jobs/kinds";
 import { enqueueJob, runDueJobs, type JobHandlers } from "@/lib/jobs/runner";
 import { saveRating, setComment } from "@/lib/reports/store";
 import { getTriageCard } from "@/lib/triage/store";
+import { applyStaffAction } from "@/lib/staff/actions";
 import { findPersona } from "@/lib/access/persona";
 import { createGroupHandlers } from "./handler";
 import { createProposeGroupHandler } from "./propose-job";
@@ -68,7 +69,7 @@ beforeEach(() => fakeGrouperControl.reset());
 afterAll(async () => {
   fakeGrouperControl.reset();
   if (made.length > 0) await handle.db.delete(reports).where(inArray(reports.id, made));
-  await handle.db.delete(feedbackGroups).where(like(feedbackGroups.title, `%${marker}`));
+  await handle.db.delete(feedbackGroups).where(like(feedbackGroups.title, `%${marker}%`));
   await handle.close();
 });
 
@@ -669,29 +670,33 @@ describe("feedback group routes (real Postgres, AI fake: not evidence of classif
     const title = `Through the routes${marker}`;
     fakeGrouperControl.setScript([], { fallback: { group: title } });
     const kept = await newReport("Kept in the group.", attorneyAt(1));
+    const another = await newReport("Another from the same firm.", attorneyAt(1));
     const held = await newReport("Held back from it.", attorneyAt(4));
-    for (const report of [kept, held]) await useInbox(report);
+    for (const report of [kept, another, held]) await useInbox(report);
     const routes = routesAs("triager");
     started = 0;
 
     const before = (await (await routes.getReview(get())).json()) as { review: GroupReview };
     const proposed = before.review.groups.find((g) => g.title === title) as ReviewGroup;
-    expect(proposed.rows.map((row) => row.state)).toEqual(["proposed", "proposed"]);
+    expect(proposed.rows.map((row) => row.state)).toEqual(["proposed", "proposed", "proposed"]);
 
-    const response = await routes.approve(post({ excluded: [held.reference] }), {
-      params: Promise.resolve({ groupId: proposed.id }),
+    await applyStaffAction(handle.db, findPersona("triager")!, {
+      type: "group",
+      groupId: proposed.id,
+      title,
+      references: [kept.reference, another.reference],
     });
-    expect(response.status).toBe(200);
-    const after = ((await response.json()) as { review: GroupReview }).review.groups.find(
+    const after = ((await (await routes.getReview(get())).json()) as { review: GroupReview }).review.groups.find(
       (g) => g.id === proposed.id,
     );
     expect(after).toMatchObject({
       status: "approved",
-      counts: { reports: 1, firms: 1, monthlyRecurringRevenueCents: 50_000 },
+      counts: { reports: 2, firms: 1, monthlyRecurringRevenueCents: 50_000 },
     });
     expect(after?.rows.map((row) => [row.reference, row.state])).toEqual([
       [kept.reference, "member"],
-      [held.reference, "held"],
+      [another.reference, "member"],
+      [held.reference, "proposed"],
     ]);
     const grouping = (await (await routes.getGrouping(get(), on(kept))).json()) as {
       grouping: CardGrouping;
@@ -701,32 +706,24 @@ describe("feedback group routes (real Postgres, AI fake: not evidence of classif
     expect(started).toBe(3);
   });
 
-  it("lets a product owner place a report by hand and refuses requests that make no sense", async () => {
+  it("shows the product owner's manual grouping and split on the report", async () => {
     const report = await newReport("Placed through the route.", attorneyAt(2));
+    const other = await newReport("Second report.", attorneyAt(4));
     const routes = routesAs("product_owner");
-
-    const placed = await routes.place(post({ standAlone: true }), on(report));
-    expect(placed.status).toBe(200);
-    expect(((await placed.json()) as { grouping: CardGrouping }).grouping.placement).toEqual({
-      group: null,
-      origin: "manual",
-      decidedBy: "Ingrid Solberg",
+    const owner = findPersona("product_owner")!;
+    const title = `Manual grouping${marker}`;
+    await applyStaffAction(handle.db, owner, {
+      type: "group",
+      references: [report.reference, other.reference],
+      title,
     });
+    const read = async () => ((await (await routes.getGrouping(get(), on(report))).json()) as {
+      grouping: CardGrouping;
+    }).grouping.placement;
+    expect(await read()).toMatchObject({ group: { title }, origin: "manual", decidedBy: "Ingrid Solberg" });
+    await applyStaffAction(handle.db, owner, { type: "split", reference: report.reference });
+    expect(await read()).toEqual({ group: null, origin: "manual", decidedBy: "Ingrid Solberg" });
 
-    expect((await routes.place(post({ groupId: randomUUID() }), on(report))).status).toBe(400);
-    expect((await routes.place(post({ somethingElse: 1 }), on(report))).status).toBe(400);
-    expect((await routes.place(post({ newGroupTitle: "  " }), on(report))).status).toBe(400);
-    expect(
-      (await routes.place(post({ standAlone: true }), { params: Promise.resolve({ reference: "ESQ-00000000" }) }))
-        .status,
-    ).toBe(404);
-    expect(
-      (await routes.approve(post({ excluded: "all" }), { params: Promise.resolve({ groupId: randomUUID() }) }))
-        .status,
-    ).toBe(400);
-    expect(
-      (await routes.approve(post({}), { params: Promise.resolve({ groupId: randomUUID() }) })).status,
-    ).toBe(404);
     // The job has not failed, so there is nothing to retry.
     expect((await routes.retryJob(post({}), on(report))).status).toBe(409);
   });

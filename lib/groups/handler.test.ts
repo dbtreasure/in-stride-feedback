@@ -26,16 +26,17 @@ function routesFor(visitor: Visitor) {
       headers: { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-  const group = { params: Promise.resolve({ groupId: GROUP_ID }) };
   const report = { params: Promise.resolve({ reference: REFERENCE }) };
-  const every = () => [
+  const active = () => [
     routes.getReview(request("groups")),
-    routes.approve(request(`groups/${GROUP_ID}/approval`, { excluded: [REFERENCE] }), group),
     routes.getGrouping(request(`reports/${REFERENCE}/grouping`), report),
-    routes.place(request(`reports/${REFERENCE}/grouping`, { standAlone: true }), report),
     routes.retryJob(request(`reports/${REFERENCE}/grouping/retry`, {}), report),
   ];
-  return { getDb, startDueJobs, every };
+  const retired = () => [
+    routes.approve(request(`groups/${GROUP_ID}/approval`, { excluded: [REFERENCE] })),
+    routes.place(request(`reports/${REFERENCE}/grouping`, { newGroupTitle: "Singleton" })),
+  ];
+  return { getDb, startDueJobs, active, retired, every: () => [...active(), ...retired()] };
 }
 
 describe("feedback group routes", () => {
@@ -58,11 +59,22 @@ describe("feedback group routes", () => {
     expect(startDueJobs).not.toHaveBeenCalled();
   });
 
-  it.each(["triager", "product_owner"] as const)("let the %s through to the database", async (id) => {
-    const { getDb, startDueJobs, every } = routesFor({ access: "granted", persona: findPersona(id) });
+  it.each(["triager", "product_owner"] as const)("retire legacy changes for the %s before any work", async (id) => {
+    const { getDb, startDueJobs, retired } = routesFor({ access: "granted", persona: findPersona(id) });
+    for (const response of await Promise.all(retired())) {
+      expect(response.status).toBe(410);
+      expect(await response.json()).toMatchObject({ error: { code: "gone" } });
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
+    }
+    expect(getDb).not.toHaveBeenCalled();
+    expect(startDueJobs).not.toHaveBeenCalled();
+  });
+
+  it.each(["triager", "product_owner"] as const)("let the %s read and retry", async (id) => {
+    const { getDb, startDueJobs, active } = routesFor({ access: "granted", persona: findPersona(id) });
     // The stand-in database is unconfigured, so getting this far answers 503.
-    for (const response of await Promise.all(every())) expect(response.status).toBe(503);
-    expect(getDb).toHaveBeenCalledTimes(5);
+    for (const response of await Promise.all(active())) expect(response.status).toBe(503);
+    expect(getDb).toHaveBeenCalledTimes(3);
     expect(startDueJobs).not.toHaveBeenCalled();
   });
 });

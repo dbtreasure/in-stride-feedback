@@ -9,6 +9,7 @@ export interface ChatMessage {
 export type ChatErrorCode =
   | "access_locked"
   | "unauthorized"
+  | "forbidden"
   | "missing_config"
   | "invalid_request"
   | "upstream_auth"

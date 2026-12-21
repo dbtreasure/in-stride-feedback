@@ -1,11 +1,6 @@
 import { setTracingDisabled } from "@openai/agents";
 import { runLegalResearchAgent } from "@/lib/agent/legal-research";
-import {
-  ACCESS_COOKIE,
-  decideAccess,
-  getAccessConfig,
-  readCookie,
-} from "@/lib/access/gate";
+import { getVisitor } from "@/lib/access/persona";
 import { createChatHandler } from "@/lib/chat/handler";
 import { appendMessage } from "@/lib/conversations/store";
 import { getDb } from "@/lib/db/client";
@@ -18,12 +13,8 @@ export const maxDuration = 60;
 setTracingDisabled(true);
 
 export const POST = createChatHandler({
-  checkAccess: (request) =>
-    decideAccess(
-      getAccessConfig(process.env),
-      readCookie(request.headers.get("cookie"), ACCESS_COOKIE),
-    ),
-  getApiKey: () => process.env.OPENAI_API_KEY,
+  getVisitor: (request) => getVisitor(process.env, request),
+  getProviderEnv: () => process.env,
   runAgent: runLegalResearchAgent,
   // getDb throws when DATABASE_URL is missing; the handler logs that and
   // still answers, so the chat keeps working without a database.

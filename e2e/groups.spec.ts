@@ -232,10 +232,7 @@ test("a triager holds one report back, approves each group, and every original s
   for (const reference of references) {
     expect((await page.request.get(`/api/inbox/reports/${reference}`)).status()).toBe(200);
   }
-  const standalone = await page.request.post(`/api/inbox/reports/${missedFiles}/grouping`, {
-    data: { standAlone: true },
-  });
-  expect(standalone.ok()).toBe(true);
+  // The missed-files report was never grouped, so it already stands alone.
   await page.getByLabel("Filter", { exact: true }).selectOption("Standalone");
   await expect(page.getByTestId("inbox-report").filter({ hasText: missedFiles })).toHaveCount(1);
   await actAs(page, "Product owner");

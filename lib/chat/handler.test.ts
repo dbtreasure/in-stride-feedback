@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { findPersona } from "@/lib/access/persona";
 import type { AccessDecision } from "@/lib/access/gate";
 import { createChatHandler, type ChatRunner } from "./handler";
 import { CHAT_LIMITS, type ChatErrorBody } from "./types";
@@ -29,8 +30,8 @@ function setup(
   );
   const logError = vi.fn();
   const handler = createChatHandler({
-    checkAccess: () => overrides.access ?? "granted",
-    getApiKey: () => ("apiKey" in overrides ? overrides.apiKey : "test-key"),
+    getVisitor: () => ({ access: overrides.access ?? "granted", persona: findPersona("attorney") }),
+    getProviderEnv: () => ({ OPENAI_API_KEY: "apiKey" in overrides ? overrides.apiKey : "test-key" }),
     runAgent,
     logError,
   });
@@ -48,18 +49,18 @@ describe("chat handler", () => {
   ] as const)(
     "refuses a %s caller before touching the key or the assistant",
     async (access, status, code) => {
-      const getApiKey = vi.fn(() => "test-key");
+      const getProviderEnv = vi.fn(() => ({ OPENAI_API_KEY: "test-key" }));
       const runAgent = vi.fn<ChatRunner>();
       const handler = createChatHandler({
-        checkAccess: () => access,
-        getApiKey,
+        getVisitor: () => ({ access, persona: null }),
+        getProviderEnv,
         runAgent,
       });
       const response = await handler(post({ messages: [question] }));
 
       expect(response.status).toBe(status);
       expect((await errorOf(response)).code).toBe(code);
-      expect(getApiKey).not.toHaveBeenCalled();
+      expect(getProviderEnv).not.toHaveBeenCalled();
       expect(runAgent).not.toHaveBeenCalled();
     },
   );
