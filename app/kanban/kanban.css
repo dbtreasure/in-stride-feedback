@@ -1308,7 +1308,7 @@
   font-size: 12px;
 }
 
-.kb :is(.kb-btn, .kb-move, .kb-vote),
+.kb :is(.kb-btn, .kb-vote),
 .kb .kb-toolbar :is(button.kb-control, .kb-profilebox > button) {
   display: inline-flex;
   align-items: center;
@@ -1326,7 +1326,7 @@
   cursor: pointer;
 }
 
-.kb :is(.kb-btn, .kb-move):hover,
+.kb .kb-btn:hover,
 .kb .kb-toolbar :is(button.kb-control, .kb-profilebox > button):hover:not(:disabled) {
   background: var(--mid);
 }
@@ -1505,6 +1505,8 @@
 }
 
 .kb .kb-card {
+  position: relative;
+  isolation: isolate;
   display: grid;
   gap: 8px;
   width: 100%;
@@ -1554,8 +1556,18 @@
   overflow-wrap: anywhere;
 }
 
-.kb .kb-card-title:hover {
-  text-decoration: underline;
+/* Stretch the native detail link across the card, keeping actions above it. */
+.kb .kb-card-title::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.kb .kb-card :is(button, .kb-jump) {
+  position: relative;
+  z-index: 1;
 }
 
 .kb .kb-card-title svg {
@@ -1596,14 +1608,6 @@
 .kb .kb-vote svg {
   width: 13px;
   stroke-width: 2.25;
-}
-
-.kb .kb-move {
-  width: 100%;
-  justify-content: flex-start;
-  padding: 5px 8px;
-  font-size: 11.5px;
-  color: var(--quiet);
 }
 
 .kb .kb-card .kb-jump {
@@ -1683,7 +1687,7 @@
 }
 
 @media (pointer: coarse) {
-  .kb :is(.kb-btn, .kb-move),
+  .kb .kb-btn,
   .kb button.kb-vote,
   .kb .kb-toolbar :is(button.kb-control, .kb-profilebox > button) {
     min-height: 42px;
@@ -1716,13 +1720,6 @@
   background: var(--wash);
 }
 
-#stride-review-ui .kb select.kb-move {
-  width: 100%;
-  padding: 5px 8px;
-  font-size: 11.5px;
-  color: var(--quiet);
-}
-
 #stride-review-ui .kb .kb-toolbar button.kb-control.kb-primary:not(:disabled) {
   background: light-dark(#116348, #93dfbb);
   color: light-dark(#fff, #102d21);
@@ -1751,12 +1748,3 @@
   grid-auto-rows: minmax(max-content, 1fr);
 }
 #stride-review-ui .kb .kb-card-foot small {margin:0; font-size:11.5px}
-@media (hover:hover) and (pointer:fine) {
-  #stride-review-ui .kb-card:not(:hover,:focus-within) .kb-move {
-    position:absolute;
-    width:1px;
-    height:1px;
-    padding:0;
-    clip-path:inset(50%);
-  }
-}

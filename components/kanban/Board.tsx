@@ -8,7 +8,6 @@ import {
   BOARD_SORTS,
   COLUMN_LABEL,
   LANE_LABEL,
-  OWNER_LANES,
   SORT_LABEL,
   boardSummary,
   columnOf,
@@ -389,26 +388,7 @@ export function Board({
           )}
           {item.linear ? <LinearMark link={item.linear} /> : item.unread ? <small>● Unread</small> : null}
         </div>
-        {movable ? (
-          <select
-            className="kb-move"
-            aria-label={`Move ${item.title}`}
-            data-testid="work-item-move"
-            value={columnOf(item)}
-            disabled={busy}
-            onChange={(event) => {
-              if (event.target.value === "urgent" || isOwnerLane(event.target.value))
-                void move(item.key, event.target.value);
-            }}
-          >
-            <option value="urgent">Urgent</option>
-            {OWNER_LANES.map((lane) => (
-              <option key={lane} value={lane}>
-                {LANE_LABEL[lane]}
-              </option>
-            ))}
-          </select>
-        ) : (
+        {!movable && (
           <small className="kb-fixed" data-testid="work-item-locked">
             Follows delivery status
           </small>

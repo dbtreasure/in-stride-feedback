@@ -112,9 +112,9 @@ test("each seeded report is a card at once, an approved group collapses to one c
   }
   let items = await apiBoard(page);
   expect([...wordsOf(items)].sort()).toEqual([...words].sort());
-  // Such a card is actionable as it stands: it has a destination to choose and leads to its report.
+  // Such a card is actionable as it stands: it can be dragged and leads to its report.
   const held = card(page, `report:${HELD}`);
-  await expect(held.getByTestId("work-item-move")).toBeEnabled();
+  await expect(held).toHaveAttribute("draggable", "true");
   await expect(held.getByTestId("work-item-title")).toHaveAttribute("href", new RegExp(`^/inbox/${HELD}`));
   await expect(held.getByTestId("work-item-demand")).toContainText(`Hale Law · ${HELD}`);
 

@@ -75,9 +75,8 @@ const lane = (page: Page, name: string) => page.getByRole("region", { name, exac
 const item = (page: Page, key: string) => page.locator(`[data-testid="work-item"][data-key="${key}"]`);
 const selection = (page: Page) => page.getByTestId("handoff-dialog");
 const drafts = (page: Page) => page.getByTestId("handoff-drafts");
-/** Places a card by hand with the destination on the card itself. */
 const move = (page: Page, key: string, to: string) =>
-  item(page, key).getByTestId("work-item-move").selectOption({ label: to });
+  item(page, key).dragTo(lane(page, to));
 const draftRows = () =>
   queryDatabase<{ status: string; title: string; attempts: number }>(
     "select status, title, attempts from linear_drafts order by created_at, title",
@@ -315,7 +314,7 @@ test("staff hand staged work items to Linear: select, edit, confirm, a forced fa
     new RegExp(`^/inbox/${MISSED.reference}`),
   );
   for (const key of [missed, blocked]) {
-    await expect(item(page, key).getByTestId("work-item-move")).toHaveCount(0);
+    await expect(item(page, key)).toHaveAttribute("draggable", "false");
     await expect(item(page, key).getByTestId("work-item-locked")).toHaveText("Follows delivery status");
     await expect(item(page, key).getByTestId("create-issue")).toHaveCount(0);
   }

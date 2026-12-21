@@ -136,7 +136,7 @@ const keysIn = (page: Page, name: string) =>
     .getByTestId("work-item")
     .evaluateAll((cards) => cards.map((card) => card.getAttribute("data-key") as string));
 const move = (page: Page, key: string, to: string) =>
-  item(page, key).getByTestId("work-item-move").selectOption({ label: to });
+  item(page, key).dragTo(lane(page, to));
 
 async function openBoard(page: Page, search = ""): Promise<void> {
   await page.goto(`/kanban${search}`);
@@ -233,6 +233,48 @@ test("an attorney gets none of the board, and staff find every report on it in s
   await expect.poll(() => page.getByTestId("board-lanes").evaluate((board) => board.scrollLeft)).toBeGreaterThan(0);
 });
 
+test("cards stay still on hover and open from the whole surface, including on a phone", async ({ page }) => {
+  await resetBoard();
+  const group = await approveGroup(HEADINGS, words.slice(0, 9));
+  await enterEsquire(page);
+  await actAs(page, "Triager");
+  await openBoard(page);
+  const report = item(page, missed);
+  await report.scrollIntoViewIfNeeded();
+  const height = await report.evaluate((card) => card.getBoundingClientRect().height);
+  await report.hover();
+  await expect(page.getByTestId("work-item").locator("select")).toHaveCount(0);
+  expect(await report.evaluate((card) => card.getBoundingClientRect().height)).toBe(height);
+  await report.getByTestId("work-item-upvotes").click();
+  await expect(report.getByTestId("work-item-upvotes")).toHaveAttribute("aria-pressed", "true");
+  await expect(page).toHaveURL(/\/kanban$/);
+
+  // Click the padding outside the title, then change stage from the report.
+  await report.click({ position: { x: 6, y: 6 } });
+  await expect(page.getByTestId("triage-card-reference")).toHaveText(MISSED.reference);
+  const stage = page.getByRole("combobox", { name: "Stage" });
+  await stage.selectOption({ label: "Urgent" });
+  await expect(stage).toHaveValue("urgent");
+  await page.getByRole("link", { name: "Back to Kanban" }).click();
+  await expect(report.getByTestId("work-item-urgent")).toBeVisible();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  // The badge and metadata are also part of the native link's hit area.
+  for (const target of [report.getByTestId("work-item-urgent"), report.getByTestId("work-item-demand")]) {
+    await target.scrollIntoViewIfNeeded();
+    const box = (await target.boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect(page.getByTestId("triage-card-reference")).toHaveText(MISSED.reference);
+    await page.getByRole("link", { name: "Back to Kanban" }).click();
+  }
+  await item(page, group).click({ position: { x: 6, y: 6 } });
+  await expect(page.getByRole("heading", { name: HEADINGS, exact: true })).toBeVisible();
+  await stage.selectOption({ label: "Declined" });
+  await expect(stage).toHaveValue("not_now");
+  await page.getByRole("button", { name: "Back to Kanban" }).click();
+  await expect(lane(page, "Declined").locator(`[data-key="${group}"]`)).toHaveCount(1);
+});
+
 test("an AI flag and confirmed urgency look different, and staff put a card in Urgent or clear it from the board", async ({
   page,
 }) => {
@@ -292,7 +334,7 @@ test("an AI flag and confirmed urgency look different, and staff put a card in U
     await queryDatabase("select potential_urgency, urgency_reviewed from reports where reference = $1", [DELIVERING.reference]),
   ).toEqual([{ potential_urgency: false, urgency_reviewed: true }]);
 
-  // Selecting Urgent on a plain card confirms urgency there, for the other staff role too.
+  // Dragging a plain card to Urgent confirms urgency there, for the other staff role too.
   const calm = `report:${DELIVERED.reference}`;
   await expect(lane(page, "Needs decision").locator(`[data-key="${calm}"]`)).toBeVisible();
   await move(page, calm, "Urgent");
@@ -370,7 +412,6 @@ test("either staff role declines, drafts and discards on the board; delivery lan
   await expect(lane(page, "Done").locator(`[data-key="${delivered}"]`)).toBeVisible();
   // Work that follows delivery status offers no destination and refuses a move.
   for (const key of [delivering, delivered]) {
-    await expect(item(page, key).getByTestId("work-item-move")).toHaveCount(0);
     await expect(item(page, key).getByTestId("work-item-locked")).toHaveText("Follows delivery status");
     await expect(item(page, key)).toHaveAttribute("draggable", "false");
   }

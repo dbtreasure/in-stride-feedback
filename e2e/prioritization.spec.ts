@@ -109,9 +109,8 @@ const keysIn = (page: Page, name: string) =>
 const cardsIn = async (page: Page, name: string) => [...(await keysIn(page, name))].sort();
 const set = (...keys: string[]) => [...keys].sort();
 const review = (page: Page) => page.getByTestId("review-changes");
-/** Places a card by hand with the destination on the card itself. */
 const move = (page: Page, key: string, to: string) =>
-  item(page, key).getByTestId("work-item-move").selectOption({ label: to });
+  item(page, key).dragTo(lane(page, to));
 const saved = () =>
   queryDatabase<{ placements: number; rankings: number }>(
     `select (select count(*)::int from work_item_placements) as placements,
@@ -503,7 +502,16 @@ test("staff preview Reach and Revenue, override by hand, and save through Review
     await review(page).getByRole("button", { name: "Discard changes" }).click();
     await expect(page.getByTestId("board-notice")).toHaveText("Changes discarded. Nothing was saved.");
     // A move by hand clears it too. The item moved is the one already placed by hand.
-    await move(page, missed, "Backlog");
+    if (width === 390) {
+      // Only one lane fits on a phone. Set the stage from the open report.
+      await item(page, missed).getByTestId("work-item-title").click();
+      const stage = page.getByRole("combobox", { name: "Stage" });
+      await stage.selectOption({ label: "Backlog" });
+      await expect(stage).toHaveValue("backlog");
+      await page.getByRole("link", { name: "Back to Kanban" }).click();
+    } else {
+      await move(page, missed, "Backlog");
+    }
     await expect(item(page, missed)).toHaveAttribute("data-draft", "true");
     await expect(page.getByTestId("board-notice")).toHaveCount(0);
     await page.getByRole("button", { name: "Discard drafts" }).click();
