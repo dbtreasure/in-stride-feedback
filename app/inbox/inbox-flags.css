@@ -1,0 +1,16 @@
+/* Staff-only cues on an Inbox row. They mark a report; they never move it. */
+
+.inbox-urgent {
+  display: block;
+  width: fit-content;
+  margin-top: 4px;
+  padding: 1px 8px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  color: var(--text);
+  background: var(--setup-bg);
+  border: 1px solid var(--setup-border);
+  border-radius: 999px;
+}

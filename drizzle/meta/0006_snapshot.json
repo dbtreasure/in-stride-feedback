@@ -1,5 +1,5 @@
 {
-  "id": "013cc1aa-0c7b-46d2-93e8-c903fc20b4ca",
+  "id": "022629d5-3615-499b-a878-ae83f6cd4aad",
   "prevId": "dbd6f398-99fb-4d79-82d9-a0fcb29f5e6b",
   "version": "7",
   "dialect": "postgresql",
@@ -201,97 +201,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.feedback_groups": {
-      "name": "feedback_groups",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "title": {
-          "name": "title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "feedback_group_status",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'proposed'"
-        },
-        "rehearsal": {
-          "name": "rehearsal",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "approved_by": {
-          "name": "approved_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "approved_at": {
-          "name": "approved_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "feedback_groups_approved_by_personas_id_fk": {
-          "name": "feedback_groups_approved_by_personas_id_fk",
-          "tableFrom": "feedback_groups",
-          "tableTo": "personas",
-          "columnsFrom": [
-            "approved_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "feedback_groups_title_unique": {
-          "name": "feedback_groups_title_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "title"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "feedback_groups_title_length": {
-          "name": "feedback_groups_title_length",
-          "value": "char_length(\"feedback_groups\".\"title\") between 1 and 120"
-        },
-        "feedback_groups_approval_complete": {
-          "name": "feedback_groups_approval_complete",
-          "value": "(\"feedback_groups\".\"status\" = 'approved') = (\"feedback_groups\".\"approved_by\" is not null) and (\"feedback_groups\".\"approved_by\" is null) = (\"feedback_groups\".\"approved_at\" is null)"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.feedback_prompts": {
       "name": "feedback_prompts",
       "schema": "",
@@ -420,190 +329,6 @@
         "firms_revenue_not_negative": {
           "name": "firms_revenue_not_negative",
           "value": "\"firms\".\"monthly_recurring_revenue_cents\" >= 0"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.group_proposals": {
-      "name": "group_proposals",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "report_id": {
-          "name": "report_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "group_id": {
-          "name": "group_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "reason": {
-          "name": "reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "duplicate_of_report_id": {
-          "name": "duplicate_of_report_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "duplicate_reason": {
-          "name": "duplicate_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "status": {
-          "name": "status",
-          "type": "group_proposal_status",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'proposed'"
-        },
-        "job_id": {
-          "name": "job_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "evidence_version": {
-          "name": "evidence_version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "decided_by": {
-          "name": "decided_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "decided_at": {
-          "name": "decided_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "group_proposals_group_idx": {
-          "name": "group_proposals_group_idx",
-          "columns": [
-            {
-              "expression": "group_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "group_proposals_report_id_reports_id_fk": {
-          "name": "group_proposals_report_id_reports_id_fk",
-          "tableFrom": "group_proposals",
-          "tableTo": "reports",
-          "columnsFrom": [
-            "report_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "group_proposals_group_id_feedback_groups_id_fk": {
-          "name": "group_proposals_group_id_feedback_groups_id_fk",
-          "tableFrom": "group_proposals",
-          "tableTo": "feedback_groups",
-          "columnsFrom": [
-            "group_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "group_proposals_duplicate_of_report_id_reports_id_fk": {
-          "name": "group_proposals_duplicate_of_report_id_reports_id_fk",
-          "tableFrom": "group_proposals",
-          "tableTo": "reports",
-          "columnsFrom": [
-            "duplicate_of_report_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "group_proposals_job_id_jobs_id_fk": {
-          "name": "group_proposals_job_id_jobs_id_fk",
-          "tableFrom": "group_proposals",
-          "tableTo": "jobs",
-          "columnsFrom": [
-            "job_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "set null",
-          "onUpdate": "no action"
-        },
-        "group_proposals_decided_by_personas_id_fk": {
-          "name": "group_proposals_decided_by_personas_id_fk",
-          "tableFrom": "group_proposals",
-          "tableTo": "personas",
-          "columnsFrom": [
-            "decided_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "group_proposals_report_id_unique": {
-          "name": "group_proposals_report_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "report_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "group_proposals_decision_complete": {
-          "name": "group_proposals_decision_complete",
-          "value": "(\"group_proposals\".\"status\" = 'proposed') = (\"group_proposals\".\"decided_by\" is null) and (\"group_proposals\".\"decided_by\" is null) = (\"group_proposals\".\"decided_at\" is null)"
         }
       },
       "isRLSEnabled": false
@@ -1118,107 +843,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.report_groupings": {
-      "name": "report_groupings",
-      "schema": "",
-      "columns": {
-        "report_id": {
-          "name": "report_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "group_id": {
-          "name": "group_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "origin": {
-          "name": "origin",
-          "type": "grouping_origin",
-          "typeSchema": "public",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "decided_by": {
-          "name": "decided_by",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "report_groupings_group_idx": {
-          "name": "report_groupings_group_idx",
-          "columns": [
-            {
-              "expression": "group_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "report_groupings_report_id_reports_id_fk": {
-          "name": "report_groupings_report_id_reports_id_fk",
-          "tableFrom": "report_groupings",
-          "tableTo": "reports",
-          "columnsFrom": [
-            "report_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "report_groupings_group_id_feedback_groups_id_fk": {
-          "name": "report_groupings_group_id_feedback_groups_id_fk",
-          "tableFrom": "report_groupings",
-          "tableTo": "feedback_groups",
-          "columnsFrom": [
-            "group_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "report_groupings_decided_by_personas_id_fk": {
-          "name": "report_groupings_decided_by_personas_id_fk",
-          "tableFrom": "report_groupings",
-          "tableTo": "personas",
-          "columnsFrom": [
-            "decided_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.report_tags": {
       "name": "report_tags",
       "schema": "",
@@ -1397,6 +1021,13 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
+        },
+        "evidence_version": {
+          "name": "evidence_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
         },
         "created_at": {
           "name": "created_at",
@@ -1921,32 +1552,6 @@
         "accepted",
         "edited",
         "written"
-      ]
-    },
-    "public.feedback_group_status": {
-      "name": "feedback_group_status",
-      "schema": "public",
-      "values": [
-        "proposed",
-        "approved"
-      ]
-    },
-    "public.group_proposal_status": {
-      "name": "group_proposal_status",
-      "schema": "public",
-      "values": [
-        "proposed",
-        "approved",
-        "held",
-        "dismissed"
-      ]
-    },
-    "public.grouping_origin": {
-      "name": "grouping_origin",
-      "schema": "public",
-      "values": [
-        "proposal",
-        "manual"
       ]
     },
     "public.job_state": {

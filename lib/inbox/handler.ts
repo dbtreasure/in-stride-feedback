@@ -1,6 +1,6 @@
 import { STAFF_ROLES, refusalFor, type Visitor } from "@/lib/access/persona";
 import type { Db } from "@/lib/db/client";
-import { listReports } from "@/lib/reports/store";
+import { listInboxReports } from "./list";
 
 export interface InboxHandlerDeps {
   /** Who is asking: the access gate's decision and the persona, if any. */
@@ -21,13 +21,13 @@ function json(status: number, body: unknown): Response {
 export function createInboxHandlers(deps: InboxHandlerDeps) {
   const logError = deps.logError ?? ((m, e) => console.error(m, e));
 
-  /** Every report, newest first. */
+  /** Every report, newest first, each marked with whether it is escalated. */
   async function GET(request: Request): Promise<Response> {
     const refused = refusalFor(deps.getVisitor(request), STAFF_ROLES);
     if (refused) return refused;
 
     try {
-      return json(200, { reports: await listReports(deps.getDb()) });
+      return json(200, { reports: await listInboxReports(deps.getDb()) });
     } catch (error) {
       logError("[inbox] could not list reports", error);
       return json(503, {

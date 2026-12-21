@@ -2,7 +2,7 @@
 // demo data seeded, using the controllable fake for the tagging model.
 // Removes only the reports it made; their jobs, tags and proposals go with them.
 import { randomUUID } from "node:crypto";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { findPersona } from "@/lib/access/persona";
 import { fakeTagger, fakeTaggerControl } from "@/lib/ai/fake-tagger";
@@ -79,9 +79,10 @@ describe("a report's background job (real Postgres)", () => {
     made.push(report.id);
     await saveRating(handle.db, input);
 
-    const written = (
-      await handle.db.select().from(jobs).where(eq(jobs.reportId, report.id))
-    ).filter((job) => job.kind === PROPOSE_TAGS_JOB);
+    const written = await handle.db
+      .select()
+      .from(jobs)
+      .where(and(eq(jobs.reportId, report.id), eq(jobs.kind, PROPOSE_TAGS_JOB)));
     expect(written).toHaveLength(1);
     expect(written[0]).toMatchObject({ kind: PROPOSE_TAGS_JOB, state: "pending", attempts: 0 });
     expect((await tagging(report)).job).toMatchObject({ state: "pending", attempts: 0, maxAttempts: 5 });
@@ -271,9 +272,10 @@ describe("tag proposals (real Postgres, seeded tag list)", () => {
     ]);
   });
 
-  it("records on each proposal the evidence version its job carried", async () => {
+  it("records on each proposal the evidence version its job read", async () => {
     const report = await newReport();
-    await handle.db.update(jobs).set({ payload: { evidenceVersion: 2 } }).where(eq(jobs.reportId, report.id));
+    // A comment moves the report's evidence to version 2 before the job runs.
+    await setComment(handle.db, { reference: report.reference, comment: "Slow.", source: "written" });
     fakeTaggerControl.setScript([{ tags: [{ tagId: "praise" }] }]);
     await useInbox(report, start);
 

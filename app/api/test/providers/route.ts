@@ -9,6 +9,7 @@ import type { FakeGrouperRule, FakeGrouperStep } from "@/lib/ai/fake-grouper";
 import type { FakeTaggerStep } from "@/lib/ai/fake-tagger";
 import { getProviderMode } from "@/lib/ai/provider-mode";
 import { TRIGGER_OUTCOMES } from "@/lib/db/schema";
+import type { FakeEmailStep } from "@/lib/email/fake-sender";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -34,10 +35,13 @@ export async function POST(request: Request): Promise<Response> {
   if (typeof body !== "object" || body === null) {
     return Response.json({ error: USAGE }, { status: 400 });
   }
-  const { classifier, tagger, taggerFallback, releaseTagger } = body as Record<string, unknown>;
+  const { classifier, tagger, taggerFallback, releaseTagger, email, emailFallback, sentEmails } =
+    body as Record<string, unknown>;
+  const wantsEmail = email !== undefined || emailFallback !== undefined || sentEmails === true;
   const grouper = grouperScript(body as Record<string, unknown>);
   const wanted =
     grouper !== null ||
+    wantsEmail ||
     classifier !== undefined ||
     tagger !== undefined ||
     taggerFallback !== undefined ||
@@ -47,12 +51,14 @@ export async function POST(request: Request): Promise<Response> {
     grouper === "invalid" ||
     (classifier !== undefined && !isClassifierScript(classifier)) ||
     (tagger !== undefined && !(Array.isArray(tagger) && tagger.every(isTaggerStep))) ||
-    (taggerFallback !== undefined && !isTaggerStep(taggerFallback))
+    (taggerFallback !== undefined && !isTaggerStep(taggerFallback)) ||
+    (email !== undefined && !(Array.isArray(email) && email.every(isEmailStep))) ||
+    (emailFallback !== undefined && !isEmailStep(emailFallback))
   ) {
     return Response.json({ error: USAGE }, { status: 400 });
   }
 
-  const answer: Record<string, number> = {};
+  const answer: Record<string, unknown> = {};
   if (classifier !== undefined) {
     const { fakeClassifierControl } = await import("@/lib/ai/fake-classifier");
     fakeClassifierControl.setScript(classifier as FakeClassifierStep[]);
@@ -78,6 +84,17 @@ export async function POST(request: Request): Promise<Response> {
       fakeGrouperControl.setScript(grouper.script.steps, grouper.script);
       answer.grouper = fakeGrouperControl.remaining();
     }
+  }
+  if (wantsEmail) {
+    const { fakeEmailControl } = await import("@/lib/email/fake-sender");
+    if (email !== undefined || emailFallback !== undefined) {
+      fakeEmailControl.setScript(
+        (email ?? []) as FakeEmailStep[],
+        (emailFallback ?? {}) as FakeEmailStep,
+      );
+    }
+    // What the fake provider accepted: nothing was sent anywhere.
+    if (sentEmails === true) answer.sentEmails = fakeEmailControl.sent();
   }
   return Response.json(answer);
 }
@@ -129,7 +146,7 @@ function grouperScript(
 }
 
 const USAGE =
-  "Send any of { classifier: [...], tagger: [...], taggerFallback: {...}, releaseTagger: true, grouper: [...], grouperRules: [...], grouperFallback: {...}, releaseGrouper: true }.";
+  "Send any of { classifier: [...], tagger: [...], taggerFallback: {...}, releaseTagger: true, email: [...], emailFallback: {...}, sentEmails: true, grouper: [...], grouperRules: [...], grouperFallback: {...}, releaseGrouper: true }.";
 
 function isClassifierScript(steps: unknown): boolean {
   return (
@@ -159,4 +176,9 @@ function isTaggerStep(step: unknown): boolean {
           typeof tag.tagId === "string",
       ))
   );
+}
+
+/** A fake email step: `{ fail? }`. */
+function isEmailStep(step: unknown): boolean {
+  return typeof step === "object" && step !== null && !Array.isArray(step);
 }

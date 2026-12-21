@@ -6,3 +6,13 @@
 export const PROPOSE_TAGS_JOB = "propose_tags";
 /** Asks AI which feedback group a report belongs to, if any. */
 export const PROPOSE_GROUP_JOB = "propose_group";
+
+/**
+ * The kinds that assess a report from its evidence. Each is written again
+ * when the evidence changes (lib/assessment/evidence.ts). A kind that must
+ * run once per report, such as a receipt, does not belong here.
+ */
+export const ASSESSMENT_JOB_KINDS: readonly string[] = [PROPOSE_TAGS_JOB, PROPOSE_GROUP_JOB];
+
+/** Sends a report's one receipt. Written only when the report is created. */
+export const SEND_RECEIPT_JOB = "send_receipt";

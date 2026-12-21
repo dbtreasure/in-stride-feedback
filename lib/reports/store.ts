@@ -1,5 +1,6 @@
 import { randomInt } from "node:crypto";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { enqueueReassessment } from "@/lib/assessment/evidence";
 import type { Db } from "@/lib/db/client";
 import {
   COMMENT_SOURCES,
@@ -19,6 +20,7 @@ import {
 } from "@/lib/db/schema";
 import { PROPOSE_GROUP_JOB, PROPOSE_TAGS_JOB } from "@/lib/jobs/kinds";
 import { enqueueJob } from "@/lib/jobs/runner";
+import { queueReceipt } from "@/lib/receipts/store";
 
 // Crockford base32: no I, L, O or U, so references survive being read aloud.
 const REFERENCE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -153,8 +155,12 @@ export async function saveRating(
           })
           .onConflictDoNothing({ target: reports.submissionKey })
           .returning();
-        if (report) await enqueueJob(tx, { kind: PROPOSE_TAGS_JOB, reportId: report.id });
-        if (report) await enqueueJob(tx, { kind: PROPOSE_GROUP_JOB, reportId: report.id });
+        if (report) {
+          await enqueueJob(tx, { kind: PROPOSE_TAGS_JOB, reportId: report.id });
+          await enqueueJob(tx, { kind: PROPOSE_GROUP_JOB, reportId: report.id });
+          // The report's one receipt. Nothing else ever queues one.
+          await queueReceipt(tx, report.id);
+        }
         return report;
       });
       if (inserted) return { report: inserted, created: true };
@@ -213,16 +219,24 @@ export async function setComment(
   }
   if (!REFERENCE_PATTERN.test(input.reference)) return { status: "not_found" };
 
-  const [updated] = await db
-    .update(reports)
-    .set({
-      comment,
-      commentSource: input.source,
-      commentedAt: sql`now()`,
-      updatedAt: sql`now()`,
-    })
-    .where(and(eq(reports.reference, input.reference), isNull(reports.comment)))
-    .returning();
+  // The comment is new evidence: the evidence version moves and the
+  // reassessment is written with it, or neither is (docs/adr/0002). A repeat
+  // or a refused comment saves nothing, so it writes no job.
+  const updated = await db.transaction(async (tx) => {
+    const [report] = await tx
+      .update(reports)
+      .set({
+        comment,
+        commentSource: input.source,
+        commentedAt: sql`now()`,
+        evidenceVersion: sql`${reports.evidenceVersion} + 1`,
+        updatedAt: sql`now()`,
+      })
+      .where(and(eq(reports.reference, input.reference), isNull(reports.comment)))
+      .returning();
+    if (report) await enqueueReassessment(tx, { reportId: report.id });
+    return report;
+  });
   if (updated) return { status: "saved", report: updated, created: true };
 
   const existing = await getReportByReference(db, input.reference);

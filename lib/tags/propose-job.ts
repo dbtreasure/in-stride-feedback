@@ -1,6 +1,7 @@
 // Server only. The job that asks AI which tags fit a report.
 import { eq } from "drizzle-orm";
 import type { Tagger } from "@/lib/ai/tagger";
+import { readEvidenceVersion, storeIfEvidenceCurrent } from "@/lib/assessment/evidence";
 import { reports } from "@/lib/db/schema";
 import type { JobHandler } from "@/lib/jobs/runner";
 import { getTriageCard } from "@/lib/triage/store";
@@ -13,17 +14,23 @@ import { listTags, storeTagProposals } from "./store";
  *
  * The model is shown the report's current evidence, the same as its triage
  * card shows, and the seeded tag list. Its answer is stored as proposals
- * only, with the evidence version the job carried.
+ * only, with the evidence version the job read, and only if that version is
+ * still current: an answer about evidence a comment has since added to is
+ * discarded, and the reassessment written with the comment replaces it. The
+ * job's payload records the version read and whether the answer was discarded.
  */
 export function createProposeTagsHandler(getTagger: () => Promise<Tagger>): JobHandler {
   return async ({ db, job }) => {
     if (job.reportId === null) throw new Error("A propose-tags job needs a report.");
+    const reportId = job.reportId;
+    // Read before the evidence, so the evidence is never older than the version.
+    const evidenceVersion = await readEvidenceVersion(db, reportId);
     const [report] = await db
       .select({ reference: reports.reference, source: reports.source })
       .from(reports)
-      .where(eq(reports.id, job.reportId));
+      .where(eq(reports.id, reportId));
     const card = report ? await getTriageCard(db, report.reference) : null;
-    if (!report || !card) throw new Error("The report of this job no longer exists.");
+    if (evidenceVersion === null || !report || !card) throw new Error("The report of this job no longer exists.");
 
     const catalog = await listTags(db);
     const tagger = await getTagger();
@@ -37,11 +44,9 @@ export function createProposeTagsHandler(getTagger: () => Promise<Tagger>): JobH
       tags: catalog.map(({ id, label, description }) => ({ id, label, description })),
     });
 
-    await storeTagProposals(db, {
-      reportId: job.reportId,
-      jobId: job.id,
-      evidenceVersion: job.payload.evidenceVersion ?? null,
-      proposals: result.tags,
-    });
+    const stored = await storeIfEvidenceCurrent(db, { reportId, evidenceVersion }, (tx) =>
+      storeTagProposals(tx, { reportId, jobId: job.id, evidenceVersion, proposals: result.tags }),
+    );
+    return { payload: { evidenceVersion, discarded: !stored } };
   };
 }

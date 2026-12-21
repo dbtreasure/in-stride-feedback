@@ -5,7 +5,7 @@
 // the real model classifies or groups a report.
 // Removes only the reports and groups it made.
 import { randomUUID } from "node:crypto";
-import { eq, inArray, like } from "drizzle-orm";
+import { and, eq, inArray, like } from "drizzle-orm";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { fakeGrouper, fakeGrouperControl } from "@/lib/ai/fake-grouper";
@@ -23,7 +23,7 @@ import { demoAttorneys } from "@/lib/demo/data.mjs";
 import { WORD_REPORTS, seedWordReports } from "@/lib/demo/word-reports.mjs";
 import { appJobHandlers } from "@/lib/jobs/registry";
 import { addInternalUpvote } from "@/lib/triage/internal";
-import { PROPOSE_GROUP_JOB } from "@/lib/jobs/kinds";
+import { ASSESSMENT_JOB_KINDS, PROPOSE_GROUP_JOB } from "@/lib/jobs/kinds";
 import { enqueueJob, runDueJobs, type JobHandlers } from "@/lib/jobs/runner";
 import { saveRating, setComment } from "@/lib/reports/store";
 import { getTriageCard } from "@/lib/triage/store";
@@ -68,8 +68,7 @@ afterAll(async () => {
   await handle.close();
 });
 
-/** A report with a written comment, with its jobs due from `start`. */
-async function newReport(comment: string, attorneyId?: string): Promise<Report> {
+async function rated(attorneyId?: string): Promise<Report> {
   const { report } = await saveRating(handle.db, {
     submissionKey: randomUUID(),
     rating: "not_good",
@@ -78,8 +77,19 @@ async function newReport(comment: string, attorneyId?: string): Promise<Report> 
     attorneyId,
   });
   made.push(report.id);
+  return report;
+}
+
+/**
+ * A report with a written comment and one group job, due from `start`. The
+ * jobs written with the rating and again with the comment are replaced by
+ * that one, so each test here decides when AI is asked.
+ */
+async function newReport(comment: string, attorneyId?: string): Promise<Report> {
+  const report = await rated(attorneyId);
   await setComment(handle.db, { reference: report.reference, comment, source: "written" });
-  await handle.db.update(jobs).set({ runAt: start }).where(eq(jobs.reportId, report.id));
+  await handle.db.delete(jobs).where(eq(jobs.reportId, report.id));
+  await enqueueJob(handle.db, { kind: PROPOSE_GROUP_JOB, reportId: report.id, now: start });
   return report;
 }
 
@@ -93,9 +103,13 @@ async function reviewed(title: string): Promise<ReviewGroup | undefined> {
 
 describe("a report's group proposal (real Postgres, AI fake: not evidence of classification)", () => {
   it("is written as a job with the report, and proposes a new group that nothing has joined", async () => {
+    const bare = await rated();
+    const written = await handle.db.select().from(jobs).where(eq(jobs.reportId, bare.id));
+    expect(written.filter((job) => job.kind === PROPOSE_GROUP_JOB)).toMatchObject([
+      { state: "pending", attempts: 0 },
+    ]);
+
     const report = await newReport("Every heading has the Normal style.", attorneyAt(1));
-    const written = await handle.db.select().from(jobs).where(eq(jobs.reportId, report.id));
-    expect(written.filter((job) => job.kind === PROPOSE_GROUP_JOB)).toHaveLength(1);
 
     fakeGrouperControl.setScript([
       { group: `Lost headings${marker}`, reason: "The comment says headings lost their style." },
@@ -168,10 +182,12 @@ describe("the eleven raw Word reports through the real job path (real Postgres, 
       .select({ kind: jobs.kind, state: jobs.state })
       .from(jobs)
       .where(inArray(jobs.reportId, seeded.map((report) => report.id)));
-    // The seed's jobs are of kinds the app's own registry runs.
+    // The seed writes exactly the assessment jobs, of kinds the app's own
+    // registry runs, and no receipt.
     const kinds = Object.keys(appJobHandlers({}));
     expect(written).toHaveLength(22);
     expect(written.every((job) => job.state === "pending" && kinds.includes(job.kind))).toBe(true);
+    expect([...new Set(written.map((job) => job.kind))].sort()).toEqual([...ASSESSMENT_JOB_KINDS].sort());
     expect(written.filter((job) => job.kind === PROPOSE_GROUP_JOB)).toHaveLength(11);
 
     const review = await getGroupReview(handle.db);
@@ -504,18 +520,13 @@ describe("storing a group proposal (real Postgres, AI fake: not evidence of clas
     expect(shown[0]?.groups.flatMap((g) => g.reports.map((r) => r.reference))).not.toContain(second.reference);
   });
 
-  it("replaces an undecided proposal, records the job's evidence version, and drops the proposed group left empty", async () => {
+  it("replaces an undecided proposal, records the evidence version the job read, and drops the proposed group left empty", async () => {
     const report = await newReport("AI changes its mind about this one.", attorneyAt(3));
     fakeGrouperControl.setScript([{ group: `First thought${marker}` }, { group: `Second thought${marker}` }]);
     await useInbox(report);
     expect(await group(`First thought${marker}`)).toBeDefined();
 
-    await enqueueJob(handle.db, {
-      kind: PROPOSE_GROUP_JOB,
-      reportId: report.id,
-      payload: { evidenceVersion: 2 },
-      now: start,
-    });
+    await enqueueJob(handle.db, { kind: PROPOSE_GROUP_JOB, reportId: report.id, now: start });
     await useInbox(report);
 
     expect(await group(`First thought${marker}`)).toBeUndefined();
@@ -526,7 +537,16 @@ describe("storing a group proposal (real Postgres, AI fake: not evidence of clas
       .select({ evidenceVersion: groupProposals.evidenceVersion, status: groupProposals.status })
       .from(groupProposals)
       .where(eq(groupProposals.reportId, report.id));
+    // The rating made version 1 and the comment version 2.
     expect(stored).toEqual([{ evidenceVersion: 2, status: "proposed" }]);
+    const ran = await handle.db
+      .select({ payload: jobs.payload })
+      .from(jobs)
+      .where(eq(jobs.reportId, report.id));
+    expect(ran.map((job) => job.payload)).toEqual([
+      { evidenceVersion: 2, discarded: false },
+      { evidenceVersion: 2, discarded: false },
+    ]);
     expect(
       await handle.db.select().from(reportGroupings).where(eq(reportGroupings.reportId, report.id)),
     ).toEqual([]);
@@ -659,5 +679,100 @@ describe("feedback group routes (real Postgres, AI fake: not evidence of classif
       state: "pending",
       attempts: 0,
     });
+  });
+});
+
+describe("a late comment and group proposals (real Postgres, AI fake: not evidence of classification)", () => {
+  const until = async (ready: () => boolean) => {
+    for (let waited = 0; !ready(); waited += 1) {
+      if (waited > 400) throw new Error("Timed out waiting.");
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+
+  it("discards the answer AI gave before the comment arrived, and keeps the reassessment's", async () => {
+    const report = await rated(attorneyAt(6));
+    await handle.db.update(jobs).set({ runAt: start }).where(eq(jobs.reportId, report.id));
+    fakeGrouperControl.setScript([
+      { hold: true, group: `From the rating alone${marker}` },
+      { group: `From the comment${marker}` },
+    ]);
+    const running = useInbox(report);
+    await until(() => fakeGrouperControl.holding() === 1);
+
+    // The comment arrives while AI is still answering about the rating alone.
+    await setComment(handle.db, {
+      reference: report.reference,
+      comment: "The download never arrives.",
+      source: "written",
+    });
+    fakeGrouperControl.release();
+    await running;
+
+    // The stale answer left no proposal and no group behind.
+    expect(await group(`From the rating alone${marker}`)).toBeUndefined();
+    expect(
+      await handle.db
+        .select()
+        .from(feedbackGroups)
+        .where(eq(feedbackGroups.title, `From the rating alone${marker}`)),
+    ).toEqual([]);
+    expect((await getCardGrouping(handle.db, report.reference))?.proposal).toBeNull();
+
+    // The reassessment written with the comment runs on the current evidence.
+    await handle.db.update(jobs).set({ runAt: start }).where(eq(jobs.reportId, report.id));
+    await useInbox(report);
+    expect((await group(`From the comment${marker}`))?.rows).toMatchObject([
+      { reference: report.reference, state: "proposed", comment: "The download never arrives." },
+    ]);
+    const ran = await handle.db
+      .select({ payload: jobs.payload })
+      .from(jobs)
+      .where(and(eq(jobs.reportId, report.id), eq(jobs.kind, PROPOSE_GROUP_JOB)))
+      .orderBy(jobs.createdAt);
+    expect(ran.map((job) => job.payload)).toEqual([
+      { evidenceVersion: 1, discarded: true },
+      { evidenceVersion: 2, discarded: false },
+    ]);
+  });
+
+  it("leaves approved membership and a held-back report as they were when a late comment reassesses them", async () => {
+    const title = `Settled before the comment${marker}`;
+    const joined = await rated(attorneyAt(7));
+    const held = await rated(attorneyAt(8));
+    fakeGrouperControl.setScript([], { fallback: { group: title } });
+    for (const report of [joined, held]) {
+      await handle.db.update(jobs).set({ runAt: start }).where(eq(jobs.reportId, report.id));
+      await useInbox(report);
+    }
+    const proposed = (await group(title)) as ReviewGroup;
+    await approveGroup(handle.db, {
+      groupId: proposed.id,
+      excluded: [held.reference],
+      personaId: "triager",
+    });
+    const settled = (await group(title)) as ReviewGroup;
+    expect(settled.rows.map((row) => row.state)).toEqual(["member", "held"]);
+
+    // Both attorneys comment late; AI now thinks both belong somewhere else.
+    fakeGrouperControl.setScript([], { fallback: { group: `Somewhere else${marker}` } });
+    for (const report of [joined, held]) {
+      await setComment(handle.db, {
+        reference: report.reference,
+        comment: "A late comment.",
+        source: "written",
+      });
+      await handle.db.update(jobs).set({ runAt: start }).where(eq(jobs.reportId, report.id));
+      expect(await useInbox(report)).toEqual({ ran: 1 });
+    }
+
+    const after = (await group(title)) as ReviewGroup;
+    expect(after.rows.map((row) => [row.reference, row.state])).toEqual([
+      [joined.reference, "member"],
+      [held.reference, "held"],
+    ]);
+    expect(after.rows.map((row) => row.comment)).toEqual(["A late comment.", "A late comment."]);
+    expect(after.counts).toEqual(settled.counts);
+    expect(await group(`Somewhere else${marker}`)).toBeUndefined();
   });
 });

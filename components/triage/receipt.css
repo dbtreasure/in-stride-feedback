@@ -1,0 +1,33 @@
+/* The receipt section of a triage card: one quiet, compact line of state. */
+
+.receipt .receipt-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  margin: 0;
+}
+
+.receipt .receipt-state {
+  display: inline-block;
+  padding: 0.1rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.receipt[data-state="bounced"] .receipt-state,
+.receipt[data-state="failed"] .receipt-state {
+  border-style: dashed;
+}
+
+.receipt .hint {
+  margin: 0.35rem 0 0;
+  font-size: 12px;
+}
+
+.receipt .receipt-line .hint {
+  margin: 0;
+}

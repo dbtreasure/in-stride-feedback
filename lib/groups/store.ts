@@ -105,27 +105,29 @@ async function dropEmptyProposedGroups(tx: Tx, groupIds: (string | null)[]): Pro
  * proposal, and a proposal that was approved, held back or dismissed is never
  * touched. Returns whether the proposal was stored.
  *
+ * Whether the result is still about the report's current evidence is the
+ * caller's check: the job calls this inside `storeIfEvidenceCurrent`
+ * (lib/assessment/evidence.ts), passing that transaction.
+ *
  * A new group is written as a proposed group, so later reports can be proposed
  * for it; a proposed group left with no report is removed again.
  */
 export async function storeGroupProposal(
-  db: Db,
+  db: Db | Tx,
   input: {
     reportId: string;
     jobId: string;
-    /** The evidence version the run read, when the job carried one. */
+    /** The evidence version the run read. */
     evidenceVersion: number | null;
     result: GrouperResult;
   },
 ): Promise<{ stored: boolean }> {
   const { placement, duplicateOf } = input.result;
   return db.transaction(async (tx) => {
-    // Taking the report's row keeps two runs for one report from interleaving.
     const [report] = await tx
       .select({ id: reports.id })
       .from(reports)
-      .where(eq(reports.id, input.reportId))
-      .for("update");
+      .where(eq(reports.id, input.reportId));
     if (!report) return { stored: false };
 
     const [placed] = await tx

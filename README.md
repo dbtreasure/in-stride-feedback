@@ -25,7 +25,10 @@ Then edit `.env.local`:
 | `DATABASE_URL` | server | for reports | PostgreSQL connection string. See [Database](#database). |
 | `DEV_POSTGRES_PASSWORD` | local Docker only | for `npm run db:up` | Password for the local development database. Must match the one in `DATABASE_URL`. |
 | `DEMO_ACCESS_CODE` | server | on deployments | Shared access code, at least 16 characters. See [Access gate](#access-gate). |
-| `TEST_INBOX_EMAIL` | `npm run db:seed` only | no | Address given to the seeded attorney the attorney persona acts as. Use a test inbox you own. Unset uses a placeholder that cannot receive mail. |
+| `TEST_INBOX_EMAIL` | server, and `npm run db:seed` | for receipts | The one address the app may ever email. Every receipt goes here, whatever address an attorney has; it is also given to the seeded attorney the attorney persona acts as. Use a test inbox you own. Unset, no receipt is sent and the seeded attorney gets a placeholder that cannot receive mail. |
+| `INBOUND_EMAIL_ADDRESS` | server | for receipts | The address attorneys write to. A receipt's follow-up link starts an email to it. Unset, no receipt is sent. |
+| `RESEND_API_KEY` | server | for receipts | Key for the email provider (Resend). Use a personal development key. Unset, sending a receipt fails and is retried. |
+| `RESEND_WEBHOOK_SECRET` | server | for delivery status | Signing secret of the Resend webhook (`whsec_...`). Unset, the webhook route refuses every request. |
 | `NEXT_PUBLIC_POSTHOG_KEY` | browser | no | PostHog project token. Unset disables analytics and the library is never downloaded. |
 | `NEXT_PUBLIC_POSTHOG_HOST` | browser | no | PostHog ingestion host. Defaults to `https://us.i.posthog.com`. |
 | `NEXT_PUBLIC_POSTHOG_SESSION_REPLAY` | browser | no | Session replay is off unless this is exactly `true`. |
@@ -69,6 +72,8 @@ npm run test:db
 | `npm run db:down` | Stops the container. Data stays in the volume. |
 | `npm run db:migrate` | Applies any migrations in `drizzle/` that have not run yet. Safe to repeat. |
 | `npm run db:seed` | Writes the demo data: fictional firms with monthly recurring revenue, attorneys and the three demo personas (`lib/demo/data.mjs`), and the list report tags are chosen from (`lib/tags/catalog.mjs`). Safe to repeat; rows keep their ids. Reports cannot be attributed until this has run. |
+| `npm run db:seed:word-reports` | Inserts eleven fictional Word export reports raw, each with its pending assessment jobs (`lib/demo/word-reports.mjs`). Nothing is tagged or grouped by the script: the jobs run when the Inbox is next used, through the real providers or the fake, and a triager approves what was proposed at `/inbox/groups`. Run after `db:seed`. Safe to repeat. |
+| `npm run db:seed:rehearsal-groups` | **Rehearsal only.** Writes those eleven reports already sorted into two approved feedback groups (`lib/demo/rehearsal-groups.mjs`), with no AI run and no staff decision behind them. The groups are marked `rehearsal` and labelled as rehearsal data on screen. They prove nothing about grouping and no check uses them. |
 | `npm run db:generate` | After editing `lib/db/schema.ts`, writes a new SQL migration into `drizzle/`. Commit it. |
 | `npm run test:db` | Runs the persistence tests against the real database in `DATABASE_URL`, which must be migrated and seeded. They remove only the rows they create. |
 
@@ -143,7 +148,7 @@ Analytics is optional and off unless `NEXT_PUBLIC_POSTHOG_KEY` is set. When on (
 
 `PROVIDER_MODE` chooses the adapters for outside providers. Leave it unset for the real ones.
 
-`PROVIDER_MODE=fake` swaps in controllable stand-ins so the browser checks can run the actual app without a network. It is refused, with no fallback to either adapter, on any Vercel deployment and whenever `DATABASE_URL` is not a database on this machine. In fake mode only, `POST /api/test/providers` scripts what the next provider calls return (the classifier's outcomes; the tagging model's proposals, failures, and answers held until released); everywhere else that route answers 404.
+`PROVIDER_MODE=fake` swaps in controllable stand-ins so the browser checks can run the actual app without a network. It is refused, with no fallback to either adapter, on any Vercel deployment and whenever `DATABASE_URL` is not a database on this machine. In fake mode only, `POST /api/test/providers` scripts what the next provider calls return (the classifier's outcomes; the tagging model's proposals, failures, and answers held until released; whether the email provider accepts or fails) and reads back the emails the fake email provider accepted; everywhere else that route answers 404.
 
 ### Live checks
 
@@ -186,7 +191,7 @@ Observed on 2026-12-20, three runs, same result each time: the complete review w
   task (a unique constraint on `feedback_prompts.task_id`). Complete work,
   the start of a correction, or an explicit complaint can prompt; work that
   looks incomplete does not, and does not use up the task's prompt.
-- `lib/ai/` — the classifier and tagging-model interfaces, each with a real
+- `lib/ai/` — the classifier, tagging-model and grouping-model interfaces, each with a real
   adapter (OpenAI, structured output) and a controllable fake. See [Provider mode](#provider-mode).
 - `lib/jobs/` — background work as rows in a Postgres `jobs` table
   ([ADR 0002](docs/adr/0002-postgres-jobs-table-for-background-work.md)). A
@@ -207,6 +212,51 @@ Observed on 2026-12-20, three runs, same result each time: the complete review w
   doing. A later AI run never changes what a staff member decided. **The real
   tagging adapter (`lib/ai/openai-tagger.ts`) has not been run against
   OpenAI; only the fake has been exercised.**
+- `lib/groups/` — feedback groups. Each new report also gets a job that
+  shows AI the report and every existing group, and asks for an existing
+  group, a new one, or standing alone, with a reason and any likely
+  duplicate. Its answer is stored apart from what staff decide
+  (`group_proposals`, and `report_groupings` for decisions): nothing is in a
+  group, and no report stands alone, until a triager or product owner says
+  so. The group review at `/inbox/groups` lists every original report under
+  its proposed group; the link opens the report over the review, and the
+  separate checkbox holds a report back when the group is approved. A held
+  report stays listed as held for review, and a later AI run leaves it and
+  every approved membership alone. Counts (`getGroupCounts`,
+  `listApprovedGroups`, `listStandAloneReports`) read staff decisions only:
+  reports, distinct firms and those firms' summed monthly recurring revenue.
+  A firm with several reports counts once, a report with no firm counts for
+  none, and internal upvotes are no part of them. **The real grouping
+  adapter (`lib/ai/openai-grouper.ts`) has not been run against OpenAI; only
+  the fake, which answers as scripted, has been exercised, so nothing yet
+  shows how the model partitions the eleven Word reports.** Two runners
+  asking the model at once do not see each other's new groups.
+- `lib/assessment/` — the evidence version rule. A report's evidence version
+  increases when a comment arrives, and the comment writes a reassessment job
+  in the same transaction. A job reads the version before the evidence and
+  its result is stored only if the version is still current
+  (`storeIfEvidenceCurrent`); a result computed from older evidence is
+  discarded. A reassessment replaces only proposals nobody has decided. It is
+  still one report.
+- `lib/receipts/` and `lib/email/` — receipts. Creating a report queues its
+  one receipt (a `receipts` row, unique per report, and a `send_receipt` job)
+  in the same transaction; a comment, a reassessment or a retry never queues
+  another. The receipt is thanks, the reference and a `mailto:` link that
+  starts an email citing it (`lib/receipts/content.ts`); it never repeats the
+  feedback or anything internal. Its only recipient is `TEST_INBOX_EMAIL`.
+  The triage card shows its state: queued, accepted by provider, delivered to
+  mail server, bounced, failed, or not sent (a setting it needs is missing).
+  Delivered and bounced are written only by the provider's signed webhook,
+  `POST /api/webhooks/email`, the one route outside the access gate
+  ([ADR 0003](docs/adr/0003-production-relies-on-the-app-access-gate.md)): it
+  checks the signature, answers with no body, and ignores event types it has
+  no handler for (`lib/email/webhook-events.ts` lists them). "Delivered"
+  means the recipient's mail server took the message; nothing in the app says
+  it reached an inbox. **The real email adapter (`lib/email/resend-sender.ts`)
+  and the webhook signature check (`lib/email/resend-webhook.ts`) have not
+  been run against Resend: no account exists yet, no email has been sent, and
+  what they assume about Resend's API is listed at the top of each file. Only
+  the fake provider and a stubbed `fetch` have been exercised.**
 - `app/api/chat/route.ts` — the Node.js route. Wires the environment and the
   agent into the handler.
 - `lib/chat/handler.ts` — validates the request, checks configuration, runs the

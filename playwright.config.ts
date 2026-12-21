@@ -2,7 +2,10 @@ import { defineConfig, devices } from "@playwright/test";
 import {
   E2E_ACCESS_CODE,
   E2E_BASE_URL,
+  E2E_INBOUND_ADDRESS,
   E2E_PORT,
+  E2E_TEST_INBOX,
+  E2E_WEBHOOK_SECRET,
   e2eDatabaseUrl,
   maintenanceDatabaseUrl,
 } from "./e2e/support/env.mjs";
@@ -41,8 +44,13 @@ export default defineConfig({
       // Controllable stand-ins for outside providers; refused on deployments.
       PROVIDER_MODE: "fake",
       NEXT_PUBLIC_POSTHOG_KEY: "",
-      // The seeded attorney gets the placeholder address, never a real inbox.
-      TEST_INBOX_EMAIL: "",
+      // Reserved addresses that cannot receive mail, never a real inbox. The
+      // email provider is the fake: nothing is sent to either.
+      TEST_INBOX_EMAIL: E2E_TEST_INBOX,
+      INBOUND_EMAIL_ADDRESS: E2E_INBOUND_ADDRESS,
+      RESEND_API_KEY: "",
+      // A fixed test value, not a secret: the checks sign their own webhooks.
+      RESEND_WEBHOOK_SECRET: E2E_WEBHOOK_SECRET,
     },
   },
 });
