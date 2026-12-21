@@ -19,7 +19,7 @@ import {
   type ReportRating,
   type ReportSource,
 } from "@/lib/db/schema";
-import { PROPOSE_TAGS_JOB } from "@/lib/jobs/kinds";
+import { PROPOSE_GROUP_JOB, PROPOSE_TAGS_JOB } from "@/lib/jobs/kinds";
 import { enqueueJob } from "@/lib/jobs/runner";
 import { queueReceipt } from "@/lib/receipts/store";
 
@@ -168,6 +168,7 @@ export async function saveRating(
           .returning();
         if (report) {
           await enqueueJob(tx, { kind: PROPOSE_TAGS_JOB, reportId: report.id });
+          await enqueueJob(tx, { kind: PROPOSE_GROUP_JOB, reportId: report.id });
           // The report's one receipt. Nothing else ever queues one.
           await queueReceipt(tx, report.id);
         }

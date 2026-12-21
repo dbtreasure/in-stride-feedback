@@ -113,17 +113,22 @@ test("a late comment is reassessed on the same report and the approved tag stays
     { kind: "propose_tags", state: "done", payload: { evidenceVersion: 1, discarded: false } },
     { kind: "propose_tags", state: "done", payload: { evidenceVersion: 2, discarded: false } },
   ]);
-  // The only other work is the report's one receipt, queued when it was created.
+  // The only other work is the group proposal, assessed again like the tags,
+  // and the report's one receipt, queued when it was created.
   expect(
     await queryDatabase(
       `select j.kind, count(distinct j.id)::int as jobs, count(distinct r.id)::int as receipts
          from jobs j join receipts r on r.report_id = j.report_id
         where j.report_id = (select id from reports where reference = $1)
           and j.kind <> 'propose_tags'
-        group by j.kind`,
+        group by j.kind
+        order by j.kind`,
       [reference],
     ),
-  ).toEqual([{ kind: "send_receipt", jobs: 1, receipts: 1 }]);
+  ).toEqual([
+    { kind: "propose_group", jobs: 2, receipts: 1 },
+    { kind: "send_receipt", jobs: 1, receipts: 1 },
+  ]);
 
   await staffContext.close();
 });
