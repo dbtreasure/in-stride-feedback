@@ -21,6 +21,7 @@
 import { and, eq } from "drizzle-orm";
 import type { Db } from "@/lib/db/client";
 import { reports, tagProposals, type Job } from "@/lib/db/schema";
+import { withdrawGroupProposal } from "@/lib/groups/store";
 import { ASSESSMENT_JOB_KINDS } from "@/lib/jobs/kinds";
 import { enqueueJob, type Tx } from "@/lib/jobs/runner";
 import { getTriageCard } from "@/lib/triage/store";
@@ -104,6 +105,7 @@ export async function enqueueReassessment(
   await tx.delete(tagProposals).where(
     and(eq(tagProposals.reportId, input.reportId), eq(tagProposals.status, "proposed")),
   );
+  await withdrawGroupProposal(tx, input.reportId);
   const written: Job[] = [];
   for (const kind of ASSESSMENT_JOB_KINDS) {
     written.push(await enqueueJob(tx, { kind, reportId: input.reportId, now: input.now }));

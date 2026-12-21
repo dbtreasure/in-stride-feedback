@@ -548,6 +548,7 @@ export function Board({
                 className="kb-plain"
                 disabled={busy}
                 onClick={async () => {
+                  // Undo restores only the previous lane. It leaves other staff decisions intact.
                   if (await send("/api/kanban/placements", { item: held.key, lane: held.from })) {
                     setHeld(null);
                     router.refresh();

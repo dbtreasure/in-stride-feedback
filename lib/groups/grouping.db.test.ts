@@ -922,11 +922,44 @@ describe("a late comment and group proposals (real Postgres, AI fake: not eviden
     ]);
   });
 
+  it("withdraws a rating-only proposal through a failed reassessment and reuses its title on retry", async () => {
+    const report = await rated(attorneyAt(6));
+    const title = `Same title after retry${marker}`;
+    fakeGrouperControl.setScript([
+      { group: title, reason: "Rating only" },
+      { fail: true },
+      { group: title, reason: "Based on the comment" },
+    ]);
+    const run = async () => {
+      await handle.db.update(jobs).set({ runAt: start }).where(eq(jobs.reportId, report.id));
+      expect(await useInbox(report)).toEqual({ ran: 1 });
+    };
+    await run();
+    expect((await group(title))?.rows[0]?.reason).toBe("Rating only");
+
+    await setComment(handle.db, {
+      reference: report.reference, comment: "My headings disappeared.", source: "written",
+    });
+    expect((await getCardGrouping(handle.db, report.reference))?.proposal).toBeNull();
+    await run();
+    expect(await group(title)).toBeUndefined();
+    expect(await getCardGrouping(handle.db, report.reference)).toMatchObject({
+      proposal: null, job: { state: "retrying" },
+    });
+    await run();
+    expect((await group(title))?.rows).toMatchObject([
+      { reference: report.reference, reason: "Based on the comment" },
+    ]);
+  });
+
   it("leaves approved membership and a held-back report as they were when a late comment reassesses them", async () => {
     const title = `Settled before the comment${marker}`;
     const joined = await rated(attorneyAt(7));
     const held = await rated(attorneyAt(8));
-    fakeGrouperControl.setScript([], { fallback: { group: title } });
+    fakeGrouperControl.setScript([
+      { group: title },
+      { group: title, duplicateOf: joined.reference, reason: "The ratings match." },
+    ]);
     for (const report of [joined, held]) {
       await handle.db.update(jobs).set({ runAt: start }).where(eq(jobs.reportId, report.id));
       await useInbox(report);
@@ -939,6 +972,7 @@ describe("a late comment and group proposals (real Postgres, AI fake: not eviden
     });
     const settled = (await group(title)) as ReviewGroup;
     expect(settled.rows.map((row) => row.state)).toEqual(["member", "held"]);
+    expect(settled.rows[1]?.duplicateOf?.reference).toBe(joined.reference);
 
     // Both attorneys comment late; AI now thinks both belong somewhere else.
     fakeGrouperControl.setScript([], { fallback: { group: `Somewhere else${marker}` } });
@@ -960,5 +994,11 @@ describe("a late comment and group proposals (real Postgres, AI fake: not eviden
     expect(after.rows.map((row) => row.comment)).toEqual(["A late comment.", "A late comment."]);
     expect(after.counts).toEqual(settled.counts);
     expect(await group(`Somewhere else${marker}`)).toBeUndefined();
+    expect(after.rows[1]?.duplicateOf).toBeNull();
+    expect(after.rows[1]?.reason).not.toContain("The ratings match.");
+    await applyStaffAction(handle.db, findPersona("triager")!, {
+      type: "assign", assignments: [{ reference: held.reference, groupId: proposed.id }],
+    });
+    expect((await group(title))?.rows.map((row) => row.state)).toEqual(["member", "member"]);
   });
 });

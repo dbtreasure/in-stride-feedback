@@ -100,6 +100,16 @@ describe("client instrumentation and the demo bookmark", () => {
     }
   });
 
+  it("keeps analytics and replay offline in fake provider mode even with a project key", async () => {
+    vi.stubEnv("PROVIDER_MODE", "fake");
+    const { default: config } = await import("@/next.config");
+    for (const [name, value] of Object.entries(config.env ?? {})) vi.stubEnv(name, value);
+    await loadInstrumentation("phc_test_double", `#demoCode=${ENCODED}`);
+    await vi.dynamicImportSettled();
+    expect(page.location.href).toBe("https://demo.example/?from=bookmark");
+    expect(seen).toEqual([]);
+  });
+
   it("takes the code out of the address when analytics is not configured", async () => {
     await loadInstrumentation("", `#demoCode=${ENCODED}`);
     expect(page.location.href).toBe("https://demo.example/?from=bookmark");

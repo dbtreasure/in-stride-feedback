@@ -83,6 +83,16 @@ test.afterEach(async ({ page }) => {
   await scriptGrouper(page, { release: true });
 });
 
+test("a group bookmark checks access and staff role before redirecting", async ({ page }) => {
+  const bookmark = `/inbox/groups?report=${HELD}`;
+  const locked = await page.request.get(bookmark, { maxRedirects: 0 });
+  expect(locked.headers().location).toBe("/");
+  await enterEsquire(page);
+  await page.goto(bookmark);
+  await expect(page.getByText("In Stride is for triage and product staff.")).toBeVisible();
+  await expect(page).toHaveURL(bookmark);
+});
+
 test("a triager holds one report back, approves each group, and every original still opens", async ({
   page,
   seedRawWordReports,
@@ -164,6 +174,7 @@ test("a triager holds one report back, approves each group, and every original s
     await expect(candidate.getByRole("checkbox")).toBeChecked({ checked: report.reference !== HELD });
   }
   await expect(row(page, HELD)).toContainText("Hale Law");
+  await expect(row(page, HELD)).not.toContainText("Held for review");
   await expect(dialog.getByRole("button", { name: "Approve group (8)" })).toBeEnabled();
   await capture(page, "one-held-back");
   expect(await unread(references)).toEqual(references);
@@ -218,6 +229,7 @@ test("a triager holds one report back, approves each group, and every original s
   // The omitted original is a proposed match now. Previewing that match changes nothing.
   await page.getByRole("button", { name: /May match existing work/ }).click();
   await expect(row(page, HELD)).toContainText(HEADINGS);
+  await expect(row(page, HELD).getByRole("button", { name: /Held for review/ })).toBeVisible();
   await expect(row(page, HELD).getByRole("checkbox")).not.toBeChecked();
   await row(page, HELD).locator(".expand").click();
   await capture(page, "existing-work");
