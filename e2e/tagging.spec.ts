@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { actAs, addTag, enterEsquire, queryDatabase, scriptTagger } from "./support/app";
+import { actAs, addTag, currentConversationId, enterEsquire, queryDatabase, scriptTagger } from "./support/app";
 
 // Tag proposals and the background job behind them, run against the actual
 // app with the fake tagging model (lib/ai/fake-tagger.ts). Nothing here is
@@ -211,8 +211,9 @@ test("staff retry grouping and a safe receipt from the report, with no retry for
     });
     expect(response.ok()).toBe(true);
   };
-  await providers(true);
+  const conversationId = await currentConversationId(page);
   try {
+    await providers(true);
     const reference = await sendFormReport(page, "Fine");
     await openCardAsTriager(page, reference);
     await expect(page.getByTestId("receipt-detail")).toContainText("Attempt 1");
@@ -252,6 +253,9 @@ test("staff retry grouping and a safe receipt from the report, with no retry for
     await expect(receipt).toHaveCount(0);
     await expect(page.getByTestId("receipt-state")).toHaveText("Accepted by provider", { timeout: 15_000 });
   } finally {
-    await providers(false);
+    await Promise.all([
+      providers(false),
+      queryDatabase("delete from reports where conversation_id = $1", [conversationId]),
+    ]);
   }
 });

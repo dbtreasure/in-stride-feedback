@@ -118,6 +118,25 @@ async function dropEmptyProposedGroups(tx: Tx, groupIds: (string | null)[]): Pro
   );
 }
 
+/** Withdraw rating-only grouping evidence while the caller holds the report lock. */
+export async function withdrawGroupProposal(tx: Tx, reportId: string): Promise<void> {
+  const removed = await tx.delete(groupProposals)
+    .where(and(eq(groupProposals.reportId, reportId), eq(groupProposals.status, "proposed")))
+    .returning({ groupId: groupProposals.groupId });
+  // Keep the staff decision, including the destination of a hold, but detach
+  // the stale evidence so staff can review the new comment and include it.
+  await tx.update(groupProposals)
+    .set({
+      reason: "The report changed after the original suggestion.",
+      duplicateOfReportId: null,
+      duplicateReason: null,
+      jobId: null,
+      evidenceVersion: null,
+    })
+    .where(eq(groupProposals.reportId, reportId));
+  await dropEmptyProposedGroups(tx, removed.map(({ groupId }) => groupId));
+}
+
 /**
  * Stores what one AI run proposed for a report, as a proposal only. This is
  * the one place a group proposal is written.

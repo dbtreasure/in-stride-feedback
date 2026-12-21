@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "@/components/in-stride/Icon";
+import { ROW_STATE_LABEL } from "@/lib/groups/view";
 import { firmLabel } from "@/lib/triage/card-view";
 import type { StaffReport } from "@/lib/staff/types";
 import { Badge, type Actions } from "./GroupDetail";
 import { count, received, type Review, type Candidate } from "./model";
 
 function Proposal({
-  candidate: { report, reason, duplicateOf, destination },
+  candidate: { report, reason, duplicateOf, destination, held },
   manual,
   included,
   toggle,
@@ -35,6 +36,7 @@ function Proposal({
         <span>
           <b>{report.title}</b>
           <small>
+            {held && `${ROW_STATE_LABEL.held} · `}
             {firmLabel(report.firmName)}
             {destination &&
               ` → ${destination.title} · ${destination.linear?.identifier ?? "No Linear issue"}`}

@@ -165,7 +165,7 @@ The persona lives in an HTTP-only cookie signed with an HMAC keyed by the access
 
 ## Analytics
 
-Analytics is optional and off unless `NEXT_PUBLIC_POSTHOG_KEY` is set. When on (`instrumentation-client.ts`, `lib/analytics/events.ts`):
+Analytics is optional and off unless `NEXT_PUBLIC_POSTHOG_KEY` is set. Building with `PROVIDER_MODE=fake` disables the PostHog SDK even with a key. When on (`instrumentation-client.ts`, `lib/analytics/events.ts`):
 
 - Only explicit events are sent: `$pageview`, `demo_access_granted`, `chat_message_sent`, `chat_reply_completed`, `chat_reply_failed`. Their properties are turn numbers, durations, booleans and short error codes.
 - Chat text, typed input and assistant replies are never sent. Autocapture, heatmaps, dead-click and exception capture, surveys and network-payload recording are disabled, and a runtime guard drops any property that is not a number, boolean or short code.
@@ -333,8 +333,9 @@ Neither command needs live provider credentials.
   records the first send attempt and reuses one idempotency key. It stops
   retrying one minute before Resend’s 24-hour deduplication window expires.
   Older jobs without a recorded start use their creation time. If a delivery
-  or bounce event arrives while the app is still saving the provider ID, the
-  webhook returns `500` so Resend can retry the event.
+  or bounce event arrives before the app saves the provider ID, the webhook
+  returns `500` so Resend can retry the event. This includes time spent waiting
+  to retry an unconfirmed send within the safe retry window.
 - `lib/inbound/` — inbound email. The same signed webhook takes
   `email.received`. The event only names an email, so the message is fetched
   through the email reader (`lib/email/reader.ts`: real adapter

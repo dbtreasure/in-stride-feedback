@@ -1,12 +1,13 @@
 // Server only. A report's receipt (see GLOSSARY.md): the one row that says
 // how far its thank-you email has got. Staff only; never read for an attorney.
-import { and, desc, eq, gt, inArray, notExists, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, notExists, or, sql } from "drizzle-orm";
 import type { Db } from "@/lib/db/client";
 import { jobs, receipts, reports, type Receipt, type ReceiptNotSentReason } from "@/lib/db/schema";
 import { SEND_RECEIPT_JOB } from "@/lib/jobs/kinds";
 import { enqueueJob, STALE_ATTEMPT_MS, type Tx } from "@/lib/jobs/runner";
 import { MAX_ATTEMPTS } from "@/lib/jobs/schedule";
 import { REFERENCE_PATTERN } from "@/lib/reports/reference";
+import { canRetryReceipt } from "./retry";
 import type { CardReceipt } from "./view";
 
 /**
@@ -73,21 +74,26 @@ export async function markReceiptNotSent(
 export async function receiptAcceptancePending(db: Db, providerEmailId: string, now: Date) {
   const known = db.select({ id: receipts.id }).from(receipts)
     .where(eq(receipts.providerEmailId, providerEmailId));
-  const [sending] = await db
-    .select({ id: jobs.id })
+  const outstanding = await db
+    .select({ payload: jobs.payload, createdAt: jobs.createdAt })
     .from(jobs)
     .innerJoin(receipts, eq(receipts.reportId, jobs.reportId))
     .where(and(
       eq(jobs.kind, SEND_RECEIPT_JOB),
-      eq(jobs.state, "running"),
-      // Explicit null means we haven't reached the sender. Legacy jobs lack the field.
-      sql`${jobs.payload}->'firstSendAt' is distinct from 'null'::jsonb`,
-      gt(jobs.claimedAt, new Date(now.getTime() - STALE_ATTEMPT_MS)),
+      or(
+        // Preserve the in-flight check for legacy jobs without a send timestamp.
+        and(eq(jobs.state, "running"), gt(jobs.claimedAt, new Date(now.getTime() - STALE_ATTEMPT_MS))),
+        // A timeout can leave an accepted email without its ID during backoff
+        // or while waiting for a manual retry. Idle jobs have no send timestamp.
+        and(
+          inArray(jobs.state, ["running", "retrying", "pending", "failed"]),
+          sql`${jobs.payload}->>'firstSendAt' is not null`,
+        ),
+      ),
       eq(receipts.state, "queued"),
       notExists(known),
-    ))
-    .limit(1);
-  return sending !== undefined;
+    ));
+  return outstanding.some((job) => job.payload.firstSendAt !== null && canRetryReceipt(job, now));
 }
 
 /**

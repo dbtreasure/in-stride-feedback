@@ -15,7 +15,7 @@ const host =
   process.env.NEXT_PUBLIC_POSTHOG_HOST?.trim() || "https://us.i.posthog.com";
 const replay = process.env.NEXT_PUBLIC_POSTHOG_SESSION_REPLAY === "true";
 
-if (key) {
+if (key && process.env.NEXT_PUBLIC_DISABLE_ANALYTICS !== "true") {
   import("posthog-js")
     .then(({ default: posthog }) => {
       posthog.init(key, {

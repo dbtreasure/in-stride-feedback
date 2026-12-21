@@ -4,7 +4,7 @@
 // their receipts and jobs go with them.
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { findPersona, type Persona } from "@/lib/access/persona";
 import type { Classifier } from "@/lib/ai/classifier";
 import { fakeTagger, fakeTaggerControl } from "@/lib/ai/fake-tagger";
@@ -58,15 +58,17 @@ beforeEach(() => {
   fakeTaggerControl.reset();
 });
 
-afterAll(async () => {
+afterEach(async () => {
   fakeEmailControl.reset();
   fakeTaggerControl.reset();
   if (madeConversations.length > 0) {
     await handle.db.delete(reports).where(inArray(reports.conversationId, madeConversations));
     await handle.db.delete(conversations).where(inArray(conversations.id, madeConversations));
+    madeConversations.length = 0;
   }
-  await handle.close();
 });
+
+afterAll(() => handle.close());
 
 function newConversation(): string {
   const id = randomUUID();
@@ -632,6 +634,35 @@ describe("the email provider's webhook (real Postgres)", () => {
     expect((await cardReceipt(report)).state).toBe(outcome);
   });
 
+  it.each(["delivered", "bounced"])("redelivers %s after a timeout, backoff and idempotent retry", async (outcome) => {
+    const now = new Date();
+    const known = await newReport(now);
+    await useInbox(known, now);
+    const report = await newReport(now);
+    const timedOut = createSendReceiptHandler({
+      getConfig: () => CONFIGURED,
+      getSender: async () => ({
+        async send(message) {
+          await fakeEmailSender.send(message);
+          throw new Error("The acceptance response timed out.");
+        },
+      }),
+    });
+    await runDueJobs(handle.db, { [SEND_RECEIPT_JOB]: timedOut }, { now, reportId: report.id });
+    expect(await cardReceipt(report)).toMatchObject({ state: "queued", failedAttempts: 1 });
+    const event = providerEvent(`email.${outcome}`, sentFor(report)[0]!.providerEmailId);
+    const other = providerEvent("email.delivered", await providerEmailId(known));
+    expect(await deliver(webhookRequest(other))).toBe(204);
+    expect((await cardReceipt(known)).state).toBe("delivered");
+    expect(await deliver(webhookRequest(event))).toBe(500);
+
+    await useInbox(report, new Date(now.getTime() + 60_000));
+    expect(sentFor(report)).toHaveLength(1);
+    expect((await cardReceipt(report)).state).toBe("accepted");
+    expect(await deliver(webhookRequest(event))).toBe(204);
+    expect((await cardReceipt(report)).state).toBe(outcome);
+  });
+
   it("refreshes an open report for delivery and bounce but not repeated events", async () => {
     const report = await newReport();
     await useInbox(report, start);
@@ -748,10 +779,12 @@ describe("the email provider's webhook (real Postgres)", () => {
   });
 
   it("never marks a receipt delivered that the provider has not accepted", async () => {
-    const report = await newReport();
-    // Queued, and the provider keeps failing: there is no email to report on.
+    const yesterday = new Date(Date.now() - 24 * 3_600_000);
+    const report = await newReport(yesterday);
+    // Neither an idle job nor an expired attempt warrants redelivery.
+    expect(await deliver(webhookRequest(providerEvent("email.delivered", report.id)))).toBe(204);
     fakeEmailControl.setScript([], { fail: true });
-    await useInbox(report, start);
+    await useInbox(report, yesterday);
 
     expect(await deliver(webhookRequest(providerEvent("email.delivered", `receipt/${report.id}`)))).toBe(204);
     expect(await deliver(webhookRequest(providerEvent("email.delivered", report.id)))).toBe(204);
