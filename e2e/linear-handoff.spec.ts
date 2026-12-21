@@ -138,27 +138,31 @@ test("the product owner hands staged work items to Linear: select, edit, confirm
   await actAs(page, "Triager");
   await page.goto("/kanban");
   await expect(page.getByTestId("kanban")).toBeVisible();
-  await expect(page.getByTestId("review-changes")).toHaveCount(0);
+  await expect(page.getByTestId("review-button")).toHaveCount(0);
 
   // The product owner has nothing to review until something is staged.
   await actAs(page, "Product owner");
   await expect(page).toHaveURL(/\/kanban$/);
-  await expect(page.getByTestId("review-changes")).toBeDisabled();
+  await expect(page.getByTestId("review-button")).toBeDisabled();
   // The first drag waits for the board to be interactive.
   await expect(async () => {
     await item(page, headings).dragTo(lane(page, "Not now"));
     await expect(lane(page, "Not now").locator(`[data-key="${headings}"]`)).toBeVisible({ timeout: 2000 });
   }).toPass();
-  await expect(page.getByTestId("review-changes")).toBeDisabled();
+  await expect(page.getByTestId("review-button")).toBeDisabled();
   await item(page, blocked).dragTo(lane(page, "Backlog"));
   await expect(lane(page, "Backlog").locator(`[data-key="${blocked}"]`)).toHaveAttribute("data-draft", "true");
   await item(page, missed).dragTo(lane(page, "To do"));
   await expect(lane(page, "To do").locator(`[data-key="${missed}"]`)).toHaveAttribute("data-draft", "true");
 
   // Review changes opens the selection: one line per staged work item, saying what it is.
-  await expect(page.getByTestId("review-changes")).toHaveText("Review changes (2)");
-  await page.getByTestId("review-changes").click();
-  await expect(selection(page).getByRole("heading", { name: "Review changes" })).toBeVisible();
+  await expect(page.getByTestId("review-button")).toHaveText("Review changes (2)");
+  await page.getByTestId("review-button").click();
+  // Review changes says which action stays in In Stride and which goes on to Linear.
+  await expect(page.getByTestId("review-actions").getByRole("button", { name: "Save 2 changes internally" })).toBeVisible();
+  await expect(page.getByTestId("handoff-start")).toHaveText("Create Linear issues (2) →");
+  await page.getByTestId("handoff-start").click();
+  await expect(selection(page).getByRole("heading", { name: "Create Linear issues" })).toBeVisible();
   await expect(selection(page)).toContainText("Nothing is sent to Linear until you confirm.");
   await expect(selection(page).locator(`[data-key="${blocked}"]`)).toContainText(
     "New Linear issue · Backlog · Feedback group · 2 reports",
@@ -275,11 +279,12 @@ test("the product owner hands staged work items to Linear: select, edit, confirm
   await page.setViewportSize({ width: 1280, height: 800 });
   await drafts(page).getByRole("button", { name: "Done" }).click();
   await expect(drafts(page)).toHaveCount(0);
+  await expect(page.getByTestId("review-changes")).toBeHidden();
   await expect(selection(page)).toBeHidden();
 
   // On the board each linked card carries its identifier as a link, in the lane Linear reports.
   await expect(page.getByTestId("board-summary")).toHaveText("0 awaiting a decision · 1 saved internally · 2 linked");
-  await expect(page.getByTestId("review-changes")).toBeDisabled();
+  await expect(page.getByTestId("review-button")).toBeDisabled();
   const missedCard = lane(page, "To do").locator(".kb-issue-wrap", { has: item(page, missed) });
   const blockedCard = lane(page, "Backlog").locator(".kb-issue-wrap", { has: item(page, blocked) });
   await expect(missedCard.getByTestId("linear-mark")).toHaveAttribute("href", missedIssue?.url as string);
@@ -317,7 +322,8 @@ test("the product owner hands staged work items to Linear: select, edit, confirm
   // A timeout that actually succeeded: no link is claimed, and the retry finds the issue instead of creating one.
   expect((await page.request.post("/api/kanban/placements", { data: { item: headings, lane: "to_do" } })).status()).toBe(200);
   await page.reload();
-  await page.getByTestId("review-changes").click();
+  await page.getByTestId("review-button").click();
+  await page.getByTestId("handoff-start").click();
   await selection(page).getByRole("button", { name: "Create 1 Linear issue →" }).click();
   await drafts(page).getByLabel("Issue title").fill("Preserve Word headings");
   await drafts(page).getByLabel("Priority").selectOption({ label: "Low" });
@@ -411,7 +417,7 @@ test("the product owner hands staged work items to Linear: select, edit, confirm
   // A triager sees the links and the delivery lanes, and still has no way to create anything.
   await actAs(page, "Triager");
   await page.goto("/kanban");
-  await expect(page.getByTestId("review-changes")).toHaveCount(0);
+  await expect(page.getByTestId("review-button")).toHaveCount(0);
   await expect(lane(page, "To do").locator(`[data-key="${headings}"]`).getByTestId("linear-mark")).toHaveAttribute(
     "href",
     headingsIssue?.url as string,
@@ -448,8 +454,11 @@ test("a work item the board's filter hides is named and marked before any draft,
   await page.goto(`/kanban?group=${group?.id}`);
   await expect(page.getByTestId("work-item")).toHaveCount(1);
   await expect(item(page, missed)).toHaveCount(0);
-  await expect(page.getByTestId("review-changes")).toHaveText("Review changes (2)");
-  await page.getByTestId("review-changes").click();
+  await expect(page.getByTestId("review-button")).toHaveText("Review changes (2)");
+  await page.getByTestId("review-button").click();
+  // Review changes itself already marks the hidden item, before the handoff is opened.
+  await expect(page.getByTestId("review-scope")).toHaveText("2 items change · 1 is outside the current filter");
+  await page.getByTestId("handoff-start").click();
 
   // Every item is named; the hidden one is marked and counted, and keeps its urgent cue without its reason.
   await expect(selection(page).locator(`[data-key="${blocked}"]`)).toContainText(BLOCKED);
@@ -487,4 +496,65 @@ test("a work item the board's filter hides is named and marked before any draft,
   const refused = await page.request.post("/api/kanban/handoff/drafts", { data: { items: [blocked, "report:ESQ-00000000"] } });
   expect(((await refused.json()) as { refused: unknown[] }).refused).toEqual([{ key: "report:ESQ-00000000", reason: "not_found" }]);
   expect(await draftRows()).toHaveLength(1);
+});
+
+test("on a phone, three drafts with long titles each show a whole, tappable tab", async ({ page }) => {
+  test.setTimeout(120_000);
+  await resetBoard();
+  await enterEsquire(page);
+  await scriptLinear(page, { reset: true });
+  const titles = [
+    "Word export never produces a file when the matter has more than forty exhibits attached",
+    "Citation links disappear from the exported document after the second round of review",
+    "Two files were skipped without any warning until the results were checked by hand",
+  ];
+
+  await actAs(page, "Triager");
+  const sources = [words[9] as string, words[10] as string, MISSED.reference];
+  for (const [index, reference] of sources.entries()) {
+    const made = await page.request.post(`/api/inbox/reports/${reference}/grouping`, {
+      data: { newGroupTitle: titles[index] },
+    });
+    expect(made.status()).toBe(200);
+  }
+  const groups = await queryDatabase<{ id: string; title: string }>("select id, title from feedback_groups");
+  const keys = titles.map((title) => `group:${groups.find((group) => group.title === title)?.id}`);
+
+  await actAs(page, "Product owner");
+  for (const key of keys) {
+    expect((await page.request.post("/api/kanban/placements", { data: { item: key, lane: "backlog" } })).status()).toBe(200);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/kanban");
+  await page.getByTestId("review-button").click();
+  await page.getByTestId("handoff-start").click();
+  await selection(page).getByRole("button", { name: "Create 3 Linear issues →" }).click();
+
+  const tabs = drafts(page).getByTestId("handoff-tab");
+  await expect(tabs).toHaveCount(3);
+  for (const [index, title] of titles.entries()) {
+    const tab = tabs.filter({ hasText: title });
+    // The whole title, not cut short and not clipped, in a target big enough to tap.
+    await expect(tab).toHaveText(`${index + 1} · ${title}`);
+    const fit = await tab.evaluate((element) => {
+      const dialog = element.closest("dialog") as HTMLElement;
+      const box = element.getBoundingClientRect();
+      const frame = dialog.getBoundingClientRect();
+      return {
+        clipped: element.scrollWidth > element.clientWidth || element.scrollHeight > element.clientHeight,
+        inside: box.left >= frame.left && box.right <= frame.right,
+        height: box.height,
+        overflow: getComputedStyle(element).textOverflow,
+      };
+    });
+    expect(fit).toMatchObject({ clipped: false, inside: true, overflow: "clip" });
+    expect(fit.height).toBeGreaterThanOrEqual(44);
+  }
+  // Choosing the last tab shows its draft, and the action that creates is still on screen.
+  await tabs.nth(2).click();
+  await expect(tabs.nth(2)).toHaveAttribute("aria-pressed", "true");
+  await expect(drafts(page).getByLabel("Issue title")).toHaveValue(titles[2] as string);
+  await expect(drafts(page).getByRole("button", { name: "Confirm & create 3 Linear issues" })).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: "e2e/.results/linear-screens/actual-drafts-three-long-390-light.png" });
+  expect((await fakeLinearState(page)).issues).toEqual([]);
 });

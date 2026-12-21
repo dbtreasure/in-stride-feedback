@@ -640,6 +640,214 @@
   }
 }
 
+/* ---- Ticket 11: prioritization profiles and Review changes ----
+   The walkthrough's profile dropdown (.profilebox, #sb-choices), reason line
+   (.noissue) and Review changes dialog (.sep, .foot, .editbar), in its light
+   appearance always. Keep this block together at the end of the file. */
+
+.kb-decisions {
+  position: relative;
+  max-width: 100%;
+}
+
+.kb-profilebox {
+  position: relative;
+}
+
+.kb-profilebox > .kb-control,
+.kb-decisions > .kb-control {
+  cursor: pointer;
+}
+
+.kb-choices {
+  position: absolute;
+  z-index: 12;
+  top: calc(100% + 6px);
+  right: 0;
+  width: min(310px, 86cqw);
+  background: var(--kb-bg);
+  padding: 5px;
+  border: 1px solid var(--kb-edge);
+  border-radius: 11px;
+  box-shadow: 0 8px 28px #121e1924;
+}
+
+.kb-choices[hidden] {
+  display: none;
+}
+
+.kb-choices button {
+  display: grid;
+  gap: 3px;
+  text-align: left;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  padding: 10px;
+  font: inherit;
+  font-weight: 540;
+  color: var(--kb-ink);
+  background: var(--kb-bg);
+  cursor: pointer;
+}
+
+.kb-choices button:hover,
+.kb-choices button[aria-pressed="true"] {
+  background: var(--kb-wash);
+}
+
+.kb-choices small {
+  font-weight: 400;
+}
+
+.kb-choices button[aria-pressed="true"] b::after {
+  content: " ✓";
+}
+
+.kb-choices-note {
+  display: block;
+  padding: 7px 10px 6px;
+  border-top: 1px solid var(--kb-edge);
+  margin-top: 4px;
+}
+
+.kb-noissue {
+  font-weight: 550;
+  color: var(--kb-green);
+}
+
+.kb .kb-ticket small.kb-noissue {
+  color: var(--kb-green);
+}
+
+.kb-notice {
+  flex-basis: 100%;
+  text-align: right;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--kb-green);
+}
+
+.kb-dialog.kb-review {
+  width: min(515px, 95%);
+}
+
+.kb-sep {
+  border-top: 1px solid var(--kb-edge);
+  padding-top: 12px;
+}
+
+.kb-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  align-items: center;
+}
+
+.kb-editbar {
+  position: sticky;
+  bottom: 0;
+  padding: 10px 0 4px;
+  background: var(--kb-bg);
+  border-top: 1px solid var(--kb-edge);
+  box-shadow: 0 8px var(--kb-bg);
+}
+
+.kb-editbar .kb-control,
+.kb-editbar .kb-plain {
+  cursor: pointer;
+}
+
+@container (max-width: 750px) {
+  .kb-choices {
+    top: calc(100% + 5px);
+    left: 0;
+    right: auto;
+  }
+
+  .kb-notice {
+    text-align: left;
+  }
+}
+
+/* The board sits inside the shared In Stride frame, whose button rule would
+   otherwise box the walkthrough's plain text actions (Close, Discard changes,
+   Recently completed) and thin its controls. */
+.kb-page .kb button.kb-plain {
+  border: none;
+  background: none;
+  padding: 5px;
+  font-weight: 540;
+  color: var(--kb-green);
+}
+
+.kb-page .kb .kb-top button.kb-plain {
+  padding: 3px;
+}
+
+.kb-page .kb button.kb-control {
+  font-weight: 540;
+  padding: 8px 11px;
+}
+
+/* The preview's summary: the first-placed work item before anything else, then the rest in order. */
+.kb-preview {
+  display: grid;
+  gap: 6px;
+  padding: 0 18px 14px;
+}
+
+.kb-preview p,
+.kb-preview ol {
+  margin: 0;
+}
+
+.kb-winner {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1.5px solid var(--kb-green);
+  border-radius: 10px;
+  background: var(--kb-wash);
+}
+
+.kb-winner strong {
+  font-size: 15px;
+  line-height: 1.3;
+  font-weight: 640;
+  letter-spacing: -0.2px;
+}
+
+.kb-preview ol {
+  list-style: decimal;
+  padding-left: 22px;
+  font-size: 12px;
+  color: var(--kb-dim);
+}
+
+.kb-preview ol b {
+  color: var(--kb-ink);
+  font-weight: 610;
+}
+
+.kb .kb-scope,
+.kb .kb-outside {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--kb-warn);
+}
+
+.kb-decision > .kb-pill {
+  justify-self: start;
+}
+
+@container (max-width: 570px) {
+  .kb-preview {
+    padding: 0 13px 12px;
+  }
+}
+
 /* ==========================================================================
    Linear handoff (ticket 12): the Linear mark, linked cards, and the
    selection, drafts and confirmation dialogs. Ported from the approved
@@ -846,7 +1054,25 @@
 .kb .kb-drafttabs button.kb-control {
   font-size: 12px;
   padding: 6px 9px;
+  max-width: 100%;
+  text-align: left;
+  white-space: normal;
   overflow-wrap: anywhere;
+}
+
+/* On a phone, or under a finger, the tabs stack: each shows its whole title
+   and is tall enough to tap. */
+@media (max-width: 640px), (pointer: coarse) {
+  .kb-drafttabs {
+    flex-direction: column;
+    flex-wrap: nowrap;
+  }
+
+  .kb .kb-drafttabs button.kb-control {
+    width: 100%;
+    min-height: 44px;
+    font-size: 13px;
+  }
 }
 
 .kb .kb-drafttabs button.kb-control[aria-pressed="true"] {

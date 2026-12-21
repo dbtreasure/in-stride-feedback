@@ -21,7 +21,8 @@ const PLANNED: readonly PlannedLane[] = ["backlog", "to_do"];
 const NOT_SENT = "Linear could not be asked right now, so nothing was created. Your drafts are unchanged.";
 
 function tabLabel(draft: DraftView): string {
-  const title = draft.itemTitle.length > 22 ? `${draft.itemTitle.slice(0, 21).trimEnd()}…` : draft.itemTitle;
+  // The whole title: a tab wraps rather than cutting it short.
+  const title = draft.itemTitle;
   if (draft.status === "rejected") return `${title} · Not created`;
   if (draft.status === "unconfirmed") return `${title} · Unconfirmed`;
   return title;
@@ -247,6 +248,7 @@ export function HandoffDrafts({
                     className="kb-control"
                     aria-pressed={draft.id === active.id}
                     data-status={draft.status === "rejected" || draft.status === "unconfirmed" ? "unlinked" : draft.status}
+                    data-testid="handoff-tab"
                     onClick={() => setActiveId(draft.id)}
                   >
                     {index + 1} · {tabLabel(draft)}

@@ -1,4 +1,4 @@
-import type { PlacementLane } from "@/lib/db/schema";
+import type { PlacementLane, RankingProfile } from "@/lib/db/schema";
 import type { GroupCounts } from "@/lib/groups/view";
 
 /**
@@ -110,6 +110,11 @@ export type WorkItem = {
    * item is always `locked`: Linear owns its lane from then on.
    */
   linear?: LinearLink | null;
+  /**
+   * The place an applied prioritization profile gave the item (1 is first).
+   * Null when no profile placed it, or the owner has placed it by hand since.
+   */
+  ranking: { profile: RankingProfile; position: number } | null;
 };
 
 export function groupKey(groupId: string): string {
@@ -195,7 +200,9 @@ export function matchesQuery(item: WorkItem, query: string): boolean {
   if (!wanted) return true;
   const haystack = [
     item.title,
+    // The linked issue as Linear holds it: its identifier and its own title.
     item.linear?.identifier ?? "",
+    item.linear?.title ?? "",
     ...item.reports.flatMap((report) => [report.reference, report.firmName ?? "", report.customerName ?? ""]),
   ]
     .join(" ")
