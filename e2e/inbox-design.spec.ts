@@ -130,7 +130,7 @@ test("the list stays beside the selected report, marks it, and switches between 
   const newer = await sendFormReport(page, "great");
 
   await actAs(page, "Triager");
-  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
   const rows = page.getByTestId("inbox-report");
   const row = (reference: string) => rows.filter({ hasText: reference });
   const card = page.getByTestId("triage-card");
@@ -486,7 +486,7 @@ test("at 390 wide the Inbox stacks a compact list above the report and nothing i
   expect(feedback && bar && feedback.y >= bar.y + bar.height).toBe(true);
 
   await actAs(page, "Triager");
-  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
   // Staff screens carry no Feedback button to get in the way of the bar.
   await expect(page.getByRole("button", { name: "Feedback", exact: true })).toHaveCount(0);
   const nav = page.getByRole("navigation", { name: "In Stride" });
@@ -947,7 +947,7 @@ test("coming back to the Inbox returns to the report last open, and a named repo
   const nav = page.getByRole("navigation", { name: "In Stride" });
 
   // With nothing remembered, the Inbox opens on the newest report.
-  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
   await expect(reference).toHaveText(newest);
 
   await page.getByTestId("inbox-report").filter({ hasText: chosen }).getByRole("link").click();
@@ -987,12 +987,12 @@ test("coming back to the Inbox returns to the report last open, and a named repo
   // Choosing Inbox while on a report asks for the Inbox itself, newest first,
   // and that is then what coming back returns to.
   await nav.getByRole("link", { name: "Inbox" }).click();
-  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
   await expect(reference).toHaveText(newest);
   await nav.getByRole("link", { name: "Kanban" }).click();
   await expect(page).toHaveURL(/\/kanban$/);
   await nav.getByRole("link", { name: "Inbox" }).click();
-  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
   await expect(reference).toHaveText(newest);
 
   // Each role has its own: the product owner is not taken to the triager's report.
@@ -1001,6 +1001,38 @@ test("coming back to the Inbox returns to the report last open, and a named repo
   await actAs(page, "Product owner");
   await expect(page).toHaveURL(/\/kanban$/);
   await nav.getByRole("link", { name: "Inbox" }).click();
-  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
   await expect(reference).toHaveText(newest);
+});
+
+test("choosing the report the Inbox already shows keeps what was typed on it", async ({ page }) => {
+  await enterEsquire(page);
+  await scriptTagger(page);
+  const older = await sendFormReport(page, "fine", "An older report.");
+  const newest = await sendFormReport(page, "great", "The newest report, shown by default.");
+  await actAs(page, "Triager");
+  // The Inbox opens the newest report at that report's own address.
+  await expect(page).toHaveURL(new RegExp(`/inbox/${newest}$`));
+  const reference = page.getByTestId("triage-card-reference");
+  await expect(reference).toHaveText(newest);
+  const tagField = page.getByTestId("tagging").getByLabel("Add a tag");
+  const note = page.getByTestId("internal").getByLabel("Add an internal comment");
+  await tagField.fill("half a tag");
+  await note.fill("An unsent note.");
+  // Mark the report's own element: a report loaded again would be a new one.
+  await page.getByTestId("triage-card").evaluate((card) => card.setAttribute("data-same", "yes"));
+
+  await page.getByTestId("inbox-report").filter({ hasText: newest }).getByRole("link").click();
+  // Long enough for a navigation to have landed, had one replaced the report.
+  await page.waitForTimeout(1_500);
+  await expect(page).toHaveURL(new RegExp(`/inbox/${newest}$`));
+  await expect(reference).toHaveText(newest);
+  await expect(tagField).toHaveValue("half a tag");
+  await expect(note).toHaveValue("An unsent note.");
+  await expect(page.getByTestId("triage-card")).toHaveAttribute("data-same", "yes");
+
+  // Another row is still a real choice.
+  await page.getByTestId("inbox-report").filter({ hasText: older }).getByRole("link").click();
+  await expect(reference).toHaveText(older);
+  await expect(page).toHaveURL(new RegExp(`/inbox/${older}$`));
 });

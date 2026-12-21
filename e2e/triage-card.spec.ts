@@ -54,7 +54,7 @@ test("the missed-files report carries its comment, authorship and context into t
 
   // The triager opens the report from the Inbox.
   await actAs(page, "Triager");
-  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
   await page
     .getByTestId("inbox-report")
     .filter({ hasText: reference })
@@ -99,7 +99,7 @@ test("the missed-files report carries its comment, authorship and context into t
 
   // The product owner reads the same card, and its data.
   await page.getByRole("navigation", { name: "In Stride" }).getByRole("link", { name: "Inbox" }).click();
-  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
   await actAs(page, "Product owner");
   await page.goto(`/inbox/${reference}`);
   await expect(page.getByTestId("triage-card-comment")).toHaveText(COMMENT);
@@ -138,5 +138,5 @@ test("a report with a rating and no comment reads correctly on its triage card",
   // The list is still beside it, so the way back is one click.
   await expect(page.getByTestId("inbox-report").first()).toBeVisible();
   await page.getByRole("navigation", { name: "In Stride" }).getByRole("link", { name: "Inbox" }).click();
-  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
 });

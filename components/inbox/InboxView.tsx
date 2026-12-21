@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import type { PersonaRole } from "@/lib/db/schema";
+import { lastReportCookie, reportInPath } from "@/lib/inbox/last-report";
 import type { InboxRow } from "@/lib/inbox/rows";
 import { rowsFor, type InboxFilter } from "@/lib/inbox/view";
 
@@ -85,54 +86,22 @@ export function ArrivalFocus({ reference, headingId }: { reference: string; head
   return null;
 }
 
-/** Where this tab keeps the report a staff role last had open. Each role has its own. */
-const lastReportKey = (role: string) => `in-stride:last-report:${role}`;
-
-/** A report's own address in the Inbox, as opposed to the Inbox itself or the group review. */
-const REPORT_PATH = /^\/inbox\/(?!groups$)[^/]+$/;
-
-/** The report this role last had open in the Inbox in this tab, or null. */
-export function lastReport(role: string): string | null {
-  try {
-    return window.sessionStorage.getItem(lastReportKey(role));
-  } catch {
-    // Storage can be unavailable (private mode): the Inbox opens on the newest report.
-    return null;
-  }
+/**
+ * Remembers, for this browser and role, the report open in the Inbox, so the
+ * Inbox returns to it when it is asked for without naming one: from the
+ * board, the group review or Esquire. The Inbox page reads it (app/inbox).
+ */
+export function useRememberReport(pathname: string, rows: readonly InboxRow[], role: PersonaRole): void {
+  const known = rows.map((row) => row.reference).join(",");
+  useEffect(() => {
+    const reference = reportInPath(pathname);
+    if (reference && known.split(",").includes(reference)) {
+      document.cookie = `${lastReportCookie(role)}=${reference}; path=/; SameSite=Lax`;
+    }
+  }, [pathname, known, role]);
 }
 
-/**
- * Remembers, for this tab and role, the report last open in the Inbox, and
- * returns to it when the Inbox is opened again without naming one: from the
- * board, the group review or Esquire. A report named in the address always
- * wins, and choosing "Inbox" while on a report is a request for the Inbox
- * itself, newest first, which is then what is remembered.
- */
-export function useLastReport(pathname: string, rows: readonly InboxRow[], role: string): void {
-  const router = useRouter();
-  const known = rows.map((row) => row.reference).join(",");
-  const previous = useRef<string | null>(null);
-  useEffect(() => {
-    const from = previous.current;
-    previous.current = pathname;
-    const [, section, reference] = pathname.split("/");
-    if (section !== "inbox" || reference === "groups") return;
-    const references = known.split(",");
-    try {
-      if (reference) {
-        if (references.includes(reference)) window.sessionStorage.setItem(lastReportKey(role), reference);
-        return;
-      }
-      if (from !== null && REPORT_PATH.test(from)) {
-        window.sessionStorage.removeItem(lastReportKey(role));
-        return;
-      }
-      const last = window.sessionStorage.getItem(lastReportKey(role));
-      if (last && last !== references[0] && references.includes(last)) {
-        router.replace(`/inbox/${last}`, { scroll: false });
-      }
-    } catch {
-      // Nothing is remembered; the Inbox opens on the newest report.
-    }
-  }, [pathname, known, router, role]);
+/** Forgets it: the Inbox next opens on the newest report. */
+export function forgetReport(role: PersonaRole): void {
+  document.cookie = `${lastReportCookie(role)}=; path=/; SameSite=Lax; Max-Age=0`;
 }

@@ -319,7 +319,7 @@ for (const width of [1280, 390]) {
 
     await page.setViewportSize({ width, height: 844 });
     await actAs(page, "Triager");
-    await expect(page).toHaveURL(/\/inbox$/);
+    await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
     expect(
       (await page.request.post(`/api/inbox/reports/${urgent}/escalation`, { data: { reason: REASON } })).status(),
     ).toBeLessThan(300);
@@ -428,7 +428,7 @@ for (const width of [1280, 390]) {
     // Back in the Inbox the count is gone, the approved group is still a click away,
     // and a grouped report names its group.
     await page.getByRole("navigation", { name: "In Stride" }).getByRole("link", { name: "Inbox" }).click();
-    await expect(page).toHaveURL(/\/inbox(\/ESQ-[0-9A-Z]+)?$/);
+    await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
     await expect(link).toHaveCount(0);
     const back = page.getByRole("link", { name: counted(groups - 1), exact: true });
     await expect(back).toBeVisible();

@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { lastReport } from "@/components/inbox/InboxView";
+import { usePathname } from "next/navigation";
+import { forgetReport } from "@/components/inbox/InboxView";
+import { reportInPath } from "@/lib/inbox/last-report";
 import type { PersonaRole } from "@/lib/db/schema";
 
 /** The two In Stride workspace destinations (design decisions: navigation). */
@@ -17,7 +18,6 @@ const DESTINATIONS = [
  */
 export function StaffNav({ role }: { role: PersonaRole }) {
   const pathname = usePathname();
-  const router = useRouter();
   return (
     <nav className="workspace-nav" aria-label="In Stride">
       {DESTINATIONS.map(({ href, label }) => (
@@ -25,16 +25,11 @@ export function StaffNav({ role }: { role: PersonaRole }) {
           key={href}
           href={href}
           aria-current={pathname === href || pathname.startsWith(`${href}/`) ? "page" : undefined}
-          onClick={(event) => {
-            // Coming back to the Inbox returns to the report last open in this tab.
-            // Not from a report or the Inbox itself: there "Inbox" means the Inbox, newest first.
-            if (href !== "/inbox") return;
-            if (pathname.startsWith("/inbox") && pathname !== "/inbox/groups") return;
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-            const last = lastReport(role);
-            if (!last) return;
-            event.preventDefault();
-            router.push(`/inbox/${last}`);
+          // The Inbox answers with the report to open, which is decided when it is asked for.
+          prefetch={href === "/inbox" ? false : undefined}
+          onClick={() => {
+            // "Inbox" chosen on a report asks for the Inbox itself, newest first.
+            if (href === "/inbox" && reportInPath(pathname)) forgetReport(role);
           }}
         >
           {label}

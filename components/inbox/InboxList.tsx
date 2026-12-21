@@ -6,7 +6,7 @@ import { useId, useState, type ReactNode } from "react";
 import type { PersonaRole } from "@/lib/db/schema";
 import type { InboxRow } from "@/lib/inbox/rows";
 import { rowsFor, triageStatusLabel } from "@/lib/inbox/view";
-import { useInboxView, useLastReport } from "./InboxView";
+import { useInboxView, useRememberReport } from "./InboxView";
 import { UNKNOWN_SENDER_LABEL, firmLabel } from "@/lib/triage/card-view";
 
 /** How many rows show before "Show all": ten beside the report, two stacked above it. */
@@ -42,7 +42,7 @@ export function InboxList({
   const listId = useId();
 
   const all = rows ?? [];
-  useLastReport(pathname, all, role);
+  useRememberReport(pathname, all, role);
   // The Inbox itself shows the newest report; a report's own address shows that one.
   const selected = pathname === "/inbox" ? all[0]?.reference : pathname.split("/")[2];
   const shown = rowsFor(all, filter);
