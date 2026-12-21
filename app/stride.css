@@ -1,0 +1,907 @@
+/* In Stride: the staff workspace. These rules are the approved Chapter Two
+   walkthrough's own (its #stride-context block), carried over rule for rule
+   and applied to the real screens: the frame and its header, the list, the
+   report, the task panel, the action rows, the previews and the private
+   discussion. Change a value here only when the approved design changes. */
+
+.stride-context {
+  /* The approved design is light, whatever the OS prefers. */
+  color-scheme: light;
+  --ink: #202925;
+  --flat: #fff;
+  --quiet: #f6f8f7;
+  --edge: #dae1dc;
+  --faint: #586760;
+  --focus: #e4f2ea;
+  --accent: #14674b;
+  --pad: 20px;
+
+  /* The frame fills the window under the persona switcher; the list and the
+     report scroll inside it, so the list stays put. */
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  width: calc(100% - 16px);
+  max-width: 1264px;
+  margin: 0 auto 8px;
+
+  color: var(--ink);
+  background: var(--flat);
+  border: 1px solid var(--edge);
+  border-radius: 13px;
+  overflow: hidden;
+  font: 14px/1.5 -apple-system, BlinkMacSystemFont, sans-serif;
+  container-type: inline-size;
+}
+
+.stride-context * {
+  box-sizing: border-box;
+}
+
+.stride-context :is(ul, ol) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stride-context :is(header, .bar) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.stride-context header {
+  flex: none;
+  padding: 15px 18px;
+  border-bottom: 1px solid var(--edge);
+  font-size: 13px;
+}
+
+.stride-context .brand {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.5px;
+}
+
+.stride-context .logo {
+  display: flex;
+  gap: 3px;
+  transform: skew(-20deg);
+  margin: 0 3px;
+}
+
+.stride-context .logo i {
+  display: block;
+  width: 5px;
+  height: 17px;
+  background: var(--accent);
+  border-radius: 2px;
+}
+
+.stride-context .layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 32% minmax(0, 1fr);
+}
+
+.stride-context aside {
+  min-height: 0;
+  overflow-y: auto;
+  background: var(--quiet);
+  border-right: 1px solid var(--edge);
+  padding: 12px 9px;
+}
+
+.stride-context main {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--pad);
+}
+
+.stride-context .report {
+  display: grid;
+  align-content: start;
+  gap: 15px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.stride-context :is(h1, h2) {
+  margin: 4px 0 6px;
+  font-size: 21px;
+  line-height: 1.2;
+  letter-spacing: -0.55px;
+  font-weight: 620;
+}
+
+.stride-context :is(p, h3) {
+  margin: 0;
+  font-size: 14px;
+}
+
+.stride-context h3 {
+  font-weight: 600;
+  margin-bottom: 3px;
+}
+
+.stride-context small,
+.stride-context .dim {
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.stride-context .cap {
+  margin: 0;
+  font-weight: 600;
+  letter-spacing: 1.2px;
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--faint);
+  text-transform: uppercase;
+}
+
+.stride-context button,
+.stride-context textarea,
+.stride-context input[type="text"] {
+  font: inherit;
+  color: inherit;
+  min-width: 0;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--flat);
+  padding: 7px 11px;
+}
+
+.stride-context button {
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.stride-context button:hover {
+  border-color: var(--accent);
+}
+
+.stride-context button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.stride-context button.primary {
+  color: var(--flat);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+/* The list. Rows are links, styled as the walkthrough's list buttons. */
+.stride-context aside .cap {
+  padding: 3px 9px 8px;
+}
+
+.stride-context aside li a {
+  width: 100%;
+  display: grid;
+  text-align: left;
+  gap: 2px;
+  margin: 1px 0;
+  background: transparent;
+  padding: 8px 10px;
+  line-height: 1.32;
+  color: inherit;
+  text-decoration: none;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.stride-context aside li a:hover {
+  border-color: var(--accent);
+}
+
+/* Selection is neutral, apart from the status and from urgency. */
+.stride-context aside li a[aria-current] {
+  background: #e2e6e7;
+  color: var(--ink);
+  box-shadow: inset 3px 0 var(--ink);
+}
+
+.stride-context .rtitle {
+  font-size: 13px;
+  font-weight: 550;
+}
+
+.stride-context .switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  margin: 0 0 9px;
+}
+
+.stride-context .switch button {
+  width: auto;
+  padding: 6px 8px;
+  font-weight: 550;
+  border-color: var(--edge);
+}
+
+.stride-context .switch button[aria-pressed="true"] {
+  box-shadow: none;
+  background: var(--ink);
+  color: var(--flat);
+}
+
+.stride-context aside .all {
+  width: 100%;
+  margin: 4px 0;
+  text-align: center;
+  background: transparent;
+  border-color: var(--edge);
+}
+
+/* Ten rows show until "Show all"; the selected one always does. */
+.stride-context aside ul:not(.expanded) li:nth-child(n + 11):not(:has(a[aria-current])) {
+  display: none;
+}
+
+.stride-context aside .all[data-many="false"] {
+  display: none;
+}
+
+.stride-context .reel {
+  padding: 7px 10px 11px;
+}
+
+.stride-context .rule {
+  border-top: 1px solid var(--edge);
+  padding-top: 14px;
+}
+
+.stride-context .urgent,
+.stride-context .urgent-flag {
+  color: #994015;
+  font-weight: 550;
+}
+
+/* The list's urgent cue: one intact line of its own under the row's facts. */
+.stride-context .urgent-flag {
+  display: inline-flex;
+  flex: none;
+  justify-self: start;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.stride-context .row-flag {
+  font-weight: 550;
+}
+
+.stride-context .groups-link {
+  display: block;
+  padding: 0 10px 10px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.stride-context .groups-link:hover {
+  text-decoration: underline;
+}
+
+/* The report's lead. */
+.stride-context .origin {
+  display: grid;
+  gap: 2px;
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.stride-context .origin a {
+  color: var(--accent);
+}
+
+.stride-context .origin .inline {
+  display: inline;
+}
+
+.stride-context .origin .inline li {
+  display: inline;
+}
+
+.stride-context .origin .inline li + li::before {
+  content: " · ";
+}
+
+.stride-context .report-cap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+
+.stride-context .updated {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--accent);
+}
+
+.stride-context .updated:empty {
+  display: none;
+}
+
+.stride-context .quote {
+  padding: 13px 15px;
+  background: var(--quiet);
+  border-radius: 8px;
+}
+
+.stride-context .quote p {
+  font: 18px/1.42 Georgia, serif;
+  margin-top: 6px;
+  white-space: pre-wrap;
+}
+
+.stride-context .quote .quoted::before {
+  content: "“";
+}
+
+.stride-context .quote .quoted::after {
+  content: "”";
+}
+
+.stride-context .quote small {
+  display: block;
+  margin-top: 7px;
+}
+
+/* The task panel: tag review. */
+.stride-context .task {
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  padding: 15px;
+  display: grid;
+  gap: 10px;
+}
+
+.stride-context .task h3 {
+  font-size: 16px;
+  margin: 0;
+}
+
+.stride-context .task .dim,
+.stride-context .task .status {
+  line-height: 1.5;
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.stride-context .task .chips {
+  gap: 9px;
+}
+
+.stride-context .task .chips ul {
+  display: contents;
+}
+
+.stride-context .chip {
+  display: inline-flex;
+  align-items: center;
+  background: var(--quiet);
+  padding: 5px 9px;
+  border-radius: 5px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.stride-context .task label.chip {
+  cursor: pointer;
+}
+
+.stride-context .task input[type="checkbox"] {
+  margin: 0 5px 0 0;
+  accent-color: var(--accent);
+}
+
+.stride-context .chip-remove {
+  /* A 24px target that does not change the chip's size. */
+  min-width: 24px;
+  min-height: 24px;
+  margin: -5px -7px -5px 3px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--faint);
+  font-size: 15px;
+  line-height: 1.3;
+}
+
+.stride-context .chip-remove:hover {
+  color: var(--ink);
+}
+
+.stride-context a.button {
+  display: inline-block;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  color: inherit;
+  text-decoration: none;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--flat);
+  padding: 7px 11px;
+}
+
+.stride-context a.button:hover {
+  border-color: var(--accent);
+}
+
+.stride-context .picker {
+  position: relative;
+  max-width: 320px;
+}
+
+.stride-context .picker input {
+  width: 100%;
+  font-size: 13px;
+}
+
+.stride-context .picker [role="listbox"] {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  max-height: 232px;
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--flat);
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  box-shadow: 0 4px 18px #17281e26;
+}
+
+.stride-context .picker [role="listbox"] li {
+  padding: 6px 9px;
+  font-size: 13px;
+  border-radius: 6px;
+}
+
+.stride-context .picker [role="option"] {
+  cursor: pointer;
+}
+
+.stride-context .picker [role="option"][aria-selected="true"] {
+  background: var(--focus);
+  color: var(--accent);
+}
+
+.stride-context .notice-box {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 13px;
+  background: var(--error-bg);
+  border-left: 3px solid var(--error-border);
+  border-radius: 0 6px 6px 0;
+}
+
+/* Context sections and their branded actions. */
+.stride-context .source {
+  display: grid;
+  gap: 6px;
+}
+
+.stride-context .source h3 {
+  margin: 0;
+}
+
+.stride-context .source .bar {
+  gap: 6px;
+  margin-top: 3px;
+}
+
+.stride-context .out {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 9px;
+  font-size: 12px;
+}
+
+.stride-context .out b {
+  font-size: 12px;
+}
+
+.stride-context .out svg {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+}
+
+.stride-context .out em {
+  font-style: normal;
+  color: var(--faint);
+  font-size: 14px;
+}
+
+.stride-context .source .preview {
+  padding: 10px 12px;
+  border-left: 3px solid var(--accent);
+  background: var(--quiet);
+  border-radius: 0 6px 6px 0;
+  overflow-wrap: anywhere;
+}
+
+.stride-context .preview .bar {
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.stride-context .preview p {
+  font-size: 13px;
+  margin: 4px 0;
+}
+
+/* The staff action row and its two small panels. */
+.stride-context .internal {
+  display: grid;
+  gap: 15px;
+}
+
+.stride-context .internal label {
+  display: block;
+}
+
+.stride-context textarea {
+  display: block;
+  width: 100%;
+  resize: vertical;
+  margin: 6px 0;
+}
+
+.stride-context .people {
+  position: relative;
+  max-width: 100%;
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.stride-context .people button {
+  font-size: 12px;
+}
+
+.stride-context button.vote[aria-pressed="true"] {
+  background: var(--focus);
+  color: var(--accent);
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.stride-context .fly {
+  display: none;
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  width: min(230px, calc(100% + 55px));
+  max-width: 68cqw;
+  box-shadow: 0 4px 18px #17281e26;
+  background: var(--ink);
+  color: var(--flat);
+  padding: 10px 12px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  border-radius: 9px;
+  z-index: 4;
+}
+
+.stride-context .urgency .fly {
+  left: auto;
+  right: 0;
+  width: max(100%, 230px);
+}
+
+.stride-context .people:has([aria-expanded]:hover) .fly,
+.stride-context .people:has([aria-expanded]:focus-visible) .fly,
+.stride-context .people[data-show="yes"] .fly {
+  display: block;
+}
+
+.stride-context .person {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 3px 0;
+}
+
+.stride-context .avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--focus);
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+/* Private discussion. */
+.stride-context .note {
+  display: flex;
+  gap: 10px;
+  padding: 12px 0;
+  align-items: flex-start;
+}
+
+.stride-context .copy {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.stride-context .copy p {
+  margin: 3px 0 7px;
+  white-space: pre-wrap;
+}
+
+.stride-context .tagline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.stride-context .label {
+  color: var(--accent);
+  font-weight: 550;
+  font-size: 12px;
+}
+
+/* The receipt's state: one quiet line among the staff-only activity. */
+.stride-context .receipt {
+  display: grid;
+  gap: 3px;
+  border-top: 1px solid var(--edge);
+  padding-top: 14px;
+}
+
+.stride-context .receipt h3 {
+  margin: 0;
+  font-size: 12px;
+  color: var(--faint);
+}
+
+/* A state, not a control: plain text, no pill. */
+.stride-context .receipt .receipt-state {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  font-weight: 600;
+}
+
+.stride-context .receipt .hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--faint);
+}
+
+/* The conversation, opened over the report: the walkthrough's report window. */
+.stride-context .report-window {
+  padding: 0;
+  margin: auto;
+  width: min(640px, calc(100% - 24px));
+  max-height: calc(100% - 30px);
+  border: 1px solid var(--edge);
+  background: var(--flat);
+  color: var(--ink);
+  font: inherit;
+  border-radius: 14px;
+  box-shadow: 0 12px 52px #152d2333;
+  overscroll-behavior: contain;
+}
+
+.stride-context .report-window::backdrop {
+  background: #11241e66;
+}
+
+.stride-context .report-window .report-top {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 14px;
+  background: var(--flat);
+  border-bottom: 1px solid var(--edge);
+}
+
+.stride-context .report-window .report-top .exit {
+  border: 0;
+  padding: 6px;
+  color: var(--faint);
+  font-size: 20px;
+  line-height: 1;
+}
+
+.stride-context .report-window .thread {
+  display: grid;
+  gap: 14px;
+  padding: var(--pad);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.stride-context .thread p {
+  margin-top: 2px;
+  white-space: pre-wrap;
+}
+
+/* The attorney's turns sit to the right in a bubble, as in Esquire. */
+.stride-context .thread li[data-role="user"] {
+  margin-left: auto;
+  max-width: 90%;
+  background: var(--quiet);
+  border-radius: 15px 15px 3px 15px;
+  padding: 11px 14px;
+}
+
+.stride-context .thread li[data-earned] {
+  padding-left: 12px;
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.stride-context .report-foot {
+  display: block;
+  padding: 0 var(--pad) var(--pad);
+}
+
+/* The Kanban uses the whole workspace. */
+.stride-context .board {
+  flex: 1;
+}
+
+/* Workspace navigation, in the frame's header. */
+.stride-context .workspace-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--quiet);
+}
+
+.stride-context .workspace-nav a {
+  background: transparent;
+  font-size: 13px;
+  font-weight: 520;
+  line-height: 1.5;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 5px 11px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.stride-context .workspace-nav a[aria-current] {
+  background: var(--flat);
+  border-color: var(--edge);
+  box-shadow: 0 1px 2px #2133270b;
+}
+
+/* Narrow: a compact list stacked above the report, the rest one tap away. */
+@container (max-width: 640px) {
+  .stride-context .layout {
+    display: block;
+    overflow-y: auto;
+  }
+
+  .stride-context aside {
+    overflow: visible;
+    border-right: none;
+    border-bottom: 1px solid var(--edge);
+  }
+
+  .stride-context main {
+    overflow: visible;
+  }
+
+  .stride-context aside ul {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .stride-context aside ul:not(.expanded) li:nth-child(n + 3):not(:has(a[aria-current])) {
+    display: none;
+  }
+
+  .stride-context aside .all[data-many="false"] {
+    display: block;
+  }
+
+  .stride-context .switch {
+    margin-bottom: 3px;
+  }
+
+  .stride-context :is(h1, h2) {
+    font-size: 19px;
+  }
+
+  .stride-context .urgency .fly {
+    left: 0;
+    right: auto;
+  }
+
+  .stride-context .people .fly {
+    max-width: 76cqw;
+  }
+}
+
+@media (pointer: coarse) {
+  .stride-context button,
+  .stride-context a.button,
+  .stride-context .workspace-nav a {
+    min-height: 44px;
+  }
+
+  .stride-context a.button,
+  .stride-context .workspace-nav a {
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .stride-context textarea,
+  .stride-context input[type="text"] {
+    font-size: 16px;
+  }
+}
+
+/* On In Stride screens the page around the frame is plain, as in the
+   walkthrough, and the demo persona switcher sits above it. */
+body:has(.stride-context) {
+  /* Light whatever the OS prefers: the shared variables are pinned to their
+     light values here, so the persona switcher and notices stay light too. */
+  color-scheme: light;
+  --bg: #fff;
+  --surface: #fff;
+  --text: #202925;
+  --muted: #586760;
+  --border: #dae1dc;
+  --error-bg: #fdecea;
+  --error-border: #b3261e;
+  --setup-bg: #fff6d9;
+  --setup-border: #8a6100;
+  color: #202925;
+  background: #fff;
+}
+
+body:has(.stride-context) .topbar {
+  padding: 8px 8px 12px;
+  width: 100%;
+  max-width: 1280px;
+  margin: 0 auto;
+  background: transparent;
+  border-bottom: 0;
+}
+
+/* The group review sits in the Inbox's report pane: the frame is the Inbox's. */
+.stride-context .group-review {
+  max-width: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+}
+
+.stride-context .group-review .gr-main {
+  padding: 0;
+}

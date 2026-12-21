@@ -110,3 +110,31 @@ const ORIGIN_LABELS: Record<TagOrigin, string> = {
 export function tagProvenance(tag: CardTag): string {
   return `${ORIGIN_LABELS[tag.origin]} ${tag.addedBy}`;
 }
+
+const SUGGESTION_STATUS_LABELS: Record<CardJobState, string> = {
+  pending: "Suggesting…",
+  retrying: "Retrying suggestions",
+  failed: "Suggestions failed",
+  done: "Suggestions ready",
+};
+
+/**
+ * The job's state in words about the suggestions it makes. A finished job is
+ * "Suggestions ready", never "Done": triage is finished by a person.
+ */
+export function suggestionStatusLabel(job: CardJob | null): string {
+  return job === null ? "No AI suggestions" : SUGGESTION_STATUS_LABELS[job.state];
+}
+
+/** The longest name a staff member may give a new tag. */
+export const MAX_TAG_NAME_CHARS = 40;
+
+/** A typed tag name as it would be saved: trimmed, with single spaces. */
+export function tidyTagName(text: string): string {
+  return text.trim().replace(/\s+/g, " ");
+}
+
+/** Whether two tag names are the same tag: case and spacing do not count. */
+export function sameTagName(a: string, b: string): boolean {
+  return tidyTagName(a).toLowerCase() === tidyTagName(b).toLowerCase();
+}

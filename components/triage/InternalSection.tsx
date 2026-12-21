@@ -1,7 +1,8 @@
 "use client";
 
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { PersonaRole } from "@/lib/db/schema";
+import { announceOwnChange } from "@/lib/inbox/own-change";
 import {
   authorRoleLabel,
   createdLabel,
@@ -37,9 +38,10 @@ async function send(url: string, method: string, body?: unknown): Promise<Sent> 
 }
 
 /**
- * The staff-only part of a triage card: internal upvotes, the escalation and
- * the internal comment thread. None of it is the attorney's, and none of it
- * counts as customer demand, so it sits in a section of its own and says so.
+ * The private activity on a triage card: internal upvotes, the request for
+ * urgent review and the internal comment thread. None of it is the
+ * attorney's, and none of it counts as customer demand, so it sits in a
+ * section of its own, below the context, and says so.
  */
 export function InternalSection({
   reference,
@@ -47,18 +49,34 @@ export function InternalSection({
   viewer,
 }: {
   reference: string;
+  /** The internal material as the server last read it. A newer read replaces what is shown. */
   initial: InternalView;
   /** The staff persona looking at the card. */
   viewer: { personaId: string; role: PersonaRole };
 }) {
   const [internal, setInternal] = useState(initial);
+  const [seen, setSeen] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [comment, setComment] = useState("");
   const [reason, setReason] = useState("");
-  const commentId = useId();
+  const [asking, setAsking] = useState(false);
+  /** Which of the two small panels is open: who upvoted, or why review is urgent. */
+  const [shown, setShown] = useState<"voters" | "urgency" | null>(null);
+  const reasonField = useRef<HTMLTextAreaElement>(null);
   const reasonId = useId();
+  // The reason field is the next thing to do once asked for: put the caret in it.
+  useEffect(() => {
+    if (asking) reasonField.current?.focus();
+  }, [asking]);
   const base = `/api/inbox/reports/${reference}`;
+
+  // The server read the card again (it changed while open): show that. What
+  // is being typed is kept apart and stays.
+  if (initial !== seen) {
+    setSeen(initial);
+    setInternal(initial);
+  }
 
   const upvoted = internal.upvotes.voters.some((voter) => voter.personaId === viewer.personaId);
   const mayEscalate = ESCALATING_ROLES.includes(viewer.role);
@@ -74,6 +92,7 @@ export function InternalSection({
       return false;
     }
     setInternal(sent.internal);
+    announceOwnChange();
     return true;
   }
 
@@ -84,112 +103,176 @@ export function InternalSection({
 
   async function submitEscalation(event: FormEvent) {
     event.preventDefault();
-    if (await change(`${base}/escalation`, "POST", { reason })) setReason("");
+    if (await change(`${base}/escalation`, "POST", { reason })) {
+      setReason("");
+      setAsking(false);
+    }
   }
 
-  return (
-    <section className="triage-card-section internal" aria-label="Internal" data-testid="internal">
-      <h3>Internal</h3>
-      <p className="hint">
-        For triage and product staff. The attorney never sees any of this.
-      </p>
+  const voters = internal.upvotes.voters;
+  const escalation = internal.escalation;
 
+  return (
+    <section className="internal" aria-label="Internal" data-testid="internal">
       {error && (
-        <div className="notice notice-error" role="alert">
-          <p>{error}</p>
+        <div className="notice-box" role="alert">
+          {error}
         </div>
       )}
 
-      <div className="internal-upvotes">
-        <button
-          type="button"
-          className="button"
-          aria-pressed={upvoted}
-          disabled={busy}
-          onClick={() => change(`${base}/upvote`, upvoted ? "DELETE" : "PUT")}
-        >
-          {upvoted ? "Upvoted" : "Upvote"}
-        </button>
-        <p>
-          <strong data-testid="internal-upvote-tally">
-            {upvoteTallyLabel(internal.upvotes.tally)}
-          </strong>
-          {internal.upvotes.voters.length > 0 && (
-            <span data-testid="internal-upvote-voters">
-              {" "}
-              · {internal.upvotes.voters.map((voter) => voter.name).join(", ")}
-            </span>
-          )}
-          <span className="hint"> Staff support only; customer counts do not change.</span>
-        </p>
+      <div className="bar rule">
+        <div className="people" data-show={shown === "voters" ? "yes" : "no"}>
+          <button
+            type="button"
+            className="vote"
+            aria-pressed={upvoted}
+            disabled={busy}
+            onClick={() => change(`${base}/upvote`, upvoted ? "DELETE" : "PUT")}
+          >
+            <span aria-hidden="true">{upvoted ? "✓ " : "↑ "}</span>
+            {upvoted ? "Upvoted" : "Upvote"}
+          </button>
+          <button
+            type="button"
+            aria-expanded={shown === "voters"}
+            aria-label={`Show internal voters, ${upvoteTallyLabel(internal.upvotes.tally)}`}
+            onClick={() => setShown(shown === "voters" ? null : "voters")}
+          >
+            {internal.upvotes.tally} staff
+          </button>
+          <div className="fly">
+            <b data-testid="internal-upvote-tally">{upvoteTallyLabel(internal.upvotes.tally)}</b>
+            <div data-testid={voters.length > 0 ? "internal-upvote-voters" : undefined}>
+              {voters.map((voter) => (
+                <div key={voter.personaId} className="person">
+                  <Avatar name={voter.name} />
+                  {voter.name}
+                </div>
+              ))}
+              {voters.length === 0 && <div>No votes yet</div>}
+            </div>
+            <div>Staff support, not customer demand</div>
+          </div>
+        </div>
+
+        {escalation && (
+          <div
+            className="people urgency"
+            data-show={shown === "urgency" ? "yes" : "no"}
+            data-testid="internal-escalation"
+          >
+            <button
+              type="button"
+              className="urgent"
+              aria-expanded={shown === "urgency"}
+              onClick={() => setShown(shown === "urgency" ? null : "urgency")}
+            >
+              Urgent review · {escalation.requestedBy}
+            </button>
+            <div className="fly">
+              <b>Requested by {escalation.requestedBy}</b>
+              <div data-testid="internal-escalation-reason">{escalation.reason}</div>
+              <div>
+                <time dateTime={escalation.createdAt}>{createdLabel(escalation.createdAt)}</time> ·
+                The product owner decides the priority.
+              </div>
+            </div>
+          </div>
+        )}
+        {!escalation && mayEscalate && (
+          <button
+            type="button"
+            aria-expanded={asking}
+            onClick={() => setAsking(true)}
+          >
+            Request urgent product review
+          </button>
+        )}
       </div>
 
-      {internal.escalation && (
-        <div className="internal-escalation" data-testid="internal-escalation">
-          <p>
-            <strong>Escalated for prompt review</strong> by {internal.escalation.requestedBy} ·{" "}
-            <time dateTime={internal.escalation.createdAt}>
-              {createdLabel(internal.escalation.createdAt)}
-            </time>
-          </p>
-          <p data-testid="internal-escalation-reason">{internal.escalation.reason}</p>
-          <p className="hint">The product owner decides the priority.</p>
-        </div>
-      )}
-      {!internal.escalation && mayEscalate && (
-        <form className="internal-form" onSubmit={submitEscalation}>
-          <label htmlFor={reasonId}>Why should a product owner look promptly?</label>
+      {asking && !escalation && mayEscalate && (
+        <form onSubmit={submitEscalation}>
+          <label htmlFor={reasonId}>Why does this need urgent review?</label>
           <textarea
             id={reasonId}
+            ref={reasonField}
             rows={2}
             maxLength={MAX_ESCALATION_REASON_CHARS}
+            placeholder="Describe the customer risk…"
             value={reason}
             onChange={(event) => setReason(event.target.value)}
           />
-          <button type="submit" className="button" disabled={busy || reason.trim() === ""}>
-            Escalate
-          </button>
+          <div className="bar">
+            <button type="submit" className="primary" disabled={busy || reason.trim() === ""}>
+              Send to product owner
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAsking(false);
+                setReason("");
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+          <small>No Linear issue will be created.</small>
         </form>
       )}
 
-      <h4>Internal comments</h4>
-      {internal.comments.length === 0 ? (
-        <p className="triage-card-empty">No internal comments yet</p>
-      ) : (
-        <ol className="internal-thread" data-testid="internal-thread">
-          {internal.comments.map((entry) => (
-            <li key={entry.id} className="internal-comment" data-role={entry.authorRole}>
-              <p className="internal-author">
-                <strong>{entry.authorName}</strong>
-                <span className="hint">
-                  {authorRoleLabel(entry.authorRole)} ·{" "}
-                  <time dateTime={entry.createdAt}>{createdLabel(entry.createdAt)}</time>
-                </span>
-              </p>
-              <p className="internal-body">{entry.body}</p>
-            </li>
-          ))}
-        </ol>
-      )}
-      <form className="internal-form" onSubmit={submitComment}>
-        <label htmlFor={commentId}>
-          {internal.comments.length === 0 ? "Add an internal comment" : "Reply in this thread"}
-        </label>
-        <textarea
-          id={commentId}
-          rows={3}
-          maxLength={MAX_INTERNAL_COMMENT_CHARS}
-          value={comment}
-          onChange={(event) => setComment(event.target.value)}
-        />
-        <button
-          type="submit"
-          className="button button-primary"
-          disabled={busy || comment.trim() === ""}
-        >
-          {internal.comments.length === 0 ? "Add comment" : "Reply"}
-        </button>
-      </form>
+      <div className="rule">
+        <h3>Private discussion · {internal.comments.length}</h3>
+        {internal.comments.length === 0 ? (
+          <div className="visually-hidden">No internal comments yet</div>
+        ) : (
+          <ol data-testid="internal-thread">
+            {internal.comments.map((entry) => (
+              <li key={entry.id} className="note" data-role={entry.authorRole}>
+                <Avatar name={entry.authorName} />
+                <div className="copy">
+                  <div className="tagline">
+                    <b>{entry.authorName}</b>
+                    <small>
+                      {authorRoleLabel(entry.authorRole)} ·{" "}
+                      <time dateTime={entry.createdAt}>{createdLabel(entry.createdAt)}</time>
+                    </small>
+                  </div>
+                  <p>{entry.body}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
+        <form onSubmit={submitComment}>
+          <textarea
+            rows={2}
+            maxLength={MAX_INTERNAL_COMMENT_CHARS}
+            aria-label={
+              internal.comments.length === 0 ? "Add an internal comment" : "Reply in this thread"
+            }
+            placeholder="Leave a note for the product team…"
+            value={comment}
+            onChange={(event) => setComment(event.target.value)}
+          />
+          <div className="bar">
+            <button type="submit" disabled={busy || comment.trim() === ""}>
+              Add private comment
+            </button>
+            <small>Visible to staff only</small>
+          </div>
+        </form>
+      </div>
     </section>
+  );
+}
+
+/** A person's initials in a circle, as the walkthrough shows staff. */
+function Avatar({ name }: { name: string }) {
+  const words = name.trim().split(/\s+/);
+  const initials = `${words[0]?.[0] ?? ""}${words.length > 1 ? (words.at(-1)?.[0] ?? "") : ""}`;
+  return (
+    <span className="avatar" aria-hidden="true">
+      {initials.toUpperCase()}
+    </span>
   );
 }

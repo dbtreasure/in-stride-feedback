@@ -169,9 +169,23 @@ export function firmLabel(firmName: string | null): string {
   return firmName ?? NO_FIRM_LABEL;
 }
 
-/** Who supplied the comment's wording, or null when there is no comment to attribute. */
-export function authorshipLabel(authorship: CommentSource | null): string | null {
-  return authorship === null ? null : AUTHORSHIP_LABELS[authorship];
+export const EMAIL_SENDER_AUTHORSHIP = "Written by the email sender";
+export const EMAIL_ATTORNEY_AUTHORSHIP = "Written by the attorney, by email";
+
+/**
+ * Who supplied the comment's wording, or null when there is no comment to
+ * attribute. An emailed report's words are its sender's: an attorney is named
+ * only when the address matched one, never for an unknown sender.
+ */
+export function authorshipLabel(
+  authorship: CommentSource | null,
+  origin?: { source: ReportSource; unknownSender: boolean },
+): string | null {
+  if (authorship === null) return null;
+  if (origin?.source === "email") {
+    return origin.unknownSender ? EMAIL_SENDER_AUTHORSHIP : EMAIL_ATTORNEY_AUTHORSHIP;
+  }
+  return AUTHORSHIP_LABELS[authorship];
 }
 
 /** The comment as the card shows it: the attorney's words, or a plain "No comment". */

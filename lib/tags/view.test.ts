@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { cardJob, cardJobState, jobStateDetail, jobStateLabel, tagProvenance } from "./view";
+import {
+  cardJob,
+  cardJobState,
+  jobStateDetail,
+  jobStateLabel,
+  sameTagName,
+  suggestionStatusLabel,
+  tagProvenance,
+  tidyTagName,
+  type CardJob,
+} from "./view";
 
 const runAt = new Date("2026-12-20T10:00:30.000Z");
 const stored = { id: "job-1", runAt, lastError: null };
@@ -57,5 +67,30 @@ describe("who put a tag on a report", () => {
     const tag = { id: "praise", label: "Praise", addedBy: "Tomas Reyes" };
     expect(tagProvenance({ ...tag, origin: "proposal" })).toBe("Proposed by AI, approved by Tomas Reyes");
     expect(tagProvenance({ ...tag, origin: "manual" })).toBe("Added by Tomas Reyes");
+  });
+});
+
+describe("suggestion status and tag names beside the tags", () => {
+  const job = (state: CardJob["state"]): CardJob => ({
+    id: "j",
+    state,
+    attempts: 1,
+    maxAttempts: 5,
+    nextAttemptAt: null,
+    error: null,
+  });
+
+  it("words the job as what it is about, never a bare Done", () => {
+    expect(suggestionStatusLabel(job("pending"))).toBe("Suggesting…");
+    expect(suggestionStatusLabel(job("retrying"))).toBe("Retrying suggestions");
+    expect(suggestionStatusLabel(job("failed"))).toBe("Suggestions failed");
+    expect(suggestionStatusLabel(job("done"))).toBe("Suggestions ready");
+    expect(suggestionStatusLabel(null)).toBe("No AI suggestions");
+  });
+
+  it("matches a typed tag name whatever its case and spacing", () => {
+    expect(sameTagName("  word   Export ", "Word export")).toBe(true);
+    expect(sameTagName("Word", "Word export")).toBe(false);
+    expect(tidyTagName("  Billing   question ")).toBe("Billing question");
   });
 });

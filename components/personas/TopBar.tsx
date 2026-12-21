@@ -1,8 +1,6 @@
-import Link from "next/link";
 import {
   PERSONAS,
   ROLE_LABEL,
-  STAFF_ROLES,
   type Persona,
 } from "@/lib/access/persona";
 
@@ -13,12 +11,12 @@ const PRODUCT: Record<Persona["role"], string> = {
 };
 
 /**
- * The fixed top bar: the persona switcher and, for staff, the two In Stride
- * destinations. Each persona is a plain form button, so switching works
- * before any script loads; the server sets the cookie and redirects.
+ * The demo persona switcher, above whichever product is showing. It belongs
+ * to the demo; In Stride's own navigation is in its workspace frame. Each
+ * persona is a plain form button, so switching works before any script
+ * loads; the server sets the cookie and redirects.
  */
 export function TopBar({ persona }: { persona: Persona | null }) {
-  const staff = persona !== null && STAFF_ROLES.includes(persona.role);
   return (
     <header className="topbar">
       <form
@@ -47,12 +45,6 @@ export function TopBar({ persona }: { persona: Persona | null }) {
           </button>
         ))}
       </form>
-      {staff && (
-        <nav className="topbar-nav" aria-label="In Stride">
-          <Link href="/inbox">Inbox</Link>
-          <Link href="/kanban">Kanban</Link>
-        </nav>
-      )}
     </header>
   );
 }

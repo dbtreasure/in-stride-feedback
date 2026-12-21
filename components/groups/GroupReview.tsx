@@ -218,21 +218,6 @@ export function GroupReview({ initial }: { initial: GroupReviewData }) {
 
   return (
     <div className="group-review" data-testid="group-review">
-      <header className="gr-header">
-        <span className="gr-logo" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </span>
-        <span className="gr-brand">In Stride</span>
-        <span className="gr-dim">/</span> Triage
-        <nav className="gr-workspace-nav" aria-label="Workspace">
-          <a href="/inbox" aria-current="page">
-            Inbox
-          </a>
-          <a href="/kanban">Kanban</a>
-        </nav>
-      </header>
       <div className="gr-main">
         <div>
           <p className="gr-cap" data-testid="group-review-state">

@@ -1,4 +1,4 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import pg from "pg";
 import { E2E_ACCESS_CODE, e2eDatabaseUrl } from "./env.mjs";
 
@@ -102,6 +102,15 @@ export async function scriptTagger(
     },
   });
   expect(response.status()).toBe(200);
+}
+
+/**
+ * Adds a saved tag by hand with the tag picker of a triage card's tagging
+ * section: type its name, then choose it from the matches.
+ */
+export async function addTag(tagging: Locator, label: string): Promise<void> {
+  await tagging.getByLabel("Add a tag").fill(label);
+  await tagging.getByRole("option", { name: label, exact: true }).click();
 }
 
 /** A scripted answer for the fake grouping model; see lib/ai/fake-grouper.ts. */

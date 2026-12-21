@@ -48,17 +48,16 @@ export default async function GroupReviewPage() {
   const review = await loadReview();
   // Using the Inbox is what moves waiting background jobs along (docs/adr/0002).
   startDueJobs();
+  // The Inbox layout supplies the In Stride frame and the list beside this.
   return (
-    <div className="page page-wide">
-      <main className="group-review-page">
-        {review === null ? (
-          <div className="notice notice-error" role="alert">
-            <p>Feedback groups could not be loaded right now. Reload to try again.</p>
-          </div>
-        ) : (
-          <GroupReview initial={review} />
-        )}
-      </main>
-    </div>
+    <main className="group-review-page">
+      {review === null ? (
+        <div className="notice-box" role="alert">
+          Feedback groups could not be loaded right now. Reload to try again.
+        </div>
+      ) : (
+        <GroupReview initial={review} />
+      )}
+    </main>
   );
 }
