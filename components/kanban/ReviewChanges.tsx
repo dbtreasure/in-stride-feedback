@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { LANE_LABEL, demandLabel } from "@/lib/kanban/view";
+import { COLUMN_LABEL, columnOf, demandLabel, urgency, type WorkItem } from "@/lib/kanban/view";
 import { PROFILE_LABEL, scopeLabel, type PendingChange } from "@/lib/prioritization/profiles";
 
 const plural = (count: number, one: string, many = `${one}s`) =>
@@ -13,13 +13,34 @@ const KIND_LABEL: Record<PendingChange["kind"], string> = {
   report: "Single report",
 };
 
-/** The urgent cue, as the board's cards and Review changes both show it. Only the fact, never the reason. */
+export function AiFlag({ testId }: { testId?: string }) {
+  return (
+    <span className="kb-pill kb-badge kb-flag" data-testid={testId} title="Flagged by AI · not confirmed">
+      AI flagged
+    </span>
+  );
+}
+
+/** Only staff-confirmed urgency counts towards the preview and review totals. */
 export function UrgentCue({ testId }: { testId: string }) {
   return (
     <span className="kb-pill" data-testid={testId} title="Urgent review requested">
       Urgent review
     </span>
   );
+}
+
+export function PreviewUrgency({
+  item,
+  testId,
+}: {
+  item: Pick<WorkItem, "urgent" | "aiFlagged"> | undefined;
+  testId: string;
+}) {
+  if (!item) return null;
+  const level = urgency(item);
+  if (level === 2) return <UrgentCue testId={testId} />;
+  return level === 1 ? <AiFlag /> : null;
 }
 
 /** Review all proposed profile changes, including cards outside the current filter. */
@@ -108,12 +129,12 @@ export function ReviewChanges({
               data-outside={change.outsideFilter ? "true" : undefined}
             >
               <b>{change.title}</b>
-              {change.urgent && <UrgentCue testId="pending-change-urgent" />}
+              <PreviewUrgency item={change} testId="pending-change-urgent" />
               <small>
                 {KIND_LABEL[change.kind]} · {demandLabel(change.counts)}
               </small>
               <span className="kb-noissue">
-                {LANE_LABEL[change.from]} → {LANE_LABEL[change.to]} ·{" "}
+                {COLUMN_LABEL[columnOf({ ...change, lane: change.from })]} → {COLUMN_LABEL[change.to]} ·{" "}
                 {PROFILE_LABEL[change.by]}
               </span>
               <small>{change.reason}</small>

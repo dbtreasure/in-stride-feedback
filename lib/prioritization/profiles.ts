@@ -182,7 +182,7 @@ export function withPreview(
 }
 
 /** One change the product owner has staged and not yet saved. */
-export type PendingChange = {
+export type PendingChange = Pick<WorkItem, "urgent" | "aiFlagged"> & {
   /** The work item's key. */
   key: string;
   kind: WorkItem["kind"];
@@ -195,8 +195,6 @@ export type PendingChange = {
   by: Profile;
   reason: string;
   position: number;
-  /** True when any of the item's reports is escalated: the board's urgent cue. */
-  urgent: boolean;
   /**
    * True when the board's current filter or search hides this item, so the
    * owner cannot see its card. Always false when no filter was given.
@@ -235,6 +233,7 @@ export function pendingChanges(
     counts: item.counts,
     from: item.savedLane,
     urgent: item.urgent,
+    aiFlagged: item.aiFlagged,
     outsideFilter: visibleKeys !== undefined && !visibleKeys.has(item.key),
   });
   return proposals.flatMap((proposal): PendingChange[] => {

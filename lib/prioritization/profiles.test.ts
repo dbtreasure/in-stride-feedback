@@ -199,6 +199,18 @@ describe("the board's order", () => {
 });
 
 describe("pending changes", () => {
+  it("keeps AI flags separate from confirmed urgency without changing the saved lane", () => {
+    const board = seeded({
+      [HEADINGS]: { aiFlagged: true },
+      [SKIPPED]: { urgent: true },
+    });
+    expect(pendingChanges(board, previewProfile(board, "reach"))).toMatchObject([
+      { key: HEADINGS, from: "needs_decision", aiFlagged: true, urgent: false },
+      { key: BLOCKED, from: "needs_decision", urgent: false },
+      { key: SKIPPED, from: "needs_decision", urgent: true },
+    ]);
+  });
+
   it("only include profile proposals, even with legacy manual drafts", () => {
     const board = seeded({ [SKIPPED]: { lane: "to_do", draft: true } });
     expect(pendingChanges(board, previewProfile(board, "revenue"))).toEqual([
