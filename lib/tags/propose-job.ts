@@ -45,9 +45,10 @@ export function createProposeTagsHandler(getTagger: () => Promise<Tagger>): JobH
     });
 
     const stored = await storeIfEvidenceCurrent(db, { reportId, evidenceVersion }, async (tx) => {
-      if (result.potentialUrgency !== undefined) {
-        await tx.update(reports).set({potentialUrgency:result.potentialUrgency})
-          .where(and(eq(reports.id,reportId),eq(reports.urgencyReviewed,false)));
+      // AI can raise a flag. Only staff can clear it.
+      if (result.potentialUrgency) {
+        await tx.update(reports).set({ potentialUrgency: true })
+          .where(and(eq(reports.id, reportId), eq(reports.urgencyReviewed, false)));
       }
       await storeTagProposals(tx, { reportId, jobId: job.id, evidenceVersion, proposals: result.tags });
     });
