@@ -68,6 +68,10 @@ function Proposal({
   );
 }
 
+function heldReferences(review: Review) {
+  return review.candidates.filter((candidate) => candidate.held).map(({ report }) => report.reference);
+}
+
 export function GroupDialog({
   reviews,
   actions,
@@ -88,7 +92,7 @@ export function GroupDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const [review, setReview] = useState(reviews[0]!);
   const [title, setTitle] = useState(review.title);
-  const [excluded, setExcluded] = useState<string[]>([]);
+  const [excluded, setExcluded] = useState(() => heldReferences(review));
   const existing = review.kind === "existing";
   const manual = review.kind === "manual";
   const included = review.candidates.filter(({ report }) => !excluded.includes(report.reference));
@@ -103,10 +107,15 @@ export function GroupDialog({
   function approve() {
     if (invalid) return;
     const done = () => approved(included.length);
+    const held = review.candidates.flatMap(({ report, destination }) => {
+      const groupId = destination?.id ?? review.id;
+      return groupId && excluded.includes(report.reference) ? [{ reference: report.reference, groupId }] : [];
+    });
     if (existing) {
       actions.save(
         {
           type: "assign",
+          excluded: held,
           assignments: included.map(({ report, destination }) => ({
             reference: report.reference,
             groupId: destination!.id,
@@ -120,6 +129,7 @@ export function GroupDialog({
           type: "group",
           title: title.trim(),
           groupId: review.id,
+          excluded: held,
           references: included.map(({ report }) => report.reference),
         },
         done
@@ -151,7 +161,7 @@ export function GroupDialog({
             const next = reviews.find((r) => r.id === e.target.value)!;
             setReview(next);
             setTitle(next.title);
-            setExcluded([]);
+            setExcluded(heldReferences(next));
           }}
         >
           {reviews.map((r) => (

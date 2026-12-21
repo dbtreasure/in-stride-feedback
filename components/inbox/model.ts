@@ -5,6 +5,7 @@ export type Item = StaffReport | StaffGroup;
 export type Candidate = {
   report: StaffReport;
   reason: string | null;
+  held?: boolean;
   destination?: StaffGroup;
 };
 export type Review = {
@@ -57,7 +58,7 @@ export function inboxModel(data: StaffData, view: InboxView) {
     for (const row of group.rows) {
       const report = reports.get(row.reference);
       if (!report || report.archived || report.groupId || row.state === "member") continue;
-      candidates.push({ report, reason: row.reason, destination });
+      candidates.push({ report, reason: row.reason, held: row.state === "held", destination });
     }
     if (group.status === "approved") matches.push(...candidates);
     else if (candidates.length >= 2) {

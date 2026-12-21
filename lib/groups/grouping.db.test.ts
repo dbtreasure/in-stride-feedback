@@ -32,6 +32,7 @@ import { enqueueJob, runDueJobs, type JobHandlers } from "@/lib/jobs/runner";
 import { saveRating, setComment } from "@/lib/reports/store";
 import { getTriageCard } from "@/lib/triage/store";
 import { findPersona } from "@/lib/access/persona";
+import { actionSchema, applyStaffAction } from "@/lib/staff/actions";
 import { createGroupHandlers } from "./handler";
 import { createProposeGroupHandler } from "./propose-job";
 import {
@@ -326,6 +327,41 @@ describe("the eleven raw Word reports through the real job path (real Postgres, 
     }
     expect(await getGroupCounts(handle.db, lost.id)).toEqual(before);
     expect((await group(headings))?.counts).toEqual(before);
+  });
+});
+
+describe("staff grouping decisions", () => {
+  it("keeps explicit exclusions for later review across approvals and AI reassessment", async () => {
+    const db = handle.db;
+    const title = `Hold for review${marker}`;
+    const actor = findPersona("triager")!;
+    const [first, second, held, pending] = await Promise.all([
+      newReport("First"), newReport("Second"), newReport("Hold"), newReport("Pending"),
+    ]);
+    fakeGrouperControl.setScript([], { fallback: { group: title } });
+    for (const report of [first, second, held, pending]) await useInbox(report);
+    const groupId = (await group(title))!.id;
+    await applyStaffAction(db, actor, actionSchema.parse({
+      type: "group", groupId, title, references: [first.reference, second.reference],
+      excluded: [{ reference: held.reference, groupId }],
+    }));
+    const state = async (report: Report) => (await getCardGrouping(db, report.reference))?.proposal?.state;
+    expect(await state(held)).toBe("held");
+    expect(await state(pending)).toBe("proposed");
+
+    const later = await newReport("Later");
+    await useInbox(later);
+    await applyStaffAction(db, actor, actionSchema.parse({
+      type: "assign", assignments: [{ reference: pending.reference, groupId }],
+      excluded: [{ reference: later.reference, groupId }],
+    }));
+    fakeGrouperControl.reset();
+    for (const report of [held, later]) {
+      await enqueueJob(db, { kind: PROPOSE_GROUP_JOB, reportId: report.id, now: start });
+      await useInbox(report);
+      expect(await state(report)).toBe("held");
+    }
+    expect((await group(title))?.counts.reports).toBe(3);
   });
 });
 
