@@ -13,8 +13,9 @@ export type TagChoice =
 type Option = { key: string; label: string; hint?: string; choice: TagChoice };
 
 /**
- * The tag picker: type to search the saved tags, or to name a new one. Arrow
- * keys move through the matches and Enter applies the one marked. "Create"
+ * The tag picker: type to search the saved tags, or to name a new one. The
+ * Down arrow lists every tag that can be added. Arrow keys move through the
+ * matches and Enter applies the one marked. "Create"
  * is offered only when no saved tag has that name, whatever its case or
  * spacing, so the same tag is never saved twice.
  */
@@ -111,9 +112,10 @@ export function TagPicker({
         onChange={(event) => {
           setQuery(event.target.value);
           setActive(0);
-          setOpen(true);
+          // The list shows while there is something typed, so it never sits
+          // over the controls below a field that is only focused.
+          setOpen(event.target.value.trim() !== "");
         }}
-        onFocus={() => setOpen(true)}
         onBlur={() => setOpen(false)}
         onKeyDown={onKeyDown}
       />
