@@ -4,6 +4,7 @@ import {
   getAccessConfig,
   readCookie,
 } from "@/lib/access/gate";
+import { getVisitor } from "@/lib/access/persona";
 import { getDb } from "@/lib/db/client";
 import { createCommentHandler } from "@/lib/reports/comment-handler";
 
@@ -16,5 +17,6 @@ export const POST = createCommentHandler({
       getAccessConfig(process.env),
       readCookie(request.headers.get("cookie"), ACCESS_COOKIE),
     ),
+  getPersona: (request) => getVisitor(process.env, request).persona,
   getDb,
 });

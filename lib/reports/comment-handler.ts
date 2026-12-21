@@ -69,6 +69,14 @@ export function createCommentHandler(deps: ReportHandlerDeps) {
         "Enter the demo access code to send feedback. Reload the page to sign in again.",
       );
     }
+    // A comment is the attorney's to add; staff discuss a report in In Stride.
+    if (deps.getPersona && deps.getPersona(request)?.role !== "attorney") {
+      return errorResponse(
+        403,
+        "forbidden",
+        "Only an attorney can send feedback. Switch to the attorney in the top bar.",
+      );
+    }
 
     const body: unknown = await request.json().catch(() => null);
     if (typeof body !== "object" || body === null) {

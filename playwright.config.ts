@@ -41,6 +41,8 @@ export default defineConfig({
       // Controllable stand-ins for outside providers; refused on deployments.
       PROVIDER_MODE: "fake",
       NEXT_PUBLIC_POSTHOG_KEY: "",
+      // The seeded attorney gets the placeholder address, never a real inbox.
+      TEST_INBOX_EMAIL: "",
     },
   },
 });

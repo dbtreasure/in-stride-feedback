@@ -1,4 +1,5 @@
-// Recreates a throwaway database from scratch and applies every migration.
+// Recreates a throwaway database from scratch, applies every migration and
+// seeds the demo data (firms, attorneys, personas).
 //
 //   node scripts/prepare-db.mjs            the browser-check database
 //   TEST_DATABASE_NAME=x_test node scripts/prepare-db.mjs --test
@@ -13,6 +14,7 @@ import {
   localDatabaseUrl,
   maintenanceDatabaseUrl,
 } from "../e2e/support/env.mjs";
+import { seedDemoData } from "../lib/demo/seed.mjs";
 
 const name = process.argv.includes("--test")
   ? process.env.TEST_DATABASE_NAME
@@ -34,6 +36,7 @@ try {
 const pool = new pg.Pool({ connectionString: localDatabaseUrl(name), max: 1 });
 try {
   await migrate(drizzle(pool), { migrationsFolder: "./drizzle" });
+  await seedDemoData(pool, process.env);
 } finally {
   await pool.end();
 }

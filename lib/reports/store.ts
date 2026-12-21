@@ -6,7 +6,9 @@ import {
   MAX_COMMENT_CHARS,
   REPORT_RATINGS,
   REPORT_SOURCES,
+  attorneys,
   feedbackPrompts,
+  firms,
   reports,
   tasks,
   triggers,
@@ -73,6 +75,8 @@ export async function saveRating(
     conversationId?: string;
     /** The feedback prompt being answered. Requires `source: "prompt"`. */
     promptId?: string;
+    /** The attorney sending the report. Their firm is recorded with it. */
+    attorneyId?: string;
   },
 ): Promise<SaveRatingResult> {
   if (!SUBMISSION_KEY_PATTERN.test(input.submissionKey)) {
@@ -111,6 +115,21 @@ export async function saveRating(
     throw new InvalidReportInputError("The feedback prompt is not valid.");
   }
 
+  // The report is attributed to the attorney and to the firm they are at now.
+  let firmId: string | undefined;
+  if (input.attorneyId !== undefined) {
+    const [attorney] = isConversationId(input.attorneyId)
+      ? await db
+          .select({ firmId: attorneys.firmId })
+          .from(attorneys)
+          .where(eq(attorneys.id, input.attorneyId))
+      : [];
+    if (!attorney) {
+      throw new InvalidReportInputError("The attorney is not known.");
+    }
+    firmId = attorney.firmId;
+  }
+
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
       const [inserted] = await db
@@ -121,6 +140,8 @@ export async function saveRating(
           rating: input.rating,
           source: input.source,
           conversationId: input.conversationId,
+          attorneyId: input.attorneyId,
+          firmId,
           taskId,
           promptId: input.promptId,
         })
@@ -303,4 +324,41 @@ export async function getLatestFormReport(
     .orderBy(desc(reports.createdAt))
     .limit(1);
   return report ?? null;
+}
+
+/** A report as the In Stride Inbox lists it: the raw submission and who sent it. */
+export interface ListedReport {
+  reference: string;
+  source: ReportSource;
+  rating: ReportRating;
+  comment: string | null;
+  commentSource: CommentSource | null;
+  conversationId: string | null;
+  /** Null when the report is attributed to nobody. */
+  attorneyName: string | null;
+  firmName: string | null;
+  createdAt: Date;
+}
+
+const LISTED_REPORTS_LIMIT = 200;
+
+/** Every report, newest first, for staff. Never for an attorney. */
+export async function listReports(db: Db): Promise<ListedReport[]> {
+  return db
+    .select({
+      reference: reports.reference,
+      source: reports.source,
+      rating: reports.rating,
+      comment: reports.comment,
+      commentSource: reports.commentSource,
+      conversationId: reports.conversationId,
+      attorneyName: attorneys.name,
+      firmName: firms.name,
+      createdAt: reports.createdAt,
+    })
+    .from(reports)
+    .leftJoin(attorneys, eq(attorneys.id, reports.attorneyId))
+    .leftJoin(firms, eq(firms.id, reports.firmId))
+    .orderBy(desc(reports.createdAt), desc(reports.id))
+    .limit(LISTED_REPORTS_LIMIT);
 }

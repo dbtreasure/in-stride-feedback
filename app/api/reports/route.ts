@@ -4,6 +4,7 @@ import {
   getAccessConfig,
   readCookie,
 } from "@/lib/access/gate";
+import { getVisitor } from "@/lib/access/persona";
 import { getDb } from "@/lib/db/client";
 import { createReportHandlers } from "@/lib/reports/handler";
 
@@ -16,6 +17,7 @@ const handlers = createReportHandlers({
       getAccessConfig(process.env),
       readCookie(request.headers.get("cookie"), ACCESS_COOKIE),
     ),
+  getPersona: (request) => getVisitor(process.env, request).persona,
   getDb,
 });
 
