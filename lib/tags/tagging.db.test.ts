@@ -2,20 +2,29 @@
 // demo data seeded, using the controllable fake for the tagging model.
 // Removes only the reports it made; their jobs, tags and proposals go with them.
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray } from "drizzle-orm";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { and, eq, inArray, like } from "drizzle-orm";
+import pg from "pg";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { findPersona } from "@/lib/access/persona";
 import { fakeTagger, fakeTaggerControl } from "@/lib/ai/fake-tagger";
 import type { Tagger, TaggerInput } from "@/lib/ai/tagger";
 import { connect, type DbHandle } from "@/lib/db/client";
-import { jobs, reports, tagProposals, type Report } from "@/lib/db/schema";
+import { jobs, reports, tagProposals, tags, type Report } from "@/lib/db/schema";
+import { seedDemoData } from "@/lib/demo/seed.mjs";
 import { PROPOSE_TAGS_JOB } from "@/lib/jobs/kinds";
 import { enqueueJob, retryJob, runDueJobs, type JobHandlers } from "@/lib/jobs/runner";
 import { setComment, saveRating } from "@/lib/reports/store";
 import { getTriageCard } from "@/lib/triage/store";
 import { createTaggingHandlers } from "./handler";
 import { createProposeTagsHandler } from "./propose-job";
-import { addReportTag, decideTagProposal, getCardTagging, removeReportTag } from "./store";
+import {
+  addReportTag,
+  addReportTagByLabel,
+  decideTagProposal,
+  getCardTagging,
+  listTags,
+  removeReportTag,
+} from "./store";
 import type { CardTagging } from "./view";
 
 let handle: DbHandle;
@@ -483,6 +492,7 @@ describe("tagging routes (real Postgres, seeded demo data)", () => {
     const responses = [
       await routes.getTagging(...request(report)),
       await routes.addTag(...request(report, { tagId: "slow" })),
+      await routes.addTag(...request(report, { label: "Attorney made this" })),
       await routes.removeTag(...request(report, { tagId: "slow" })),
       await routes.decideProposal(...request(report, { tagId: "praise", decision: "approve" })),
       await routes.retryJob(request(report, {})[0], {
@@ -498,6 +508,7 @@ describe("tagging routes (real Postgres, seeded demo data)", () => {
     const section = await tagging(report);
     expect(section.tags).toEqual([]);
     expect(section.proposals.map((p) => p.tagId)).toEqual(["praise"]);
+    expect((await listTags(handle.db)).map((tag) => tag.label)).not.toContain("Attorney made this");
   });
 
   it("answers plainly for a bad body, a tag outside the list, a missing proposal and an unknown report", async () => {
@@ -551,5 +562,318 @@ describe("tagging routes (real Postgres, seeded demo data)", () => {
     expect((await sectionOf(retried)).job).toMatchObject({ state: "pending", attempts: 0, error: null });
     // The retried job is started after the response.
     expect(started).toBe(1);
+  });
+});
+
+describe("a tag a staff member types (real Postgres, seeded tag list)", () => {
+  const SEEDED = [
+    "incomplete_work",
+    "wrong_answer",
+    "word_export",
+    "lost_formatting",
+    "download_blocked",
+    "slow",
+    "feature_request",
+    "praise",
+  ];
+  /** Labels no other test uses, at most 40 characters. */
+  const fresh = (stem: string) => `${stem} ${randomUUID().slice(0, 8)}`;
+  const typed = (personaId: "triager" | "product_owner", report: Report, label: string) => ({
+    reference: report.reference,
+    label,
+    personaId,
+  });
+  const staffTags = async () => (await listTags(handle.db)).filter((tag) => !SEEDED.includes(tag.id));
+
+  // Tags staff made are kept for good, so the tests clear away their own:
+  // first the reports that carry them, then the tags.
+  afterEach(async () => {
+    if (made.length > 0) await handle.db.delete(reports).where(inArray(reports.id, made));
+    made.length = 0;
+    await handle.db.delete(tags).where(like(tags.id, "staff\\_%"));
+  });
+
+  it("joins the tag list and is on the report as a manual tag by that staff member", async () => {
+    const report = await newReport();
+    const label = fresh("Billing dispute");
+
+    expect(await addReportTagByLabel(handle.db, typed("triager", report, `  ${label.replace(" ", " \t ")} `))).toEqual({
+      status: "ok",
+    });
+
+    const [created, ...others] = await staffTags();
+    expect(others).toEqual([]);
+    expect(created).toMatchObject({ label, description: "Added by staff." });
+    expect(created?.id).toMatch(/^staff_billing_dispute_/);
+    expect((await tagging(report)).tags).toEqual([
+      { id: created?.id, label, origin: "manual", addedBy: "Tomas Reyes" },
+    ]);
+    // After the seeded list, which keeps its order.
+    expect((await listTags(handle.db)).map((tag) => tag.id)).toEqual([...SEEDED, created?.id]);
+  });
+
+  it("can be chosen on any other report, and stays in the list when removed from a report", async () => {
+    const [first, second] = [await newReport(), await newReport()];
+    const label = fresh("Citations");
+    await addReportTagByLabel(handle.db, typed("triager", first, label));
+    const id = (await staffTags())[0]?.id ?? "";
+
+    expect((await tagging(second)).available).toContainEqual({ id, label, description: "Added by staff." });
+    expect(await addReportTag(handle.db, by("product_owner", second, id))).toEqual({ status: "ok" });
+    expect((await tagging(second)).tags).toEqual([
+      { id, label, origin: "manual", addedBy: "Ingrid Solberg" },
+    ]);
+
+    await removeReportTag(handle.db, by("triager", first, id));
+    await removeReportTag(handle.db, by("product_owner", second, id));
+    expect((await tagging(first)).tags).toEqual([]);
+    expect((await tagging(first)).available).toContainEqual({ id, label, description: "Added by staff." });
+    expect(await staffTags()).toHaveLength(1);
+  });
+
+  it("reuses the tag that already has that label, whatever the case and spacing, and keeps its label", async () => {
+    const [first, second, third] = [await newReport(), await newReport(), await newReport()];
+    const label = fresh("Privilege Review");
+    await addReportTagByLabel(handle.db, typed("triager", first, label));
+    const id = (await staffTags())[0]?.id;
+
+    await addReportTagByLabel(handle.db, typed("product_owner", second, `  ${label.toUpperCase().replace(/ /g, "   ")}`));
+    expect(await staffTags()).toHaveLength(1);
+    expect((await tagging(second)).tags).toEqual([
+      { id, label, origin: "manual", addedBy: "Ingrid Solberg" },
+    ]);
+
+    // A seeded tag is reused the same way.
+    await addReportTagByLabel(handle.db, typed("triager", third, " word   EXPORT "));
+    expect(await staffTags()).toHaveLength(1);
+    expect((await tagging(third)).tags).toEqual([
+      { id: "word_export", label: "Word export", origin: "manual", addedBy: "Tomas Reyes" },
+    ]);
+  });
+
+  it("changes nothing when the same request is repeated", async () => {
+    const report = await newReport();
+    const label = fresh("Deadlines");
+    await addReportTagByLabel(handle.db, typed("triager", report, label));
+    const before = await tagging(report);
+    expect(await addReportTagByLabel(handle.db, typed("triager", report, label))).toEqual({ status: "ok" });
+    // Someone else repeating it does not take the tag over.
+    await addReportTagByLabel(handle.db, typed("product_owner", report, label.toLowerCase()));
+
+    expect(await tagging(report)).toEqual(before);
+    expect(before.tags).toHaveLength(1);
+    expect(await staffTags()).toHaveLength(1);
+  });
+
+  it("ends with one tag when staff type the same label at the same moment", async () => {
+    const reportsMade = await Promise.all(Array.from({ length: 8 }, () => newReport()));
+    const label = fresh("Conflict check");
+    const spellings = [label, label.toUpperCase(), label.toLowerCase(), ` ${label.replace(/ /g, "  ")} `];
+
+    const results = await Promise.all(
+      reportsMade.map((report, index) =>
+        addReportTagByLabel(
+          handle.db,
+          typed(index % 2 ? "triager" : "product_owner", report, spellings[index % spellings.length] as string),
+        ),
+      ),
+    );
+
+    expect(results).toEqual(reportsMade.map(() => ({ status: "ok" })));
+    const created = await staffTags();
+    expect(created).toHaveLength(1);
+    expect(created[0]?.label.toLowerCase()).toBe(label.toLowerCase());
+    for (const report of reportsMade) {
+      expect((await tagging(report)).tags.map((tag) => tag.id)).toEqual([created[0]?.id]);
+    }
+  });
+
+  it("keeps apart two labels that differ only in punctuation", async () => {
+    const report = await newReport();
+    const suffix = randomUUID().slice(0, 8);
+    await addReportTagByLabel(handle.db, typed("triager", report, `e-filing ${suffix}`));
+    await addReportTagByLabel(handle.db, typed("triager", report, `e filing ${suffix}`));
+
+    expect((await staffTags()).map((tag) => tag.label).sort()).toEqual([`e filing ${suffix}`, `e-filing ${suffix}`]);
+    expect((await tagging(report)).tags).toHaveLength(2);
+  });
+
+  it("approves the proposal when staff type the label of a tag AI had proposed", async () => {
+    const report = await newReport();
+    fakeTaggerControl.setScript([{ tags: [{ tagId: "slow" }] }]);
+    await useInbox(report, start);
+
+    await addReportTagByLabel(handle.db, typed("triager", report, "SLOW"));
+    const section = await tagging(report);
+    expect(section.tags).toEqual([{ id: "slow", label: "Slow", origin: "proposal", addedBy: "Tomas Reyes" }]);
+    expect(section.proposals).toEqual([]);
+  });
+
+  it("makes no tag for an unknown report or a label that is not acceptable", async () => {
+    const report = await newReport();
+    expect(
+      await addReportTagByLabel(handle.db, { reference: "ESQ-00000000", label: fresh("Orphan"), personaId: "triager" }),
+    ).toEqual({ status: "not_found" });
+    expect(await addReportTagByLabel(handle.db, typed("triager", report, "   "))).toEqual({ status: "invalid_label" });
+    expect(await addReportTagByLabel(handle.db, typed("triager", report, "x".repeat(41)))).toEqual({
+      status: "invalid_label",
+    });
+    expect(await staffTags()).toEqual([]);
+    expect((await tagging(report)).tags).toEqual([]);
+  });
+
+  it("survives the demo data being seeded again, label and all", async () => {
+    const report = await newReport();
+    const label = fresh("Seed survivor");
+    await addReportTagByLabel(handle.db, typed("triager", report, label));
+    const before = await listTags(handle.db);
+
+    const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 1 });
+    try {
+      await seedDemoData(pool, process.env);
+      await seedDemoData(pool, process.env);
+    } finally {
+      await pool.end();
+    }
+
+    expect(await listTags(handle.db)).toEqual(before);
+    expect(before.at(-1)).toMatchObject({ label, description: "Added by staff." });
+    expect((await tagging(report)).tags.map((tag) => tag.label)).toEqual([label]);
+  });
+
+  it("is offered to AI with the rest of the list, and can be proposed", async () => {
+    const [tagged, report] = [await newReport(), await newReport()];
+    const label = fresh("Engagement letter");
+    await addReportTagByLabel(handle.db, typed("triager", tagged, label));
+    const id = (await staffTags())[0]?.id ?? "";
+
+    const shown: TaggerInput[] = [];
+    const recording: Tagger = {
+      async proposeTags(input) {
+        shown.push(input);
+        return { tags: [{ tagId: id, reason: "The attorney asks about the engagement letter." }] };
+      },
+    };
+    await runDueJobs(
+      handle.db,
+      { [PROPOSE_TAGS_JOB]: createProposeTagsHandler(async () => recording) },
+      { now: start, reportId: report.id },
+    );
+
+    expect(shown[0]?.tags.at(-1)).toEqual({ id, label, description: "Added by staff." });
+    expect((await tagging(report)).proposals).toEqual([
+      { tagId: id, label, reason: "The attorney asks about the engagement letter." },
+    ]);
+  });
+
+  describe("through the route", () => {
+    type PersonaId = "attorney" | "triager" | "product_owner";
+    const routesAs = (personaId: PersonaId | null) =>
+      createTaggingHandlers({
+        getVisitor: () => ({ access: "granted", persona: personaId ? findPersona(personaId) : null }),
+        getDb: () => handle.db,
+        logError: () => {},
+      });
+    const post = (reference: string, body: unknown): [Request, { params: Promise<{ reference: string }> }] => [
+      new Request(`http://localhost/api/inbox/reports/${reference}/tags`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: typeof body === "string" ? body : JSON.stringify(body),
+      }),
+      { params: Promise.resolve({ reference }) },
+    ];
+    const codeOf = async (response: Response) =>
+      [response.status, ((await response.json()) as { error: { code: string } }).error.code];
+
+    it.each(["triager", "product_owner"] as const)(
+      "lets the %s create and apply a tag in one request, answering with the section, and repeat it safely",
+      async (personaId) => {
+        const [report, other] = [await newReport(), await newReport()];
+        const label = fresh("Fee agreement");
+        const routes = routesAs(personaId);
+
+        const response = await routes.addTag(...post(report.reference, { label: `  ${label}  ` }));
+        expect(response.status).toBe(200);
+        expect(response.headers.get("Cache-Control")).toBe("no-store");
+        const body = (await response.json()) as { tagging: CardTagging };
+        expect(Object.keys(body)).toEqual(["tagging"]);
+        const id = body.tagging.tags[0]?.id ?? "";
+        expect(body.tagging.tags).toEqual([
+          { id, label, origin: "manual", addedBy: findPersona(personaId)?.name },
+        ]);
+        expect(body.tagging).toEqual(await tagging(report));
+
+        const again = await routes.addTag(...post(report.reference, { label: label.toUpperCase() }));
+        expect(again.status).toBe(200);
+        expect(((await again.json()) as { tagging: CardTagging }).tagging).toEqual(body.tagging);
+        expect(await staffTags()).toHaveLength(1);
+
+        // The picker on another report is told about it, and the old body still adds it.
+        const elsewhere = await routes.getTagging(...post(other.reference, {}));
+        expect(((await elsewhere.json()) as { tagging: CardTagging }).tagging.available).toContainEqual({
+          id,
+          label,
+          description: "Added by staff.",
+        });
+        const added = await routes.addTag(...post(other.reference, { tagId: id }));
+        expect(added.status).toBe(200);
+        expect(((await added.json()) as { tagging: CardTagging }).tagging.tags.map((tag) => tag.id)).toEqual([id]);
+      },
+    );
+
+    it("answers 400 invalid_request for a label that is empty, too long, not text or unprintable, and for both or neither field", async () => {
+      const report = await newReport();
+      const routes = routesAs("triager");
+      const bad: unknown[] = [
+        { label: "" },
+        { label: "   " },
+        { label: "x".repeat(41) },
+        { label: 7 },
+        { label: null },
+        { label: "Bad\u0000label" },
+        { label: "Fine", tagId: "slow" },
+        { label: "", tagId: "slow" },
+        {},
+        { tag: "slow" },
+        [],
+        "not json",
+      ];
+      for (const body of bad) {
+        expect(await codeOf(await routes.addTag(...post(report.reference, body)))).toEqual([400, "invalid_request"]);
+      }
+      expect(await staffTags()).toEqual([]);
+      expect((await tagging(report)).tags).toEqual([]);
+    });
+
+    it("answers 404 for an unknown report and makes no tag", async () => {
+      const routes = routesAs("triager");
+      expect(await codeOf(await routes.addTag(...post("ESQ-00000000", { label: fresh("Nowhere") })))).toEqual([
+        404,
+        "not_found",
+      ]);
+      expect(await codeOf(await routes.addTag(...post("not-a-reference", { label: fresh("Nowhere") })))).toEqual([
+        404,
+        "not_found",
+      ]);
+      expect(await staffTags()).toEqual([]);
+    });
+
+    it("refuses the attorney and a visitor with no persona, and makes no tag", async () => {
+      const report = await newReport();
+      for (const personaId of ["attorney", null] as const) {
+        const response = await routesAs(personaId).addTag(...post(report.reference, { label: fresh("Refused") }));
+        expect(await codeOf(response)).toEqual([403, "forbidden"]);
+      }
+      const denied = createTaggingHandlers({
+        getVisitor: () => ({ access: "denied", persona: null }),
+        getDb: () => handle.db,
+      });
+      expect(await codeOf(await denied.addTag(...post(report.reference, { label: fresh("Refused") })))).toEqual([
+        401,
+        "unauthorized",
+      ]);
+      expect(await staffTags()).toEqual([]);
+      expect((await tagging(report)).tags).toEqual([]);
+    });
   });
 });
