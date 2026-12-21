@@ -101,6 +101,12 @@ export function Board({
   const [profile, setProfile] = useState<Profile | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // The board a save was made from. Once a newer board arrives, the saved preview is taken down.
+  const [savedFrom, setSavedFrom] = useState<WorkItem[] | null>(null);
+  if (savedFrom !== null && savedFrom !== items) {
+    setSavedFrom(null);
+    setProfile(null);
+  }
 
   const filter = useMemo(() => ({ group, query }), [group, query]);
   const hrefFor = (reference: string | null) => boardHref(filter, reference);
@@ -195,7 +201,8 @@ export function Board({
     // Saved or refused as out of date, the board is read again.
     router.refresh();
     if (!saved) return;
-    setProfile(null);
+    // The preview stays up until the saved board arrives, so no card jumps back in between.
+    setSavedFrom(items);
     setHeld(null);
     setReviewing(false);
     setNotice(
@@ -367,6 +374,7 @@ export function Board({
               profile={profile}
               onChoose={(chosen) => {
                 setProfile(chosen);
+                setSavedFrom(null);
                 setHeld(null);
                 setNotice(null);
               }}
