@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
 import { WORD_REPORTS, seedWordReports } from "../lib/demo/word-reports.mjs";
-import { actAs, enterEsquire, queryDatabase } from "./support/app";
+import { actAs, enterEsquire, groupReports, queryDatabase } from "./support/app";
 import { e2eDatabaseUrl } from "./support/env.mjs";
 
 // Reach and Revenue previews on the Kanban, run against the actual app with
@@ -156,10 +156,8 @@ async function capture(page: Page, name: string): Promise<void> {
  */
 async function arrange(page: Page) {
   await actAs(page, "Triager");
-  const grouping = (reference: string, data: object) =>
-    page.request.post(`/api/inbox/reports/${reference}/grouping`, { data });
-  expect((await grouping(words[0] as string, { newGroupTitle: HEADINGS })).status()).toBe(200);
-  expect((await grouping(words[9] as string, { newGroupTitle: BLOCKED })).status()).toBe(200);
+  await groupReports(page, HEADINGS, words.slice(0, 9));
+  await groupReports(page, BLOCKED, words.slice(9));
   const groupIds = Object.fromEntries(
     (await queryDatabase<{ id: string; title: string }>("select id, title from feedback_groups")).map((row) => [
       row.title,
@@ -170,10 +168,6 @@ async function arrange(page: Page) {
   const blocked = `group:${groupIds[BLOCKED]}`;
   const missed = `report:${MISSED.reference}`;
   const delivering = `report:${DELIVERING.reference}`;
-  for (const reference of words.slice(1, 9)) {
-    expect((await grouping(reference, { groupId: groupIds[HEADINGS] })).status()).toBe(200);
-  }
-  expect((await grouping(words[10] as string, { groupId: groupIds[BLOCKED] })).status()).toBe(200);
   expect(
     (
       await page.request.post(`/api/inbox/reports/${MISSED.reference}/escalation`, {

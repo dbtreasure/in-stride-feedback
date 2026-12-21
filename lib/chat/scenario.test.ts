@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { findPersona } from "@/lib/access/persona";
 import { SCENARIOS } from "@/lib/scenarios/transcripts";
 import { createChatHandler, type ChatRunner, type Transcript } from "./handler";
 
@@ -30,8 +31,8 @@ function setup(options: { apiKey?: string; failingStore?: boolean } = {}) {
   const runAgent = vi.fn<ChatRunner>(async () => streamOf("Live ", "reply."));
   const logError = vi.fn();
   const handler = createChatHandler({
-    checkAccess: () => "granted",
-    getApiKey: () => options.apiKey,
+    getVisitor: () => ({ access: "granted", persona: findPersona("attorney") }),
+    getProviderEnv: () => ({ OPENAI_API_KEY: options.apiKey }),
     runAgent,
     transcript,
     scenarioPauseMs: 0,

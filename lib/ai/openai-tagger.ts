@@ -39,6 +39,7 @@ export function buildTaggerInput(input: TaggerInput): string {
   const tags = input.tags
     .map((tag) => `- id: ${tag.id} | ${tag.label}: ${tag.description}`)
     .join("\n");
+  const subject = input.emailSubject ? `email subject: ${input.emailSubject}\n` : "";
   const comment =
     input.comment === null
       ? "(none)"
@@ -58,7 +59,7 @@ export function buildTaggerInput(input: TaggerInput): string {
           .join("\n\n");
   return [
     `TAG LIST\n${tags}`,
-    `REPORT\nsource: ${input.source}\nrating: ${input.rating ?? "(none)"}\ncomment: ${comment}`,
+    `REPORT\nsource: ${input.source}\n${subject}rating: ${input.rating ?? "(none)"}\ncomment: ${comment}`,
     `WHY ESQUIRE ASKED (a model's note)\n${why}`,
     `CONVERSATION EXCERPT (oldest first)\n${transcript}`,
   ].join("\n\n");

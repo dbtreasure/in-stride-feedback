@@ -18,9 +18,9 @@
 //
 // and the code that writes new evidence calls `enqueueReassessment` in the
 // same transaction, having increased the version.
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Db } from "@/lib/db/client";
-import { reports, type Job } from "@/lib/db/schema";
+import { reports, tagProposals, type Job } from "@/lib/db/schema";
 import { ASSESSMENT_JOB_KINDS } from "@/lib/jobs/kinds";
 import { enqueueJob, type Tx } from "@/lib/jobs/runner";
 
@@ -76,6 +76,11 @@ export async function enqueueReassessment(
   tx: Tx,
   input: { reportId: string; now?: Date },
 ): Promise<Job[]> {
+  // Withdraw rating-only suggestions now, even if reassessment later fails.
+  // The report lock serializes this with storeIfEvidenceCurrent.
+  await tx.delete(tagProposals).where(
+    and(eq(tagProposals.reportId, input.reportId), eq(tagProposals.status, "proposed")),
+  );
   const written: Job[] = [];
   for (const kind of ASSESSMENT_JOB_KINDS) {
     written.push(await enqueueJob(tx, { kind, reportId: input.reportId, now: input.now }));

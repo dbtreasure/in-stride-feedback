@@ -2,9 +2,11 @@ import type { InboxRow } from "@/lib/inbox/rows";
 import type { GroupReview } from "@/lib/groups/view";
 import type { BoardLane, LinearLink, OwnerLane } from "@/lib/kanban/view";
 
+export type GroupMatch = { reference: string; groupId: string };
+
 export type GroupingAction =
-  | { type: "group"; references: string[]; title: string; groupId?: string }
-  | { type: "assign"; assignments: { reference: string; groupId: string }[] }
+  | { type: "group"; references: string[]; title: string; groupId?: string; excluded?: GroupMatch[] }
+  | { type: "assign"; assignments: GroupMatch[]; excluded?: GroupMatch[] }
   | { type: "split"; reference: string };
 
 export type StaffAction =

@@ -43,6 +43,7 @@ export function createProposeGroupHandler(getGrouper: () => Promise<Grouper>): J
         source: report.source,
         firmName: card.firmName,
         rating: card.rating,
+        emailSubject: card.emailSubject,
         comment: card.comment,
         commentAuthorship: card.commentAuthorship,
         excerpt: card.excerpt.map(({ role, content }) => ({ role, content })),

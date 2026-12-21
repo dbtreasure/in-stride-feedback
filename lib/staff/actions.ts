@@ -21,6 +21,7 @@ import type { StaffAction } from "./types";
 
 const reference = z.string().regex(/^ESQ-[0-9A-HJKMNP-TV-Z]{8}$/);
 const references = z.array(reference).min(1).max(500);
+const matches = z.array(z.strictObject({ reference, groupId: z.uuid() })).max(500);
 const key = z
   .string()
   .max(80)
@@ -33,14 +34,13 @@ export const actionSchema = z.discriminatedUnion("type", [
     references: references.min(2),
     title: z.string().trim().min(1).max(MAX_GROUP_TITLE_CHARS),
     groupId: z.uuid().optional(),
+    excluded: matches.optional(),
   }),
   z.strictObject({ type: z.literal("split"), reference }),
   z.strictObject({
     type: z.literal("assign"),
-    assignments: z
-      .array(z.strictObject({ reference, groupId: z.uuid() }))
-      .min(1)
-      .max(500),
+    assignments: matches.min(1),
+    excluded: matches.optional(),
   }),
   z.strictObject({ type: z.literal("vote"), key, voted: z.boolean() }),
   z.strictObject({

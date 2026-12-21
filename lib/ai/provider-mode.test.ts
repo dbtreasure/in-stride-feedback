@@ -1,11 +1,31 @@
+import { getGlobalTraceProvider, setTracingDisabled } from "@openai/agents";
 import { describe, expect, it } from "vitest";
 import { getProviderMode } from "./provider-mode";
-import { getClassifier, ProvidersRefusedError, MissingProviderConfigError } from "./providers";
+import {
+  getClassifier,
+  getGrouper,
+  getTagger,
+  MissingProviderConfigError,
+  ProvidersRefusedError,
+} from "./providers";
 
 const LOCAL_DB = "postgres://user:pw@127.0.0.1:54329/dev";
 const REMOTE_DB = "postgres://user:pw@db.example.com/prod";
 
 describe("provider mode", () => {
+  it.each([
+    ["tagging", getTagger],
+    ["grouping", getGrouper],
+    ["classification", getClassifier],
+  ] as const)(
+    "disables SDK trace export when %s loads before any chat request",
+    async (_, load) => {
+      setTracingDisabled(false);
+      await load({ OPENAI_API_KEY: "unused" });
+      expect(getGlobalTraceProvider().createTrace({ name: "test" }).toJSON()).toBeNull();
+    },
+  );
+
   it("uses the real providers unless told otherwise", () => {
     expect(getProviderMode({})).toEqual({ mode: "real" });
     expect(getProviderMode({ PROVIDER_MODE: " Real " })).toEqual({ mode: "real" });
