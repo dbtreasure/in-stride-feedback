@@ -1,6 +1,8 @@
 import { sql } from "drizzle-orm";
 import {
+  type AnyPgColumn,
   bigint,
+  boolean,
   check,
   index,
   integer,
@@ -235,11 +237,22 @@ export const reports = pgTable(
     promptId: uuid("prompt_id")
       .unique()
       .references(() => feedbackPrompts.id, { onDelete: "set null" }),
-    rating: reportRating("rating").notNull(),
+    /** Null only for a report received by email, which carries no rating. */
+    rating: reportRating("rating"),
     comment: text("comment"),
     commentSource: commentSource("comment_source"),
     commentedAt: timestamp("commented_at", { withTimezone: true }),
     evidenceVersion: integer("evidence_version").notNull().default(1), // counts up when a comment arrives; see lib/assessment/evidence.ts
+    // Inbound email (ticket 14); see lib/inbound/ingest.ts. All null or false unless the source is email.
+    /** The provider's id for the received email. Unique, so a repeated event creates nothing. */
+    inboundEmailId: text("inbound_email_id").unique(),
+    /** The sender's address and the subject as received: untrusted plain text. */
+    emailFrom: text("email_from"),
+    emailSubject: text("email_subject"),
+    /** True when the sender's address matched no known attorney (see GLOSSARY.md). */
+    unknownSender: boolean("unknown_sender").notNull().default(false),
+    /** The original report a follow-up cites. The original itself is never changed. */
+    followUpOf: uuid("follow_up_of").references((): AnyPgColumn => reports.id, { onDelete: "set null" }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -258,6 +271,17 @@ export const reports = pgTable(
       "reports_comment_length",
       sql`${table.comment} is null or char_length(${table.comment}) between 1 and 4000`,
     ),
+    index("reports_follow_up_of_idx").on(table.followUpOf),
+    check("reports_rating_unless_email", sql`${table.rating} is not null or ${table.source} = 'email'`),
+    check(
+      "reports_inbound_email_matches_source",
+      sql`(${table.source} = 'email') = (${table.inboundEmailId} is not null) and (${table.source} = 'email' or (${table.emailFrom} is null and ${table.emailSubject} is null and ${table.followUpOf} is null and not ${table.unknownSender}))`,
+    ),
+    check(
+      "reports_unknown_sender_unattributed",
+      sql`not ${table.unknownSender} or (${table.attorneyId} is null and ${table.firmId} is null)`,
+    ),
+    check("reports_follow_up_not_self", sql`${table.followUpOf} is null or ${table.followUpOf} <> ${table.id}`),
   ],
 );
 
@@ -558,3 +582,127 @@ export const receipts = pgTable(
 );
 
 export type Receipt = typeof receipts.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// Feedback groups (ticket 08). What AI proposes is kept in `group_proposals`,
+// apart from what a staff member decided in `report_groupings`: no report is
+// in a feedback group, and none stands alone, until a staff member says so.
+// ---------------------------------------------------------------------------
+
+/** A group AI suggested is a proposal until a staff member approves it. */
+export const FEEDBACK_GROUP_STATUSES = ["proposed", "approved"] as const;
+export type FeedbackGroupStatus = (typeof FEEDBACK_GROUP_STATUSES)[number];
+export const feedbackGroupStatus = pgEnum("feedback_group_status", FEEDBACK_GROUP_STATUSES);
+
+/** A feedback group: reports describing the same underlying problem (see GLOSSARY.md). */
+export const feedbackGroups = pgTable(
+  "feedback_groups",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    title: text("title").notNull().unique(),
+    status: feedbackGroupStatus("status").notNull().default("proposed"),
+    /**
+     * True only for a group written by the rehearsal seed, which approves it
+     * without any AI run or staff decision. Such a group proves nothing about
+     * classification and is labelled wherever it is shown.
+     */
+    rehearsal: boolean("rehearsal").notNull().default(false),
+    /** The staff persona who first approved it. */
+    approvedBy: text("approved_by").references(() => personas.id),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check("feedback_groups_title_length", sql`char_length(${table.title}) between 1 and 120`),
+    check(
+      "feedback_groups_approval_complete",
+      sql`(${table.status} = 'approved') = (${table.approvedBy} is not null) and (${table.approvedBy} is null) = (${table.approvedAt} is null)`,
+    ),
+  ],
+);
+
+/** How a report's grouping was decided: by approving AI's proposal, or by hand. */
+export const GROUPING_ORIGINS = ["proposal", "manual"] as const;
+export type GroupingOrigin = (typeof GROUPING_ORIGINS)[number];
+export const groupingOrigin = pgEnum("grouping_origin", GROUPING_ORIGINS);
+
+/**
+ * Where a staff member put a report: in a feedback group, or standing alone
+ * (no group). A report has at most one row, and none until a staff member
+ * decides. Counts of reports, firms and revenue read only this table.
+ */
+export const reportGroupings = pgTable(
+  "report_groupings",
+  {
+    reportId: uuid("report_id")
+      .primaryKey()
+      .references(() => reports.id, { onDelete: "cascade" }),
+    /** Null when the report stands alone. */
+    groupId: uuid("group_id").references(() => feedbackGroups.id, { onDelete: "cascade" }),
+    origin: groupingOrigin("origin").notNull(),
+    /** The staff persona who decided. */
+    decidedBy: text("decided_by")
+      .notNull()
+      .references(() => personas.id),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [index("report_groupings_group_idx").on(table.groupId)],
+);
+
+/**
+ * What became of AI's proposal for a report. `held` is a staff member's
+ * decision to keep the report out of the proposed group for now; it stays
+ * listed under that group as held for review.
+ */
+export const GROUP_PROPOSAL_STATUSES = ["proposed", "approved", "held", "dismissed"] as const;
+export type GroupProposalStatus = (typeof GROUP_PROPOSAL_STATUSES)[number];
+export const groupProposalStatus = pgEnum("group_proposal_status", GROUP_PROPOSAL_STATUSES);
+
+/**
+ * AI's proposal for one report: a feedback group (existing, or new and itself
+ * still a proposal) or standing alone, with its reason, and the report it
+ * looks like a duplicate of, if any. One row per report; a later AI run
+ * replaces it only while no staff member has decided it.
+ */
+export const groupProposals = pgTable(
+  "group_proposals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    reportId: uuid("report_id")
+      .notNull()
+      .unique()
+      .references(() => reports.id, { onDelete: "cascade" }),
+    /** Null when AI proposed that the report stand alone. */
+    groupId: uuid("group_id").references(() => feedbackGroups.id, { onDelete: "cascade" }),
+    reason: text("reason").notNull(),
+    /** The earlier report this one looks like a duplicate of, and why. */
+    duplicateOfReportId: uuid("duplicate_of_report_id").references(() => reports.id, {
+      onDelete: "set null",
+    }),
+    duplicateReason: text("duplicate_reason"),
+    status: groupProposalStatus("status").notNull().default("proposed"),
+    /** The job that produced it, and the evidence version that job read. */
+    jobId: uuid("job_id").references(() => jobs.id, { onDelete: "set null" }),
+    evidenceVersion: integer("evidence_version"),
+    decidedBy: text("decided_by").references(() => personas.id),
+    decidedAt: timestamp("decided_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("group_proposals_group_idx").on(table.groupId),
+    check(
+      "group_proposals_decision_complete",
+      sql`(${table.status} = 'proposed') = (${table.decidedBy} is null) and (${table.decidedBy} is null) = (${table.decidedAt} is null)`,
+    ),
+  ],
+);
+
+export type FeedbackGroup = typeof feedbackGroups.$inferSelect;
+export type ReportGrouping = typeof reportGroupings.$inferSelect;
+export type GroupProposal = typeof groupProposals.$inferSelect;

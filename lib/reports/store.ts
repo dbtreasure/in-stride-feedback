@@ -1,5 +1,6 @@
 import { randomInt } from "node:crypto";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { enqueueReassessment } from "@/lib/assessment/evidence";
 import type { Db } from "@/lib/db/client";
 import {
@@ -18,7 +19,7 @@ import {
   type ReportRating,
   type ReportSource,
 } from "@/lib/db/schema";
-import { PROPOSE_TAGS_JOB } from "@/lib/jobs/kinds";
+import { PROPOSE_GROUP_JOB, PROPOSE_TAGS_JOB } from "@/lib/jobs/kinds";
 import { enqueueJob } from "@/lib/jobs/runner";
 import { queueReceipt } from "@/lib/receipts/store";
 
@@ -48,7 +49,7 @@ export function newReference(): string {
   return `ESQ-${id}`;
 }
 
-function isUniqueViolationOn(error: unknown, constraint: string): boolean {
+export function isUniqueViolationOn(error: unknown, constraint: string): boolean {
   for (let e: unknown = error; typeof e === "object" && e !== null; ) {
     if ("code" in e && e.code === "23505") {
       return "constraint" in e && e.constraint === constraint;
@@ -58,8 +59,18 @@ function isUniqueViolationOn(error: unknown, constraint: string): boolean {
   return false;
 }
 
+/**
+ * A report with a rating: every report made in Esquire. Only a report
+ * received by email has none.
+ */
+export type RatedReport = Report & { rating: ReportRating };
+
+export function isRatedReport(report: Report): report is RatedReport {
+  return report.rating !== null;
+}
+
 export interface SaveRatingResult {
-  report: Report;
+  report: RatedReport;
   /** False when this submission had already been saved (a retry). */
   created: boolean;
 }
@@ -157,12 +168,13 @@ export async function saveRating(
           .returning();
         if (report) {
           await enqueueJob(tx, { kind: PROPOSE_TAGS_JOB, reportId: report.id });
+          await enqueueJob(tx, { kind: PROPOSE_GROUP_JOB, reportId: report.id });
           // The report's one receipt. Nothing else ever queues one.
           await queueReceipt(tx, report.id);
         }
         return report;
       });
-      if (inserted) return { report: inserted, created: true };
+      if (inserted && isRatedReport(inserted)) return { report: inserted, created: true };
       break;
     } catch (error) {
       // The prompt was already answered under another submission key: that
@@ -172,7 +184,7 @@ export async function saveRating(
           .select()
           .from(reports)
           .where(eq(reports.promptId, input.promptId));
-        if (answered) return { report: answered, created: false };
+        if (answered && isRatedReport(answered)) return { report: answered, created: false };
       }
       // A random reference collided with an existing one: draw another.
       if (!isUniqueViolationOn(error, "reports_reference_unique")) throw error;
@@ -183,7 +195,7 @@ export async function saveRating(
     .select()
     .from(reports)
     .where(eq(reports.submissionKey, input.submissionKey));
-  if (!existing) {
+  if (!existing || !isRatedReport(existing)) {
     throw new Error("Could not save the rating. Please try again.");
   }
   return { report: existing, created: false };
@@ -300,7 +312,8 @@ export async function addComment(
         eq(reports.conversationId, input.conversationId),
       ),
     );
-  if (!target) return { status: "not_found" };
+  // A report without a rating came by email: it was made in no conversation.
+  if (!target || target.rating === null) return { status: "not_found" };
 
   const suggestion = target.suggestions?.[target.rating]?.trim();
   const source: CommentSource = !suggestion
@@ -333,7 +346,7 @@ export async function getReportByReference(
 export async function getLatestFormReport(
   db: Db,
   conversationId: string,
-): Promise<Report | null> {
+): Promise<RatedReport | null> {
   if (!isConversationId(conversationId)) return null;
   const [report] = await db
     .select()
@@ -346,14 +359,15 @@ export async function getLatestFormReport(
     )
     .orderBy(desc(reports.createdAt))
     .limit(1);
-  return report ?? null;
+  return report && isRatedReport(report) ? report : null;
 }
 
 /** A report as the In Stride Inbox lists it: the raw submission and who sent it. */
 export interface ListedReport {
   reference: string;
   source: ReportSource;
-  rating: ReportRating;
+  /** Null for a report received by email: it carries no rating. */
+  rating: ReportRating | null;
   comment: string | null;
   commentSource: CommentSource | null;
   conversationId: string | null;
@@ -361,12 +375,17 @@ export interface ListedReport {
   attorneyName: string | null;
   firmName: string | null;
   createdAt: Date;
+  /** True for an emailed report whose sender matched no known attorney. */
+  unknownSender: boolean;
+  /** The reference of the original report, when this one is a follow-up. */
+  followUpOf: string | null;
 }
 
 const LISTED_REPORTS_LIMIT = 200;
 
 /** Every report, newest first, for staff. Never for an attorney. */
 export async function listReports(db: Db): Promise<ListedReport[]> {
+  const original = alias(reports, "original");
   return db
     .select({
       reference: reports.reference,
@@ -378,10 +397,13 @@ export async function listReports(db: Db): Promise<ListedReport[]> {
       attorneyName: attorneys.name,
       firmName: firms.name,
       createdAt: reports.createdAt,
+      unknownSender: reports.unknownSender,
+      followUpOf: original.reference,
     })
     .from(reports)
     .leftJoin(attorneys, eq(attorneys.id, reports.attorneyId))
     .leftJoin(firms, eq(firms.id, reports.firmId))
+    .leftJoin(original, eq(original.id, reports.followUpOf))
     .orderBy(desc(reports.createdAt), desc(reports.id))
     .limit(LISTED_REPORTS_LIMIT);
 }

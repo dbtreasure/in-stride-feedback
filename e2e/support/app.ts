@@ -112,3 +112,40 @@ export async function addTag(tagging: Locator, label: string): Promise<void> {
   await tagging.getByLabel("Add a tag").fill(label);
   await tagging.getByRole("option", { name: label, exact: true }).click();
 }
+
+/** A scripted answer for the fake grouping model; see lib/ai/fake-grouper.ts. */
+export interface GrouperStep {
+  /** The group's title: the existing group with it, else a new one. Left out, stand alone. */
+  group?: string;
+  reason?: string;
+  duplicateOf?: string;
+  duplicateOfSameFirm?: boolean;
+  fail?: boolean;
+  hold?: boolean;
+}
+
+/**
+ * Scripts the fake grouping model: `steps` answer the next calls in order;
+ * after them a call is answered by the first of `rules` its report's comment
+ * matches, else by `fallback`. `release` first lets go of any call being
+ * held. With no arguments every report is proposed to stand alone.
+ */
+export async function scriptGrouper(
+  page: Page,
+  script: {
+    steps?: GrouperStep[];
+    rules?: { commentIncludes: string[]; step: GrouperStep }[];
+    fallback?: GrouperStep;
+    release?: boolean;
+  } = {},
+): Promise<void> {
+  const response = await page.request.post("/api/test/providers", {
+    data: {
+      grouper: script.steps ?? [],
+      grouperRules: script.rules ?? [],
+      grouperFallback: script.fallback ?? {},
+      ...(script.release ? { releaseGrouper: true } : {}),
+    },
+  });
+  expect(response.status()).toBe(200);
+}

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { EmailSection } from "@/components/inbound/EmailSection";
 import type { ReportContext } from "@/lib/inbox/rows";
 import { reportTitle, sourceLabel, triageStatusLabel } from "@/lib/inbox/view";
 import {
@@ -26,14 +27,15 @@ export function TriageCard({
   children,
 }: {
   card: TriageCardView;
-  context: ReportContext;
+  /** The task, account and triage status. Left out where only the card was read. */
+  context?: ReportContext;
   /** A quiet line beside the top line, such as "this report changed while open". */
   notice?: ReactNode;
   children?: ReactNode;
 }) {
   const headingId = `triage-card-${card.reference}`;
-  const authorship = authorshipLabel(card.commentAuthorship);
-  const mrr = context.firmMonthlyRecurringRevenueCents;
+  const authorship = authorshipLabel(card.commentAuthorship, card);
+  const mrr = context?.firmMonthlyRecurringRevenueCents ?? null;
 
   return (
     <article className="report" aria-labelledby={headingId} data-testid="triage-card">
@@ -41,14 +43,21 @@ export function TriageCard({
         <div className="report-cap">
           <div className="cap">
             Report <span data-testid="triage-card-reference">{card.reference}</span> ·{" "}
-            {context.source === "email" ? "" : "Esquire · "}
-            {sourceLabel(context.source)} ·{" "}
-            <span data-testid="triage-card-status">{triageStatusLabel(context.needsTriage)}</span>
+            {card.source === "email" ? "" : "Esquire · "}
+            <span data-testid="report-source">{sourceLabel(card.source)}</span>
+            {context && (
+              <>
+                {" · "}
+                <span data-testid="triage-card-status">
+                  {triageStatusLabel(context.needsTriage)}
+                </span>
+              </>
+            )}
           </div>
           {notice}
         </div>
         <h2 id={headingId} data-testid="triage-card-title">
-          {reportTitle(context)}
+          {reportTitle({ taskTitle: context?.taskTitle ?? null, source: card.source })}
         </h2>
         <span className="dim">
           <span data-testid="triage-card-customer">{customerLabel(card.customerName)}</span> ·{" "}
@@ -56,15 +65,24 @@ export function TriageCard({
           {mrr !== null && <> · {mrr === 0 ? "Trial" : "Paid customer"}</>} ·{" "}
           <time dateTime={card.createdAt}>{createdLabel(card.createdAt)}</time>
         </span>
+        <EmailSection card={card} />
       </div>
 
       <div className="quote">
-        <b data-testid="triage-card-rating" data-rating={card.rating ?? "none"}>
-          {ratingLabel(card.rating)}
-        </b>
+        {card.rating === null ? (
+          // An emailed report carries no rating: say so plainly, not as a rating.
+          <small data-testid="triage-card-rating" data-rating="none">
+            {ratingLabel(card.rating)}
+          </small>
+        ) : (
+          <b data-testid="triage-card-rating" data-rating={card.rating}>
+            {ratingLabel(card.rating)}
+          </b>
+        )}
         {card.comment === null ? (
           <p>
-            Rating only · <span data-testid="triage-card-comment">{commentLabel(card.comment)}</span>
+            {card.rating !== null && "Rating only · "}
+            <span data-testid="triage-card-comment">{commentLabel(card.comment)}</span>
           </p>
         ) : (
           <>

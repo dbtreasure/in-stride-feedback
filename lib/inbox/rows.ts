@@ -23,13 +23,18 @@ export type InboxRow = {
   title: string;
   /** Null when the report is attributed to no firm. */
   firmName: string | null;
-  rating: ReportRating;
+  /** Null for a report that carries no rating, such as one received by email. */
+  rating: ReportRating | null;
   comment: string | null;
   commentSource: CommentSource | null;
   source: ReportSource;
   needsTriage: boolean;
   /** True when a triager has asked for urgent review. The reason stays on the card. */
   escalated: boolean;
+  /** True for an emailed report whose address matched no known attorney. */
+  unknownSender: boolean;
+  /** The reference of the original report, when this one is a follow-up. */
+  followUpOf: string | null;
 };
 
 /** Every report as the Inbox lists it, newest first. */
@@ -64,6 +69,8 @@ export async function listInboxRows(db: Db): Promise<InboxRow[]> {
         undecidedProposalCount: fact?.undecidedProposalCount ?? 0,
       }),
       escalated: report.escalated,
+      unknownSender: report.unknownSender,
+      followUpOf: report.followUpOf,
     };
   });
 }

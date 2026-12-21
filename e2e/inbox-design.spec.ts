@@ -245,23 +245,28 @@ test("the report leads with title, customer, rating, quote and wording source, t
   await expect(chips).toHaveCount(0);
 
   // Unticking dismisses on confirm; the ticked one becomes a tag. The panel
-  // is then the compact confirmed view, which says "confirmed" once.
+  // then reads "Labels confirmed", once, and stays directly editable: each
+  // tag a chip with its own ×, the picker right there, no "Edit labels" gate.
   await slow.uncheck();
   await tagging.getByRole("button", { name: "Confirm labels" }).click();
   await expect(tagging.getByRole("heading", { name: "Labels confirmed" })).toBeVisible();
   await expect(chips).toHaveText([/Incomplete work/]);
   await expect(tagging.getByText(/confirmed/i)).toHaveCount(1);
   await expect(tagging.getByRole("checkbox")).toHaveCount(0);
-  await expect(tagging.getByRole("button", { name: /^Remove tag/ })).toHaveCount(0);
+  await expect(tagging.getByRole("button", { name: "Confirm labels" })).toHaveCount(0);
+  await expect(tagging.getByRole("button", { name: "Edit labels" })).toHaveCount(0);
   await expect(tagging.getByTestId("tagging-job-state")).toHaveText("");
   await expect(card.getByTestId("triage-card-status")).toHaveText("Triaged");
-
-  // Edit labels returns to the chips, each with its remove control.
-  await tagging.getByRole("button", { name: "Edit labels" }).click();
+  const chip = chips.first();
+  await expect(chip).toHaveCSS("background-color", "rgb(246, 248, 247)");
   await expect(
-    tagging.getByRole("button", { name: "Remove tag Incomplete work", exact: true }),
-  ).toBeVisible();
-  await tagging.getByRole("button", { name: "Confirm labels" }).click();
+    chip.getByRole("button", { name: "Remove tag Incomplete work", exact: true }),
+  ).toHaveText("×");
+  await expect(tagging.getByRole("combobox", { name: "Add a tag" })).toBeVisible();
+  await addTag(tagging, "Praise");
+  await expect(chips).toHaveText([/Incomplete work/, /Praise/]);
+  await tagging.getByRole("button", { name: "Remove tag Praise", exact: true }).click();
+  await expect(chips).toHaveText([/Incomplete work/]);
   await expect(tagging.getByRole("heading", { name: "Labels confirmed" })).toBeVisible();
 
   // Context: three short sections from what was recorded.
@@ -360,7 +365,8 @@ test("the tag picker searches saved tags by typing and never offers to create on
   // Typing narrows the saved tags, whatever the case; the keyboard applies one.
   await picker.fill("EXPORT");
   await expect(picker).toHaveAttribute("aria-expanded", "true");
-  await expect(options).toHaveText(["Word export"]);
+  // "Export" is part of a saved tag's name but not itself one, so it may be created.
+  await expect(options).toHaveText(["Word export", "Create “EXPORT”"]);
   await picker.fill("o");
   expect(await options.count()).toBeGreaterThan(1);
   await picker.fill("  word   EXPORT ");
@@ -719,11 +725,13 @@ test("Next report follows the list as it is filtered, and is absent when there i
   const next = tagging.getByRole("link", { name: "Next report →" });
 
   // Tag the middle report: confirmed, with the next row of Recent on offer.
+  await expect(tagging.getByTestId("tagging-job-state")).toHaveAttribute("data-state", "done");
   await expect(next).toHaveCount(0);
   await addTag(tagging, "Slow");
-  await tagging.getByRole("button", { name: "Confirm labels" }).click();
   await expect(tagging.getByRole("heading", { name: "Labels confirmed" })).toBeVisible();
   await expect(next).toHaveAttribute("href", `/inbox/${oldest}`);
+  // The list offers the group review too, by name.
+  await expect(page.getByTestId("inbox-groups-link")).toHaveAttribute("href", "/inbox/groups");
 
   // Under Needs triage the report has left the list: next is that list's first.
   await page.getByRole("button", { name: /^Needs triage/ }).click();
@@ -735,9 +743,9 @@ test("Next report follows the list as it is filtered, and is absent when there i
 
   // The last report of the list offers no next one.
   await page.getByRole("button", { name: "Recent" }).click();
-  await page.goto(`/inbox/${oldest}`);
+  const last = await page.getByTestId("inbox-report").last().locator("a").getAttribute("href");
+  await page.goto(last ?? "/inbox");
   await addTag(tagging, "Slow");
-  await tagging.getByRole("button", { name: "Confirm labels" }).click();
   await expect(tagging.getByRole("heading", { name: "Labels confirmed" })).toBeVisible();
   await expect(next).toHaveCount(0);
 });

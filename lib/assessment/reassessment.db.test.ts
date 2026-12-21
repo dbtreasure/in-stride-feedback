@@ -88,12 +88,15 @@ const useInbox = (report: Report, now: Date) =>
 const tagging = async (report: Report) =>
   (await getCardTagging(handle.db, report.reference)) as CardTagging;
 
-/** The report's assessment jobs, oldest first. Its one receipt job is not among them. */
+/**
+ * The report's tag assessment jobs, oldest first. Its one receipt job is not
+ * among them, nor its group proposal jobs, which lib/groups covers.
+ */
 const jobsOf = (report: Report) =>
   handle.db
     .select()
     .from(jobs)
-    .where(and(eq(jobs.reportId, report.id), inArray(jobs.kind, [...ASSESSMENT_JOB_KINDS])))
+    .where(and(eq(jobs.reportId, report.id), eq(jobs.kind, PROPOSE_TAGS_JOB)))
     .orderBy(asc(jobs.createdAt), asc(jobs.id));
 
 const by = (report: Report, tagId: string) => ({

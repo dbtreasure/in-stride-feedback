@@ -39,6 +39,19 @@ describe("triage card wording", () => {
 
   it("has no authorship wording when there is no comment", () => {
     expect(authorshipLabel(null)).toBeNull();
+    expect(authorshipLabel(null, { source: "email", unknownSender: true })).toBeNull();
+  });
+
+  it("never credits an attorney with an unknown sender's email", () => {
+    const unknown = authorshipLabel("written", { source: "email", unknownSender: true });
+    expect(unknown).toBe("Written by the email sender");
+    expect(unknown).not.toMatch(/attorney/i);
+    expect(authorshipLabel("written", { source: "email", unknownSender: false })).toBe(
+      "Written by the attorney, by email",
+    );
+    expect(authorshipLabel("written", { source: "form", unknownSender: false })).toBe(
+      "Written by the attorney",
+    );
   });
 
   it("reads a rating without a comment as no comment, never blank", () => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { PersonaRole } from "@/lib/db/schema";
 import { announceOwnChange } from "@/lib/inbox/own-change";
 import {
@@ -65,6 +65,10 @@ export function InternalSection({
   const [shown, setShown] = useState<"voters" | "urgency" | null>(null);
   const reasonField = useRef<HTMLTextAreaElement>(null);
   const reasonId = useId();
+  // The reason field is the next thing to do once asked for: put the caret in it.
+  useEffect(() => {
+    if (asking) reasonField.current?.focus();
+  }, [asking]);
   const base = `/api/inbox/reports/${reference}`;
 
   // The server read the card again (it changed while open): show that. What
@@ -179,11 +183,7 @@ export function InternalSection({
           <button
             type="button"
             aria-expanded={asking}
-            onClick={() => {
-              setAsking(true);
-              // The reason field is the next thing to do: put the caret in it.
-              requestAnimationFrame(() => reasonField.current?.focus());
-            }}
+            onClick={() => setAsking(true)}
           >
             Request urgent product review
           </button>

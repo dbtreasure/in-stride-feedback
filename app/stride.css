@@ -275,7 +275,47 @@
   font-size: 12px;
 }
 
+.stride-context .row-flag {
+  font-weight: 550;
+}
+
+.stride-context .groups-link {
+  display: block;
+  padding: 0 10px 10px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.stride-context .groups-link:hover {
+  text-decoration: underline;
+}
+
 /* The report's lead. */
+.stride-context .origin {
+  display: grid;
+  gap: 2px;
+  margin-top: 6px;
+  font-size: 12px;
+}
+
+.stride-context .origin a {
+  color: var(--accent);
+}
+
+.stride-context .origin .inline {
+  display: inline;
+}
+
+.stride-context .origin .inline li {
+  display: inline;
+}
+
+.stride-context .origin .inline li + li::before {
+  content: " · ";
+}
+
 .stride-context .report-cap {
   display: flex;
   flex-wrap: wrap;
@@ -368,8 +408,11 @@
 }
 
 .stride-context .chip-remove {
+  /* A 24px target that does not change the chip's size. */
+  min-width: 24px;
+  min-height: 24px;
   margin: -5px -7px -5px 3px;
-  padding: 2px 6px;
+  padding: 0 6px;
   border: 0;
   background: transparent;
   color: var(--faint);
@@ -379,16 +422,6 @@
 
 .stride-context .chip-remove:hover {
   color: var(--ink);
-}
-
-/* Confirmed: the tags as one plain line, as the walkthrough shows them. */
-.stride-context .task .plain {
-  gap: 0;
-}
-
-.stride-context .task .plain li + li::before {
-  content: " · ";
-  white-space: pre;
 }
 
 .stride-context a.button {
@@ -858,4 +891,17 @@ body:has(.stride-context) .topbar {
   margin: 0 auto;
   background: transparent;
   border-bottom: 0;
+}
+
+/* The group review sits in the Inbox's report pane: the frame is the Inbox's. */
+.stride-context .group-review {
+  max-width: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+}
+
+.stride-context .group-review .gr-main {
+  padding: 0;
 }

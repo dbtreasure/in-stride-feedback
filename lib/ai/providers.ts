@@ -1,5 +1,6 @@
 // Server only. Chooses the adapter for each provider from the provider mode.
 import type { Classifier } from "./classifier";
+import type { Grouper } from "./grouper";
 import { getProviderMode } from "./provider-mode";
 import type { Tagger } from "./tagger";
 
@@ -41,4 +42,15 @@ export async function getTagger(env: Env): Promise<Tagger> {
   }
   if (!env.OPENAI_API_KEY?.trim()) throw new MissingProviderConfigError();
   return (await import("./openai-tagger")).openAiTagger;
+}
+
+/** The grouping model. Throws when providers are refused or the real one is not configured. */
+export async function getGrouper(env: Env): Promise<Grouper> {
+  const mode = getProviderMode(env);
+  if (mode.mode === "refused") throw new ProvidersRefusedError(mode.reason);
+  if (mode.mode === "fake") {
+    return (await import("./fake-grouper")).fakeGrouper;
+  }
+  if (!env.OPENAI_API_KEY?.trim()) throw new MissingProviderConfigError();
+  return (await import("./openai-grouper")).openAiGrouper;
 }

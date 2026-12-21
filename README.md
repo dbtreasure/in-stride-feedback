@@ -26,8 +26,8 @@ Then edit `.env.local`:
 | `DEV_POSTGRES_PASSWORD` | local Docker only | for `npm run db:up` | Password for the local development database. Must match the one in `DATABASE_URL`. |
 | `DEMO_ACCESS_CODE` | server | on deployments | Shared access code, at least 16 characters. See [Access gate](#access-gate). |
 | `TEST_INBOX_EMAIL` | server, and `npm run db:seed` | for receipts | The one address the app may ever email. Every receipt goes here, whatever address an attorney has; it is also given to the seeded attorney the attorney persona acts as. Use a test inbox you own. Unset, no receipt is sent and the seeded attorney gets a placeholder that cannot receive mail. |
-| `INBOUND_EMAIL_ADDRESS` | server | for receipts | The address attorneys write to. A receipt's follow-up link starts an email to it. Unset, no receipt is sent. |
-| `RESEND_API_KEY` | server | for receipts | Key for the email provider (Resend). Use a personal development key. Unset, sending a receipt fails and is retried. |
+| `INBOUND_EMAIL_ADDRESS` | server | for receipts and inbound email | The address attorneys write to. A receipt's follow-up link starts an email to it, and only email sent to it becomes a report. Unset, no receipt is sent and every received-email event is refused (answered 500, so the provider sends it again). |
+| `RESEND_API_KEY` | server | for receipts and inbound email | Key for the email provider (Resend). Use a personal development key. Unset, sending a receipt fails and is retried, and a received email cannot be fetched. |
 | `RESEND_WEBHOOK_SECRET` | server | for delivery status | Signing secret of the Resend webhook (`whsec_...`). Unset, the webhook route refuses every request. |
 | `NEXT_PUBLIC_POSTHOG_KEY` | browser | no | PostHog project token. Unset disables analytics and the library is never downloaded. |
 | `NEXT_PUBLIC_POSTHOG_HOST` | browser | no | PostHog ingestion host. Defaults to `https://us.i.posthog.com`. |
@@ -72,6 +72,8 @@ npm run test:db
 | `npm run db:down` | Stops the container. Data stays in the volume. |
 | `npm run db:migrate` | Applies any migrations in `drizzle/` that have not run yet. Safe to repeat. |
 | `npm run db:seed` | Writes the demo data: fictional firms with monthly recurring revenue, attorneys and the three demo personas (`lib/demo/data.mjs`), and the list report tags are chosen from (`lib/tags/catalog.mjs`). Safe to repeat; rows keep their ids. Reports cannot be attributed until this has run. |
+| `npm run db:seed:word-reports` | Inserts eleven fictional Word export reports raw, each with its pending assessment jobs (`lib/demo/word-reports.mjs`). Nothing is tagged or grouped by the script: the jobs run when the Inbox is next used, through the real providers or the fake, and a triager approves what was proposed at `/inbox/groups`. Run after `db:seed`. Safe to repeat. |
+| `npm run db:seed:rehearsal-groups` | **Rehearsal only.** Writes those eleven reports already sorted into two approved feedback groups (`lib/demo/rehearsal-groups.mjs`), with no AI run and no staff decision behind them. The groups are marked `rehearsal` and labelled as rehearsal data on screen. They prove nothing about grouping and no check uses them. |
 | `npm run db:generate` | After editing `lib/db/schema.ts`, writes a new SQL migration into `drizzle/`. Commit it. |
 | `npm run test:db` | Runs the persistence tests against the real database in `DATABASE_URL`, which must be migrated and seeded. They remove only the rows they create. |
 
@@ -189,7 +191,7 @@ Observed on 2026-12-20, three runs, same result each time: the complete review w
   task (a unique constraint on `feedback_prompts.task_id`). Complete work,
   the start of a correction, or an explicit complaint can prompt; work that
   looks incomplete does not, and does not use up the task's prompt.
-- `lib/ai/` — the classifier and tagging-model interfaces, each with a real
+- `lib/ai/` — the classifier, tagging-model and grouping-model interfaces, each with a real
   adapter (OpenAI, structured output) and a controllable fake. See [Provider mode](#provider-mode).
 - `lib/jobs/` — background work as rows in a Postgres `jobs` table
   ([ADR 0002](docs/adr/0002-postgres-jobs-table-for-background-work.md)). A
@@ -210,6 +212,25 @@ Observed on 2026-12-20, three runs, same result each time: the complete review w
   doing. A later AI run never changes what a staff member decided. **The real
   tagging adapter (`lib/ai/openai-tagger.ts`) has not been run against
   OpenAI; only the fake has been exercised.**
+- `lib/groups/` — feedback groups. Each new report also gets a job that
+  shows AI the report and every existing group, and asks for an existing
+  group, a new one, or standing alone, with a reason and any likely
+  duplicate. Its answer is stored apart from what staff decide
+  (`group_proposals`, and `report_groupings` for decisions): nothing is in a
+  group, and no report stands alone, until a triager or product owner says
+  so. The group review at `/inbox/groups` lists every original report under
+  its proposed group; the link opens the report over the review, and the
+  separate checkbox holds a report back when the group is approved. A held
+  report stays listed as held for review, and a later AI run leaves it and
+  every approved membership alone. Counts (`getGroupCounts`,
+  `listApprovedGroups`, `listStandAloneReports`) read staff decisions only:
+  reports, distinct firms and those firms' summed monthly recurring revenue.
+  A firm with several reports counts once, a report with no firm counts for
+  none, and internal upvotes are no part of them. **The real grouping
+  adapter (`lib/ai/openai-grouper.ts`) has not been run against OpenAI; only
+  the fake, which answers as scripted, has been exercised, so nothing yet
+  shows how the model partitions the eleven Word reports.** Two runners
+  asking the model at once do not see each other's new groups.
 - `lib/assessment/` — the evidence version rule. A report's evidence version
   increases when a comment arrives, and the comment writes a reassessment job
   in the same transaction. A job reads the version before the evidence and
@@ -236,6 +257,29 @@ Observed on 2026-12-20, three runs, same result each time: the complete review w
   been run against Resend: no account exists yet, no email has been sent, and
   what they assume about Resend's API is listed at the top of each file. Only
   the fake provider and a stubbed `fetch` have been exercised.**
+- `lib/inbound/` — inbound email. The same signed webhook takes
+  `email.received`. The event only names an email, so the message is fetched
+  through the email reader (`lib/email/reader.ts`: real adapter
+  `resend-reader.ts`, fake `fake-reader.ts`) and `ingestInboundEmail` turns it
+  into one report: source email, no rating, the message as its comment. The
+  provider's email id is unique on `reports`, so a repeated event creates
+  nothing. A sender whose address is a seeded attorney's is attributed to that
+  attorney and firm and queued one receipt; any other sender is kept as an
+  unknown sender, attributed to no firm and sent no receipt. A known report
+  reference in the subject makes the report a follow-up linked to the original
+  (`follow_up_of`), which is never changed. `countDistinctFirms`
+  (`lib/reports/firms.ts`) is the rule for firm counts: an original and its
+  follow-up count a firm once, an unknown sender counts for none. The report
+  gets the same assessment jobs as any other, started the next time the Inbox
+  is used. The email is untrusted: its text is cut to size, stored and shown
+  as plain text, and its HTML is never rendered (`lib/inbound/text.ts`). The
+  From header is taken as given; nothing yet checks the provider's SPF, DKIM
+  or DMARC result. **None of this has been run against Resend. The route
+  tests use fixtures constructed from Resend's documentation, not captured
+  payloads (`lib/inbound/fixtures/README.md`); the event name, its fields, the
+  fetch endpoint and whether the managed inbound address works without a
+  verified domain are all unverified. Inbound email against a deployed app is
+  a manual check still to be done and recorded here.**
 - `app/api/chat/route.ts` — the Node.js route. Wires the environment and the
   agent into the handler.
 - `lib/chat/handler.ts` — validates the request, checks configuration, runs the

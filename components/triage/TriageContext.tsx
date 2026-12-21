@@ -152,7 +152,9 @@ export function TriageContext({
               <span data-testid="triage-card-trigger-outcome">{why.outcome}</span>.{" "}
             </>
           )}
-          <span data-testid="triage-card-trigger-reason">{why.reason}</span>
+          <span data-testid="triage-card-trigger-reason">
+            {context.source === "email" ? "Esquire did not ask. This report arrived by email." : why.reason}
+          </span>
         </p>
         {card.trigger && (
           <>

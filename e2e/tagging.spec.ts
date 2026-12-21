@@ -95,8 +95,8 @@ test("a triager approves and corrects the tags AI proposed", async ({ page }) =>
     { tag_id: "word_export", status: "approved" },
   ]);
 
-  // Correct the other: add the right tag by hand.
-  await tagging.getByRole("button", { name: "Edit labels" }).click();
+  // Correct the other: add the right tag by hand, with nothing to open first.
+  await expect(tagging.getByRole("button", { name: "Edit labels" })).toHaveCount(0);
   await addTag(tagging, "Lost formatting");
   await expect(tags).toHaveCount(2);
   await expect(tags.nth(1)).toContainText("Lost formatting");
@@ -116,7 +116,6 @@ test("a triager approves and corrects the tags AI proposed", async ({ page }) =>
   await page.goto(`/inbox/${reference}`);
   await expect(tags).toHaveText([/Word export/, /Lost formatting/]);
   // The dismissed tag is not on the report, but can still be added by hand.
-  await tagging.getByRole("button", { name: "Edit labels" }).click();
   await tagging.getByLabel("Add a tag").fill("slo");
   await expect(tagging.getByRole("option", { name: "Slow", exact: true })).toHaveCount(1);
   await tagging.getByLabel("Add a tag").fill("");

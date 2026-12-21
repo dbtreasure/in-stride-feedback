@@ -1,36 +1,23 @@
+/* One palette, the approved walkthrough's, and always its light appearance:
+   the document opts out of the dark colour scheme, so an OS in dark mode
+   changes nothing here (and every light-dark() below resolves to light). */
 :root {
-  color-scheme: light dark;
-  --bg: #f6f5f1;
+  color-scheme: light;
+  --bg: #ffffff;
   --surface: #ffffff;
-  --text: #1c1b18;
-  --muted: #5f5c54;
-  --border: #d9d5cb;
-  --accent: #1f4b8f;
+  --quiet: #f4f6f5;
+  --text: #202a26;
+  --muted: #54665c;
+  --border: #dce3de;
+  --accent: #125e46;
   --accent-text: #ffffff;
-  --user-bubble: #e6edf8;
+  --user-bubble: var(--quiet);
   --error-bg: #fdecea;
   --error-border: #b3261e;
   --setup-bg: #fff6d9;
   --setup-border: #8a6100;
   --radius: 12px;
   --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #15161a;
-    --surface: #1e2026;
-    --text: #ecebe7;
-    --muted: #a9a79f;
-    --border: #3a3d46;
-    --accent: #8fb4f2;
-    --accent-text: #0e1a2e;
-    --user-bubble: #273650;
-    --error-bg: #3a1d1b;
-    --error-border: #f2948d;
-    --setup-bg: #3a3115;
-    --setup-border: #e3bd55;
-  }
 }
 
 * {
@@ -108,33 +95,162 @@ main {
   min-height: 0;
 }
 
-.chat {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  gap: 0.75rem;
+/* --- Esquire chat ---
+   The approved walkthrough's attorney screen: one bordered sheet across the
+   page, a header line with the scenario controls, and a 730px column for
+   the conversation and the composer. Sizes, radii and spacing are the
+   walkthrough's own. */
+.page-esquire {
+  max-width: none;
+  padding: 8px;
+  font-size: 0.875rem;
+  line-height: 1.45;
 }
 
-.transcript {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 1rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
+.esquire {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  max-height: 100%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  overflow: hidden;
+}
+
+.chatline {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.chatline-title h1,
+.chatline-title p {
+  display: inline;
+  margin: 0;
+  font-weight: 700;
+}
+
+.chatline-title h1 {
+  font-size: inherit;
+}
+
+.chatline-title p {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.scenarios {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.scenario-name {
+  display: inline-block;
+}
+
+.scenario-name::first-letter {
+  text-transform: uppercase;
+}
+
+.esquire .button {
+  min-height: 0;
+  padding: 8px 12px;
+  font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--surface);
+  border-color: var(--border);
+}
+
+.esquire .button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.esquire .button:disabled {
+  opacity: 0.52;
+}
+
+.esquire .button-primary,
+.esquire .button[aria-pressed="true"] {
+  color: var(--accent-text);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+/* The scenario being played stays marked while its buttons rest. */
+.esquire .button[aria-pressed="true"]:disabled {
+  opacity: 1;
+}
+
+.esquire .button-quiet {
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
+}
+
+@media (pointer: coarse) {
+  .esquire .button {
+    min-height: 44px;
+  }
+}
+
+.esquire .hint,
+.esquire .meta {
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+/* The conversation column: 730px, centred, never narrower than its gutters. */
+.chatsheet,
+.transcript,
+.chat-foot {
+  padding-inline: max(17px, calc((100% - 730px) / 2));
+}
+
+.chatsheet {
+  display: grid;
+  gap: 15px;
+  padding-block: 17px;
+  overflow-y: auto;
+}
+
+/* Positioned, so the visually hidden labels inside it scroll with it and
+   never lengthen the page. */
+.transcript {
+  position: relative;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-block: 17px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+
+/* The sheet clips at its rounded edge, so the ring sits inside it. */
+.transcript:focus-visible {
+  outline-offset: -3px;
 }
 
 .welcome h2 {
-  margin: 0 0 0.25rem;
-  font-size: 1.125rem;
+  margin: 0 0 2px;
+  font-size: 1rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
 }
 
 .welcome p {
-  margin: 0 0 1rem;
+  margin: 0 0 13px;
   color: var(--muted);
 }
 
@@ -143,18 +259,18 @@ main {
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 0.5rem;
+  gap: 7px;
 }
 
 .examples button {
   width: 100%;
-  padding: 0.75rem 1rem;
+  padding: 9px 12px;
   text-align: left;
   font: inherit;
   color: inherit;
-  background: transparent;
+  background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 8px;
   cursor: pointer;
 }
 
@@ -166,9 +282,8 @@ main {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
+  display: grid;
+  gap: 14px;
 }
 
 .messages:empty {
@@ -178,43 +293,33 @@ main {
 .message {
   display: flex;
   flex-direction: column;
-  gap: 0.25rem;
-  max-width: 88%;
+  min-width: 0;
 }
 
+/* The attorney's words: a quiet bubble on the right. */
 .message-user {
-  align-self: flex-end;
   align-items: flex-end;
 }
 
-.message-assistant {
-  align-self: flex-start;
-  align-items: flex-start;
-}
-
-.author,
-.meta {
-  font-size: 0.75rem;
-  color: var(--muted);
-}
-
-.author {
-  font-weight: 600;
-}
-
 .bubble {
-  padding: 0.625rem 0.875rem;
-  border-radius: var(--radius);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
 .message-user .bubble {
+  max-width: 90%;
+  padding: 11px 14px;
   background: var(--user-bubble);
+  border-radius: 15px 15px 3px 15px;
+}
+
+/* Esquire's reply: its name, then plain text across the column. */
+.message-assistant {
+  align-items: stretch;
 }
 
 .message-assistant .bubble {
-  border: 1px solid var(--border);
+  margin: 2px 0;
 }
 
 .typing {
@@ -257,6 +362,98 @@ main {
   }
 }
 
+/* The next scripted turn of a rehearsal scenario. */
+.scenario-next {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.scenario-next .hint {
+  overflow-wrap: anywhere;
+}
+
+.esquire .notice {
+  padding: 9px 12px;
+  font-size: 0.8125rem;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.esquire .notice-setup {
+  background: var(--quiet);
+  border-color: var(--border);
+  border-left-color: #994015;
+}
+
+.esquire .notice-setup strong {
+  color: #994015;
+}
+
+.esquire .notice-error .button {
+  margin-top: 2px;
+}
+
+/* Below the conversation: the way back to an open prompt, and the composer. */
+.chat-foot {
+  flex: none;
+  display: grid;
+  gap: 9px;
+  padding-block: 15px 13px;
+}
+
+.composer {
+  display: grid;
+  gap: 4px;
+}
+
+.compose {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.compose textarea {
+  width: 100%;
+  min-width: 0;
+  max-height: 12rem;
+  resize: vertical;
+  padding: 8px 12px;
+  font: inherit;
+  color: inherit;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.compose textarea::placeholder {
+  color: #68716f;
+  opacity: 1;
+}
+
+@media (pointer: coarse) {
+  .compose textarea {
+    font-size: 1rem;
+  }
+}
+
+.composer-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-height: 26px;
+}
+
+.composer-row .button {
+  margin-left: auto;
+  margin-right: -8px;
+  padding: 2px 8px;
+}
+/* --- End Esquire chat --- */
+
 .notice {
   padding: 0.75rem 1rem;
   border-radius: var(--radius);
@@ -280,37 +477,6 @@ main {
 .notice-setup {
   background: var(--setup-bg);
   border-color: var(--setup-border);
-}
-
-.composer {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  padding: 0.75rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-}
-
-.composer textarea {
-  width: 100%;
-  resize: vertical;
-  min-height: 3.25rem;
-  max-height: 12rem;
-  padding: 0.5rem 0.625rem;
-  font: inherit;
-  color: inherit;
-  background: transparent;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-
-.composer-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  flex-wrap: wrap;
 }
 
 .hint {
@@ -533,32 +699,10 @@ main {
   color: var(--fb-fg);
 }
 
-/* Rehearsal scenarios and the feedback prompt under an Esquire reply. */
-.scenarios button {
-  border-style: dashed;
-}
-
-.scenario-next {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 0.35rem;
-}
-
-/* A reply that earned a prompt gives the card the transcript's width; its
-   own bubble keeps the usual measure. */
-.message-prompted {
-  align-self: stretch;
-  max-width: 100%;
-}
-
-.message-prompted > .bubble {
-  max-width: 88%;
-}
-
+/* The feedback prompt under an Esquire reply. */
 .prompt-card {
   align-self: stretch;
-  margin-top: 0.5rem;
+  margin-top: 15px;
   padding: 14px;
   background: var(--fb-tint);
   border-radius: 10px;
@@ -759,6 +903,27 @@ main {
   .topbar-persona small {
     display: none;
   }
+
+  /* One compact row on a phone: the three personas side by side. */
+  .topbar-personas {
+    flex-wrap: nowrap;
+    gap: 0.3125rem;
+  }
+
+  .topbar-persona {
+    padding: 0.4375rem 0.5625rem;
+    white-space: nowrap;
+  }
+}
+
+/* Esquire's Feedback button and form sit under the persona switcher, never
+   over it, however many lines the switcher takes. */
+.page-esquire {
+  position: relative;
+}
+
+.page-esquire .feedback {
+  position: absolute;
 }
 
 /* Pages that turn a visitor away from In Stride. */

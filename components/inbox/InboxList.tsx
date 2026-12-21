@@ -6,7 +6,7 @@ import { useId, useState, type ReactNode } from "react";
 import type { InboxRow } from "@/lib/inbox/rows";
 import { rowsFor, triageStatusLabel } from "@/lib/inbox/view";
 import { useInboxView } from "./InboxView";
-import { firmLabel } from "@/lib/triage/card-view";
+import { UNKNOWN_SENDER_LABEL, firmLabel } from "@/lib/triage/card-view";
 
 /** How many rows show before "Show all": ten beside the report, two stacked above it. */
 const WIDE_LIMIT = 10;
@@ -20,8 +20,11 @@ const NARROW_LIMIT = 2;
  */
 export function InboxList({
   rows,
+  proposedGroups,
   footer,
 }: {
+  /** Feedback groups AI has proposed that no staff member has approved yet. */
+  proposedGroups: number;
   /** Every report, newest first. Null when the list could not be loaded. */
   rows: InboxRow[] | null;
   /** Below the rows: where group review is reached from once it exists. */
@@ -69,8 +72,31 @@ export function InboxList({
               <span className="rtitle">{row.title}</span>
               <small>
                 <span data-testid="inbox-report-reference">{row.reference}</span> ·{" "}
+                {row.source === "email" && (
+                  <>
+                    <span data-testid="report-source">Email</span> ·{" "}
+                  </>
+                )}
                 {firmLabel(row.firmName)} · {triageStatusLabel(row.needsTriage)}
+                {row.rating === null && (
+                  <>
+                    <span className="visually-hidden"> · </span>
+                    <span className="visually-hidden" data-testid="report-rating">
+                      No rating
+                    </span>
+                  </>
+                )}
               </small>
+              {row.unknownSender && (
+                <small className="row-flag" data-testid="unknown-sender">
+                  {UNKNOWN_SENDER_LABEL}
+                </small>
+              )}
+              {row.followUpOf && (
+                <small className="row-flag" data-testid="follow-up-of">
+                  Follow-up of {row.followUpOf}
+                </small>
+              )}
               {row.escalated && (
                 <span
                   className="urgent-flag"
@@ -106,7 +132,14 @@ export function InboxList({
           {expanded ? "Show recent reports" : `Show all ${shown.length} in inbox`}
         </button>
       )}
-      {footer && <div className="rule">{footer}</div>}
+      <div className="rule">
+        <Link className="groups-link" href="/inbox/groups" data-testid="inbox-groups-link">
+          {proposedGroups > 0
+            ? `Review ${proposedGroups} suggested ${proposedGroups === 1 ? "group" : "groups"} →`
+            : "Feedback groups →"}
+        </Link>
+        {footer}
+      </div>
     </aside>
   );
 }

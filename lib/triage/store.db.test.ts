@@ -180,6 +180,12 @@ describe("triage card (real Postgres, seeded demo data)", () => {
         reason: "Esquire acknowledged skipping two files and began correcting the matrix.",
       },
       internal: { comments: [], upvotes: { tally: 0, voters: [] }, escalation: null },
+      source: "prompt",
+      unknownSender: false,
+      emailFrom: null,
+      emailSubject: null,
+      followUpOf: null,
+      followUps: [],
     });
   });
 
