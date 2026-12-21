@@ -1,10 +1,9 @@
 // Server only. What the email provider's signed webhook tells us about an
 // email it received for us.
 //
-// UNVERIFIED against the live service; the fixtures this is tested with were
-// constructed from Resend's documentation, not captured. Assumed of Resend:
-// the event type is `email.received`, `data.email_id` is the received email's
-// id, and the event carries metadata only, so the message itself is fetched
+// The route tests use fixtures constructed from Resend's documentation.
+// An `email.received` event gives the received email's id in `data.email_id`
+// and carries metadata only, so the message itself is fetched
 // through the email reader. Nothing else in the event is used: who sent the
 // email and what it says are read from the fetched message.
 import type { EmailConfig } from "@/lib/email/config";

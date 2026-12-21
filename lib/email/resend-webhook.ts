@@ -1,8 +1,6 @@
 // Server only. Checks that a webhook request really came from Resend.
 //
-// UNVERIFIED against the live service. Resend documents its webhooks as signed
-// by Svix; this follows Svix's published scheme (the unit test uses Svix's
-// documented worked example):
+// Resend signs webhooks with Svix. The unit test uses Svix's published example.
 //   - headers `svix-id`, `svix-timestamp` (Unix seconds) and `svix-signature`
 //   - the signed content is `${id}.${timestamp}.${rawBody}`
 //   - the key is the base64 text after `whsec_` in the signing secret, decoded

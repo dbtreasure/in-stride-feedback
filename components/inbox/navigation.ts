@@ -1,3 +1,5 @@
+import { reportInPath } from "@/lib/inbox/last-report";
+
 type Query = Pick<URLSearchParams, "get">;
 
 export function readView(query: Query) {
@@ -39,7 +41,7 @@ export function reportUrl(reference: string, back: string) {
 export function groupOrigin(query: Query, archived: boolean) {
   const back = query.get("back") ?? "";
   if (/^\/kanban(?:\?|$)/.test(back)) return { href: back, label: "Kanban" };
-  if (/^\/inbox\/ESQ-[0-9A-HJKMNP-TV-Z]{8}(?:\?|$)/.test(back)) return { href: back, label: "report" };
+  if (reportInPath(back.split("?", 1)[0] ?? "")) return { href: back, label: "report" };
   return {
     href: /^\/inbox(?:\?|$)/.test(back) ? back : archived ? "/inbox?archived=1" : "/inbox",
     label: archived ? "Archived reports" : "Inbox",

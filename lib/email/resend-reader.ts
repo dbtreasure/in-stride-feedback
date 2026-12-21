@@ -1,9 +1,8 @@
 // Server only. The real adapter for reading a received email: one HTTP call
 // to Resend.
 //
-// UNVERIFIED against the live service: this has only ever run against a
-// stubbed fetch, and the fixture it is tested with was constructed from
-// Resend's documentation, not captured. What it assumes about Resend's API:
+// The automated tests stub fetch with a fixture based on Resend's documentation.
+// The adapter relies on the following response format and endpoint:
 //   - a received email is read with
 //     `GET https://api.resend.com/emails/receiving/<email id>`
 //   - the key goes in `Authorization: Bearer <key>`

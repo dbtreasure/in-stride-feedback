@@ -1,10 +1,9 @@
 // Server only. The job that asks AI which tags fit a report.
 import { and, eq } from "drizzle-orm";
 import type { Tagger } from "@/lib/ai/tagger";
-import { readEvidenceVersion, storeIfEvidenceCurrent } from "@/lib/assessment/evidence";
+import { readAssessmentEvidence, storeIfEvidenceCurrent } from "@/lib/assessment/evidence";
 import { reports } from "@/lib/db/schema";
 import type { JobHandler } from "@/lib/jobs/runner";
-import { getTriageCard } from "@/lib/triage/store";
 import { listTags, storeTagProposals } from "./store";
 
 /**
@@ -23,25 +22,13 @@ export function createProposeTagsHandler(getTagger: () => Promise<Tagger>): JobH
   return async ({ db, job }) => {
     if (job.reportId === null) throw new Error("A propose-tags job needs a report.");
     const reportId = job.reportId;
-    // Read before the evidence, so the evidence is never older than the version.
-    const evidenceVersion = await readEvidenceVersion(db, reportId);
-    const [report] = await db
-      .select({ reference: reports.reference, source: reports.source })
-      .from(reports)
-      .where(eq(reports.id, reportId));
-    const card = report ? await getTriageCard(db, report.reference) : null;
-    if (evidenceVersion === null || !report || !card) throw new Error("The report of this job no longer exists.");
+    const { evidenceVersion, evidence, trigger } = await readAssessmentEvidence(db, reportId);
 
     const catalog = await listTags(db);
     const tagger = await getTagger();
     const result = await tagger.proposeTags({
-      source: report.source,
-      rating: card.rating,
-      emailSubject: card.emailSubject,
-      comment: card.comment,
-      commentAuthorship: card.commentAuthorship,
-      trigger: card.trigger,
-      excerpt: card.excerpt.map(({ role, content }) => ({ role, content })),
+      ...evidence,
+      trigger,
       tags: catalog.map(({ id, label, description }) => ({ id, label, description })),
     });
 

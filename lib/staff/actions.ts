@@ -15,11 +15,12 @@ import {
 import { MAX_GROUP_TITLE_CHARS } from "@/lib/groups/store";
 import { OWNER_LANES, parseWorkItemKey } from "@/lib/kanban/view";
 import { placeWorkItem } from "@/lib/kanban/store";
+import { REFERENCE_PATTERN } from "@/lib/reports/reference";
 import { MAX_ESCALATION_REASON_CHARS, MAX_INTERNAL_COMMENT_CHARS } from "@/lib/triage/internal-rules";
 import { mutateGrouping, splitReport } from "./grouping";
 import type { StaffAction } from "./types";
 
-const reference = z.string().regex(/^ESQ-[0-9A-HJKMNP-TV-Z]{8}$/);
+const reference = z.string().regex(REFERENCE_PATTERN);
 const references = z.array(reference).min(1).max(500);
 const matches = z.array(z.strictObject({ reference, groupId: z.uuid() })).max(500);
 const key = z

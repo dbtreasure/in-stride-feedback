@@ -18,6 +18,7 @@ import {
 import { PROPOSE_GROUP_JOB } from "@/lib/jobs/kinds";
 import type { Tx } from "@/lib/jobs/runner";
 import { countDistinctFirms } from "@/lib/reports/firms";
+import { REFERENCE_PATTERN } from "@/lib/reports/reference";
 import { cardJob } from "@/lib/tags/view";
 import {
   summedRevenue,
@@ -28,7 +29,6 @@ import {
   type ReviewRow,
 } from "./view";
 
-const REFERENCE_PATTERN = /^ESQ-[0-9A-HJKMNP-TV-Z]{8}$/;
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
