@@ -1,5 +1,13 @@
 # In Stride Feedback
 
+## Before any work
+
+Read the [working constraints](docs/agents/constraints.md): secrets, local data, external actions, parallel work, the definition of ready and cleanup.
+
+## Review
+
+When reviewing a diff, apply the [coding standards](CODING_STANDARDS.md).
+
 ## Agent skills
 
 ### Issue tracker
