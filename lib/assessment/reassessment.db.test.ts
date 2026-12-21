@@ -2,14 +2,14 @@
 // data seeded, using the controllable fake for the tagging model. Removes
 // only the reports it made; their jobs, tags and proposals go with them.
 import { randomUUID } from "node:crypto";
-import { asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { findPersona } from "@/lib/access/persona";
 import { fakeTagger, fakeTaggerControl } from "@/lib/ai/fake-tagger";
 import type { Tagger, TaggerInput } from "@/lib/ai/tagger";
 import { connect, type DbHandle } from "@/lib/db/client";
 import { jobs, reports, type Report } from "@/lib/db/schema";
-import { ASSESSMENT_JOB_KINDS, PROPOSE_TAGS_JOB } from "@/lib/jobs/kinds";
+import { ASSESSMENT_JOB_KINDS, PROPOSE_TAGS_JOB, SEND_RECEIPT_JOB } from "@/lib/jobs/kinds";
 import { runDueJobs, type JobHandlers } from "@/lib/jobs/runner";
 import { addComment, getReportByReference, saveRating, setComment } from "@/lib/reports/store";
 import { createProposeTagsHandler } from "@/lib/tags/propose-job";
@@ -88,11 +88,12 @@ const useInbox = (report: Report, now: Date) =>
 const tagging = async (report: Report) =>
   (await getCardTagging(handle.db, report.reference)) as CardTagging;
 
+/** The report's assessment jobs, oldest first. Its one receipt job is not among them. */
 const jobsOf = (report: Report) =>
   handle.db
     .select()
     .from(jobs)
-    .where(eq(jobs.reportId, report.id))
+    .where(and(eq(jobs.reportId, report.id), inArray(jobs.kind, [...ASSESSMENT_JOB_KINDS])))
     .orderBy(asc(jobs.createdAt), asc(jobs.id));
 
 const by = (report: Report, tagId: string) => ({
@@ -101,15 +102,17 @@ const by = (report: Report, tagId: string) => ({
   personaId: "triager",
 });
 
-/** Still one report in its conversation, and only assessment jobs: no second receipt. */
+/** Still one report in its conversation, and besides assessment jobs only its one receipt job. */
 async function expectOneReportAndNoOtherWork(report: Report) {
   const inConversation = await handle.db
     .select({ id: reports.id })
     .from(reports)
     .where(eq(reports.conversationId, report.conversationId as string));
   expect(inConversation).toEqual([{ id: report.id }]);
-  const kinds = (await jobsOf(report)).map((job) => job.kind);
-  expect(kinds.filter((kind) => !ASSESSMENT_JOB_KINDS.includes(kind))).toEqual([]);
+  const kinds = (
+    await handle.db.select({ kind: jobs.kind }).from(jobs).where(eq(jobs.reportId, report.id))
+  ).map((job) => job.kind);
+  expect(kinds.filter((kind) => !ASSESSMENT_JOB_KINDS.includes(kind))).toEqual([SEND_RECEIPT_JOB]);
 }
 
 async function until(condition: () => boolean | Promise<boolean>) {
