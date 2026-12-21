@@ -352,7 +352,10 @@ export function Chat({
 
         <ol className="messages" role="log" aria-live="polite" aria-relevant="additions">
           {messages.map((message) => (
-            <li key={message.id} className={`message message-${message.role}`}>
+            <li
+              key={message.id}
+              className={`message message-${message.role}${message.prompt ? " message-prompted" : ""}`}
+            >
               <span className="author">
                 {message.role === "user" ? "You" : "Assistant"}
               </span>
