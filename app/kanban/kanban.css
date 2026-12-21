@@ -1153,6 +1153,21 @@
   font-size: 12px;
 }
 
+/* "Create Linear issue…" under a saved card: part of the card's column, not of its link. */
+.kb button.kb-plain.kb-create {
+  align-self: flex-start;
+  margin: -4px 0 2px;
+  min-height: 28px;
+  font-size: 12px;
+  color: var(--kb-violet);
+}
+
+@media (pointer: coarse) {
+  .kb button.kb-plain.kb-create {
+    min-height: 44px;
+  }
+}
+
 .kb-handoff-note {
   display: block;
 }

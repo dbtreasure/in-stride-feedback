@@ -240,7 +240,21 @@ async function applyEdit(db: Db, row: DraftRow, edit: DraftEdit, personaId: stri
     })
     .where(sql`${linearDrafts.id} = ${edit.id} and ${linearDrafts.status} <> 'linked'`);
   const key = keyOf(row);
-  if (edit.plannedLane && key) await placeWorkItem(db, { key, lane: edit.plannedLane, personaId });
+  if (!edit.plannedLane || !key) return;
+  // Only a lane the owner actually changed is a placement. Where the item
+  // already stands in that lane nothing is written: its saved lane, its
+  // ranking and its hand-placed marker stay exactly as they were.
+  const item = (await ownerItems(db)).get(key);
+  if (item && item.lane !== edit.plannedLane) {
+    await placeWorkItem(db, { key, lane: edit.plannedLane, personaId });
+  }
+}
+
+/** Puts a linked work item in the lane its issue stands for, writing nothing where it is already saved there. */
+async function follow(db: Db, key: string, lane: DeliveryLane): Promise<boolean> {
+  const item = (await ownerItems(db)).get(key);
+  if (item && item.savedLane === lane && !item.draft) return false;
+  return (await setDeliveryLane(db, { key, lane })).status === "ok";
 }
 
 async function viewsFor(db: Db, ids: readonly string[]): Promise<DraftView[]> {
@@ -321,7 +335,7 @@ async function link(
     })
     .where(eq(linearDrafts.id, id));
   const lane = laneForState(issue.stateType) ?? planned;
-  if (lane) await setDeliveryLane(db, { key, lane });
+  if (lane) await follow(db, key, lane);
 }
 
 /**
@@ -474,7 +488,7 @@ export async function refreshLinearStatus(
       .where(eq(linearDrafts.id, row.draft.id));
     const lane = laneForState(issue.stateType);
     if (lane === null || issue.stateType === row.draft.issueStateType) continue;
-    if ((await setDeliveryLane(db, { key, lane })).status === "ok") moved += 1;
+    if (await follow(db, key, lane)) moved += 1;
   }
   return { checked: linked.length, moved };
 }

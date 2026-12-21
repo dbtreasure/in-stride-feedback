@@ -118,6 +118,22 @@ describe("Linear handoff routes (real Postgres, fake Linear)", () => {
     });
   });
 
+  it("create nothing when the request is repeated for a work item that is already linked", async () => {
+    const key = await stagedWorkItem("Tables lose their borders.");
+    const routes = owner();
+    const [draft] = ((await (await routes.prepare([key])).json()) as { drafts: DraftView[] }).drafts;
+    expect((await routes.confirm([fields(draft!)])).status).toBe(200);
+    expect(fakeLinearControl.issues()).toHaveLength(1);
+
+    const again = ((await (await routes.prepare([key])).json()) as { drafts: DraftView[] }).drafts;
+    expect(again.map((row) => [row.id, row.status])).toEqual([[draft!.id, "linked"]]);
+    const repeated = await routes.confirm([{ ...fields(draft!), title: "A second one" }]);
+    expect(repeated.status).toBe(200);
+    expect(((await repeated.json()) as { drafts: DraftView[] }).drafts[0]).toMatchObject({ status: "linked", title: draft!.title });
+    expect(fakeLinearControl.issues()).toHaveLength(1);
+    expect(fakeLinearControl.received()).toHaveLength(1);
+  });
+
   it("answer a failed creation with the draft intact, and create nothing at all when Linear is not set up", async () => {
     const key = await stagedWorkItem("Citations lose their links.");
     const [draft] = ((await (await owner().prepare([key])).json()) as { drafts: DraftView[] }).drafts;

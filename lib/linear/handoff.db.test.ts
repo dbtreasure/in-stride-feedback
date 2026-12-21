@@ -5,10 +5,10 @@ import { randomUUID } from "node:crypto";
 import { eq, inArray, like } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { connect, type DbHandle } from "@/lib/db/client";
-import { feedbackGroups, linearDrafts, reports, type Report } from "@/lib/db/schema";
+import { feedbackGroups, linearDrafts, reports, workItemPlacements, workItemRankings, type Report } from "@/lib/db/schema";
 import { demoAttorneys } from "@/lib/demo/data.mjs";
 import { placeReport } from "@/lib/groups/store";
-import { listWorkItems, placeWorkItem } from "@/lib/kanban/store";
+import { confirmDraftPlacements, listWorkItems, placeWorkItem } from "@/lib/kanban/store";
 import type { WorkItem } from "@/lib/kanban/view";
 import { saveRating, setComment } from "@/lib/reports/store";
 import { addInternalComment, addInternalUpvote, escalate } from "@/lib/triage/internal";
@@ -354,6 +354,76 @@ describe("Linear handoff (real Postgres, fake Linear)", () => {
     });
     expect(await stored(draft!.id)).toMatchObject({ title: "Keep table shading and borders", priority: 1, unappliedTitle: null });
     expect(fakeLinearControl.calls()).toEqual(["createIssue", "findIssues"]);
+  });
+
+  it("creates an issue for a work item already saved in To do without writing its placement or ranking, and never a second one", async () => {
+    const { key, report: made } = await stagedReport("Footnotes are renumbered on export.", "to_do");
+    expect(await confirmDraftPlacements(handle.db, [key])).toBe(1);
+    await handle.db.insert(workItemRankings).values({ reportId: made.id, profile: "reach", position: 1, appliedBy: OWNER });
+    expect(await item(key, "product_owner")).toMatchObject({ lane: "to_do", savedLane: "to_do", draft: false, linear: null });
+    const rows = async () => ({
+      placements: await handle.db.select().from(workItemPlacements).where(eq(workItemPlacements.reportId, made.id)),
+      rankings: await handle.db.select().from(workItemRankings).where(eq(workItemRankings.reportId, made.id)),
+    });
+    const before = await rows();
+    expect(before.placements).toHaveLength(1);
+    expect(before.rankings).toHaveLength(1);
+
+    // Eligible from its saved lane alone, with no pending draft placement. Nothing is created by drafting.
+    const [draft] = await prepared(key);
+    expect(draft).toMatchObject({ status: "draft", plannedLane: "to_do" });
+    expect(fakeLinearControl.calls()).toEqual([]);
+    expect(await rows()).toEqual(before);
+
+    // Confirmed as the dialog sends it, lane included: one issue, and the placement and ranking rows untouched.
+    const [linked] = await confirmDrafts(handle.db, fakeLinear, {
+      edits: [{ ...edit(draft!), plannedLane: "to_do" }],
+      personaId: OWNER,
+    });
+    expect(linked).toMatchObject({ id: draft!.id, status: "linked" });
+    expect(fakeLinearControl.issues()).toHaveLength(1);
+    expect(await rows()).toEqual(before);
+    expect(await item(key, "product_owner")).toMatchObject({
+      lane: "to_do",
+      savedLane: "to_do",
+      locked: true,
+      ranking: { profile: "reach", position: 1 },
+      linear: { identifier: linked?.issue?.identifier },
+    });
+
+    // Asked again for the linked item: the same draft, the same id, and nothing sent.
+    const again = await prepareDrafts(handle.db, { keys: [key], personaId: OWNER });
+    expect(again.drafts.map((row) => [row.id, row.status])).toEqual([[draft!.id, "linked"]]);
+    expect((await confirm(edit(draft!, { title: "Again" })))[0]).toMatchObject({ status: "linked", title: draft!.title });
+    expect(fakeLinearControl.issues()).toHaveLength(1);
+    expect(fakeLinearControl.calls()).toEqual(["createIssue"]);
+    expect(await rows()).toEqual(before);
+  });
+
+  it("resumes the one draft, with its fixed id, for a saved item whose attempt is unconfirmed", async () => {
+    const { key } = await stagedReport("Margins shift on the last page.", "backlog");
+    expect(await confirmDraftPlacements(handle.db, [key])).toBe(1);
+    const [draft] = await prepared(key);
+    fakeLinearControl.setScript([{ timeoutAfterSuccess: true }]);
+    expect((await confirm(edit(draft!)))[0]).toMatchObject({ status: "unconfirmed" });
+
+    const [resumed] = await prepared(key);
+    expect(resumed).toMatchObject({ id: draft!.id, status: "unconfirmed" });
+    expect((await confirm(edit(resumed!)))[0]).toMatchObject({ id: draft!.id, status: "linked" });
+    expect(fakeLinearControl.issues().map((issue) => issue.id)).toEqual([draft!.id]);
+    expect(await item(key, "product_owner")).toMatchObject({ lane: "backlog", savedLane: "backlog" });
+  });
+
+  it("refuses a draft for a work item that is not in Backlog or To do", async () => {
+    const waiting = await report("Still undecided.");
+    await placeReport(handle.db, { reference: waiting.reference, placement: { kind: "stand_alone" }, personaId: TRIAGER });
+    const held = await report("Not now, thanks.");
+    await placeReport(handle.db, { reference: held.reference, placement: { kind: "stand_alone" }, personaId: TRIAGER });
+    expect(await placeWorkItem(handle.db, { key: `report:${held.reference}`, lane: "not_now", personaId: OWNER })).toEqual({ status: "ok" });
+    const keys = [`report:${waiting.reference}`, `report:${held.reference}`];
+    const result = await prepareDrafts(handle.db, { keys, personaId: OWNER });
+    expect(result.drafts).toEqual([]);
+    expect(result.refused).toEqual(keys.map((key) => ({ key, reason: "not_staged" })));
   });
 
   it("does not retry blind when Linear cannot be asked whether the issue exists", async () => {

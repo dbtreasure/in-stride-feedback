@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import {
   LANE_LABEL,
   boardSummary,
@@ -28,7 +28,8 @@ import {
 } from "@/lib/prioritization/profiles";
 import { PRIORITY_LABEL, isLinearPriority } from "@/lib/linear/port";
 import { BoardActionsContext, type BoardActions } from "./actions";
-import { HandoffStep } from "./HandoffSelection";
+import { savedHandoffKeys } from "@/lib/linear/eligibility";
+import { HandoffFlow, HandoffStart, HandoffStep } from "./HandoffSelection";
 import { LinearMark } from "./LinearMark";
 import { Profiles } from "./Profiles";
 import { ReviewChanges, UrgentCue } from "./ReviewChanges";
@@ -103,6 +104,8 @@ export function Board({
   // The prioritization profile being previewed. Kept here only: a preview saves nothing.
   const [profile, setProfile] = useState<Profile | null>(null);
   const [reviewing, setReviewing] = useState(false);
+  /** The key of the saved work item whose Linear issue is being created from its card. */
+  const [creating, setCreating] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const filter = useMemo(() => ({ group, query }), [group, query]);
@@ -176,6 +179,7 @@ export function Board({
     () => (group !== null || query.trim() !== "" ? new Set(visible.map((item) => item.key)) : undefined),
     [visible, group, query],
   );
+  const savedKeys = useMemo(() => (owner ? savedHandoffKeys(items, visibleKeys) : []), [owner, items, visibleKeys]);
   const pending = useMemo(
     () => (owner ? pendingChanges(items, proposals, visibleKeys) : []),
     [owner, items, proposals, visibleKeys],
@@ -262,9 +266,11 @@ export function Board({
     }
     if (owner) {
       const movable = !item.locked;
+      // Saved in Backlog or To do with no issue yet: one can be created from here, without moving it.
+      const creatable = !item.proposal && savedKeys.some((saved) => saved.key === item.key);
       return (
+        <Fragment key={item.key}>
         <Link
-          key={item.key}
           href={hrefFor(first.reference)}
           scroll={false}
           className={`kb-ticket${item.draft || item.proposal ? " kb-proposed" : ""}`}
@@ -302,6 +308,17 @@ export function Board({
             </small>
           )}
         </Link>
+        {creatable && (
+          <button
+            type="button"
+            className="kb-plain kb-create"
+            data-testid="create-issue"
+            onClick={() => setCreating(item.key)}
+          >
+            Create Linear issue…
+          </button>
+        )}
+        </Fragment>
       );
     }
     return (
@@ -406,6 +423,17 @@ export function Board({
             >
               Review changes{pending.length > 0 && ` (${pending.length})`}
             </button>
+            <HandoffStart
+              items={items}
+              keys={savedKeys}
+              label={`Create Linear issues… (${savedKeys.length})`}
+              testId="create-issues"
+              back="Back to board"
+            />
+            {/* One card's handoff, held here so it outlives the card being redrawn as linked. */}
+            {creating !== null && (
+              <HandoffFlow items={items} keys={[creating]} back="Back to board" onClosed={() => setCreating(null)} />
+            )}
             {notice && (
               <span className="kb-notice" role="status" data-testid="board-notice">
                 {notice}

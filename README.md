@@ -226,7 +226,13 @@ Observed on 2026-12-20, three runs, same result each time: the complete review w
   Nothing is sent before "Confirm & create". A draft's id is fixed when the
   draft is made and sent as the issue's id; after any attempt that returned no
   issue the app looks that id up before creating again, so a retry never makes
-  a second issue. A work item is linked only once Linear returned its issue;
+  a second issue. An attempt Linear refused leaves the draft `rejected` ("Not
+  created"); one whose outcome is unknown (a timeout) leaves it `unconfirmed`,
+  and says so. Linear is the source of truth for a linked issue: the title,
+  description and priority stored and shown are the ones Linear returned. If
+  a retry finds the issue already exists, edits made to the draft since are
+  not sent (the app never updates an issue); they are kept and shown as not
+  applied. A work item is linked only once Linear returned its issue;
   from then on Linear's status, read when the board opens, sets its lane
   (triage and backlog: Backlog; unstarted: To do; started: In progress;
   completed: Completed; cancelled and duplicate move nothing). Internal

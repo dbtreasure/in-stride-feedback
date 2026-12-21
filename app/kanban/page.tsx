@@ -3,6 +3,8 @@ import { redirect } from "next/navigation";
 import { Refused } from "@/components/in-stride/Refused";
 import { StrideFrame } from "@/components/in-stride/StrideFrame";
 import { Board } from "@/components/kanban/Board";
+import { HandoffStart } from "@/components/kanban/HandoffSelection";
+import { savedHandoffKeys } from "@/lib/linear/eligibility";
 import { LinearMark } from "@/components/kanban/LinearMark";
 import {
   Destination,
@@ -191,6 +193,17 @@ export default async function KanbanPage({
                         {LANE_LABEL[open.item.lane]}
                         {open.item.locked && " · Follows delivery status"}
                       </small>
+                    )}
+                    {/* Saved in Backlog or To do with no issue yet: create one from here, without
+                        moving it. Always in this place, so a handoff under way outlives the item being linked. */}
+                    {owner && (
+                      <HandoffStart
+                        items={[open.item]}
+                        keys={savedHandoffKeys([open.item])}
+                        label="Create Linear issue…"
+                        testId="report-create-issue"
+                        back="Back to report"
+                      />
                     )}
                   </div>
                   {open.item.reports.length > 1 && (

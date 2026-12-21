@@ -27,6 +27,7 @@ async function resetBoard(): Promise<void> {
   try {
     await client.query("delete from linear_drafts");
     await client.query("delete from work_item_placements");
+    await client.query("delete from work_item_rankings");
     await client.query("delete from report_groupings");
     await client.query("delete from group_proposals");
     await client.query("delete from feedback_groups");
@@ -557,4 +558,113 @@ test("on a phone, three drafts with long titles each show a whole, tappable tab"
   await expect(drafts(page).getByRole("button", { name: "Confirm & create 3 Linear issues" })).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: "e2e/.results/linear-screens/actual-drafts-three-long-390-light.png" });
   expect((await fakeLinearState(page)).issues).toEqual([]);
+});
+
+test("a work item saved internally by a profile gets its Linear issue from its card, without moving", async ({ page }) => {
+  test.setTimeout(120_000);
+  await resetBoard();
+  await enterEsquire(page);
+  await scriptLinear(page, { reset: true });
+
+  await actAs(page, "Triager");
+  const grouping = (reference: string, data: object) =>
+    page.request.post(`/api/inbox/reports/${reference}/grouping`, { data });
+  expect((await grouping(words[9] as string, { newGroupTitle: BLOCKED })).status()).toBe(200);
+  const [group] = await queryDatabase<{ id: string }>("select id from feedback_groups");
+  expect((await grouping(words[10] as string, { groupId: group?.id })).status()).toBe(200);
+  expect((await grouping(MISSED.reference, { standAlone: true })).status()).toBe(200);
+  expect((await grouping(words[0] as string, { standAlone: true })).status()).toBe(200);
+
+  // The product owner previews Customer reach and saves it internally; one item is held in Not now by hand.
+  await actAs(page, "Product owner");
+  expect(
+    (await page.request.post("/api/kanban/placements", { data: { item: `report:${words[0]}`, lane: "not_now" } })).status(),
+  ).toBe(200);
+  await page.goto("/kanban");
+  await expect(page.getByTestId("create-issues")).toBeHidden();
+  await page.getByTestId("profiles-button").click();
+  await page.getByTestId("profiles-menu").getByRole("button", { name: /Customer reach/ }).click();
+  await page.getByTestId("review-button").click();
+  await page.getByTestId("review-changes").getByRole("button", { name: "Save 2 changes internally" }).click();
+  await expect(page.getByTestId("board-notice")).toContainText("2 changes saved in In Stride");
+  expect((await fakeLinearState(page)).calls).toEqual([]);
+  await page.reload();
+
+  // Saved, with nothing pending: Review changes has nothing, yet each saved Backlog or To do card offers its issue.
+  await expect(page.getByTestId("review-button")).toBeDisabled();
+  const toDo = lane(page, "To do");
+  await expect(toDo.getByTestId("work-item")).toHaveCount(1);
+  const key = (await toDo.getByTestId("work-item").getAttribute("data-key")) as string;
+  await expect(toDo.getByTestId("create-issue")).toHaveText("Create Linear issue…");
+  await expect(page.getByTestId("create-issue")).toHaveCount(2);
+  await expect(page.getByTestId("create-issues")).toHaveText("Create Linear issues… (2)");
+  // Not for an item held in Not now.
+  await expect(lane(page, "Not now").getByTestId("work-item")).toHaveCount(1);
+  await expect(lane(page, "Not now").getByTestId("create-issue")).toHaveCount(0);
+  await capture(page, "board-saved-create");
+  const rows = () =>
+    queryDatabase(
+      `select 'placement' as kind, id::text, saved_lane::text, draft_lane::text, updated_at::text as at from work_item_placements
+       union all select 'ranking', id::text, profile, position::text, applied_at::text from work_item_rankings order by 1, 2`,
+    );
+  const before = await rows();
+  expect(before).toHaveLength(5);
+  const others = () =>
+    page
+      .locator(`[data-testid="work-item"]:not([data-key="${key}"])`)
+      .evaluateAll((cards) => cards.map((card) => [card.getAttribute("data-key"), card.closest("section")?.getAttribute("aria-label"), card.textContent]));
+  const otherCards = await others();
+
+  // The same selection, drafts and explicit confirmation. Nothing exists in Linear before "Confirm & create".
+  await toDo.getByTestId("create-issue").click();
+  await expect(selection(page).locator("[data-key]")).toHaveCount(1);
+  await expect(selection(page).locator(`[data-key="${key}"]`)).toContainText("New Linear issue · To do");
+  await selection(page).getByRole("button", { name: "Create 1 Linear issue →" }).click();
+  await expect(drafts(page).getByRole("button", { name: "Confirm & create 1 Linear issue" })).toBeVisible();
+  expect(await fakeLinearState(page)).toEqual({ issues: [], received: [], calls: [] });
+  expect(await rows()).toEqual(before);
+  await drafts(page).getByRole("button", { name: "Confirm & create 1 Linear issue" }).click();
+  await expect(drafts(page).getByTestId("handoff-confirmation")).toHaveText("1 Linear issue linked");
+  let fake = await fakeLinearState(page);
+  expect(fake.issues).toHaveLength(1);
+  expect(fake.received).toHaveLength(1);
+  await drafts(page).getByRole("button", { name: "Done" }).click();
+
+  // Linked, with its identifier as a link, in the lane it was saved in. Nothing else moved or was rewritten.
+  await expect(toDo.locator(`[data-key="${key}"]`)).toBeVisible();
+  await expect(toDo.getByTestId("linear-mark")).toHaveAttribute("href", fake.issues[0]?.url as string);
+  await expect(toDo.getByTestId("linear-mark")).toContainText(fake.issues[0]?.identifier as string);
+  expect(await rows()).toEqual(before);
+  expect(await others()).toEqual(otherCards);
+  // The action is gone for the linked item, on its card and in its report; the other saved item still has both.
+  await expect(toDo.getByTestId("create-issue")).toHaveCount(0);
+  await expect(page.getByTestId("create-issue")).toHaveCount(1);
+  await expect(page.getByTestId("create-issues")).toHaveText("Create Linear issues… (1)");
+  await toDo.locator(`[data-key="${key}"]`).click();
+  await expect(report(page).getByTestId("linear-mark")).toBeVisible();
+  await expect(report(page).getByTestId("report-create-issue")).toBeHidden();
+  await page.keyboard.press("Escape");
+  await lane(page, "Backlog").getByTestId("work-item").click();
+  await expect(report(page).getByTestId("report-create-issue")).toHaveText("Create Linear issue…");
+  await page.keyboard.press("Escape");
+
+  // Repeating the request for the linked item creates nothing.
+  const again = await page.request.post("/api/kanban/handoff/drafts", { data: { items: [key] } });
+  const [linkedDraft] = ((await again.json()) as { drafts: { id: string; status: string }[] }).drafts;
+  expect(linkedDraft?.status).toBe("linked");
+  const repeated = await page.request.post("/api/kanban/handoff/confirm", {
+    data: { drafts: [{ id: linkedDraft?.id, title: "A second one", description: "", priority: 0 }] },
+  });
+  expect(repeated.status()).toBe(200);
+  fake = await fakeLinearState(page);
+  expect(fake.issues).toHaveLength(1);
+  expect(fake.received).toHaveLength(1);
+  expect(await queryDatabase("select count(*)::int as n from linear_drafts")).toEqual([{ n: 1 }]);
+
+  // A triager is offered none of it.
+  await actAs(page, "Triager");
+  await page.goto("/kanban");
+  await expect(page.getByTestId("kanban")).toBeVisible();
+  await expect(page.getByTestId("create-issue")).toHaveCount(0);
+  await expect(page.getByTestId("create-issues")).toHaveCount(0);
 });

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { LANE_LABEL, type WorkItem } from "@/lib/kanban/view";
+import { handoffKeys } from "@/lib/linear/eligibility";
 import type { ReviewedChanges } from "./ReviewChanges";
 import { HandoffDrafts, type HandoffLinear } from "./HandoffDrafts";
 import type { DraftView } from "@/lib/linear/handoff";
@@ -198,38 +199,36 @@ export function HandoffSelection({ items, keys, secondary, onDraftsOpen, onDone 
 }
 
 /**
- * Which of the reviewed changes can become a Linear issue: placed by hand in
- * Backlog or To do, and not yet linked. A profile's preview is not a
- * placement until it is saved, so it is never offered. Only the changes the
- * owner was shown in Review changes are considered; nothing is added to
- * them, and each carries Review changes' own word on whether the board's
- * filter hides it.
+ * The handoff's dialogs, from the selection of issues to create onwards. It
+ * is open while it is mounted and says when the owner has left it. It creates
+ * nothing until "Confirm & create" in the drafts, and offers exactly the
+ * `keys` it is given.
+ *
+ * Mount it somewhere that outlives the work items changing under it: a
+ * linked item's card is drawn afresh, and the confirmation must not go with it.
  */
-export function handoffKeys(
-  items: readonly WorkItem[],
-  changes: ReviewedChanges["changes"],
-): { key: string; outsideFilter: boolean }[] {
-  return changes
-    .filter((change) => change.by === "hand" && (change.to === "backlog" || change.to === "to_do"))
-    .filter((change) => items.some((item) => item.key === change.key && !item.linear))
-    .map((change) => ({ key: change.key, outsideFilter: change.outsideFilter }));
-}
-
-/**
- * The Linear handoff as Review changes' further step (its `handoff` slot):
- * one action in that dialog's bar, which opens the selection of issues to
- * create over it. It acts on the changes listed there and on no others.
- */
-export function HandoffStep({ items, reviewed }: { items: readonly WorkItem[]; reviewed: ReviewedChanges }) {
-  const anchor = useRef<HTMLButtonElement>(null);
+export function HandoffFlow({
+  items,
+  keys,
+  back,
+  note,
+  onClosed,
+}: {
+  items: readonly WorkItem[];
+  keys: readonly HandoffKey[];
+  /** The words of the way back out of the selection, such as "Back to board". */
+  back: string;
+  /** Said above the list, when something needs saying about what is not on it. */
+  note?: ReactNode;
+  /** The owner left the handoff: closed the selection, or finished in the drafts. */
+  onClosed: (finished: boolean) => void;
+}) {
+  const anchor = useRef<HTMLSpanElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const [host, setHost] = useState<HTMLElement | null>(null);
-  const [stage, setStage] = useState<"closed" | "selection" | "drafts">("closed");
-  const keys = handoffKeys(items, reviewed.changes);
-  const previewed = reviewed.changes.filter(
-    (change) => change.by !== "hand" && (change.to === "backlog" || change.to === "to_do"),
-  ).length;
+  const [stage, setStage] = useState<"selection" | "drafts">("selection");
 
+  // Drawn under the board's own element, not inside a dialog it was opened from.
   useEffect(() => {
     setHost(anchor.current?.closest<HTMLElement>(".kb") ?? document.body);
   }, []);
@@ -243,17 +242,7 @@ export function HandoffStep({ items, reviewed }: { items: readonly WorkItem[]; r
 
   return (
     <>
-      <button
-        ref={anchor}
-        type="button"
-        className="kb-control"
-        data-testid="handoff-start"
-        hidden={keys.length === 0 && stage === "closed"}
-        disabled={keys.length === 0}
-        onClick={() => setStage("selection")}
-      >
-        Create Linear issues ({keys.length}) →
-      </button>
+      <span ref={anchor} hidden />
       {host &&
         createPortal(
           <dialog
@@ -262,15 +251,15 @@ export function HandoffStep({ items, reviewed }: { items: readonly WorkItem[]; r
             aria-labelledby="kb-handoff-heading"
             data-testid="handoff-dialog"
             onClose={(event) => {
-              // This dialog's own closing is not Review changes' closing.
+              // This dialog's own closing is not the closing of a dialog it was opened from.
               event.stopPropagation();
-              setStage((current) => (current === "selection" ? "closed" : current));
+              if (stage === "selection") onClosed(false);
             }}
           >
             <div className="kb-modal">
               <div className="kb-line kb-top">
                 <small>Step 1 of 2</small>
-                <button type="button" className="kb-plain" onClick={() => setStage("closed")}>
+                <button type="button" className="kb-plain" onClick={() => onClosed(false)}>
                   Close
                 </button>
               </div>
@@ -279,32 +268,105 @@ export function HandoffStep({ items, reviewed }: { items: readonly WorkItem[]; r
                 Choose which issues to create. You’ll review the drafts next. Nothing is sent to Linear until you
                 confirm.
               </p>
-              {previewed > 0 && (
-                <p className="kb-dim" data-testid="handoff-previewed">
-                  {previewed} previewed by a profile {previewed === 1 ? "is" : "are"} not listed: a preview is not a
-                  placement until it is saved.
-                </p>
-              )}
-              {stage !== "closed" && (
-                <HandoffSelection
-                  items={items}
-                  keys={keys}
-                  secondary={
-                    <button type="button" className="kb-control" onClick={() => setStage("closed")}>
-                      Back to changes
-                    </button>
-                  }
-                  onDraftsOpen={(open) => setStage(open ? "drafts" : "selection")}
-                  onDone={() => {
-                    setStage("closed");
-                    reviewed.close();
-                  }}
-                />
-              )}
+              {note}
+              <HandoffSelection
+                items={items}
+                keys={keys}
+                secondary={
+                  <button type="button" className="kb-control" onClick={() => onClosed(false)}>
+                    {back}
+                  </button>
+                }
+                onDraftsOpen={(open) => setStage(open ? "drafts" : "selection")}
+                onDone={() => onClosed(true)}
+              />
             </div>
           </dialog>,
           host,
         )}
     </>
+  );
+}
+
+/**
+ * One way into the Linear handoff: a button, and the handoff it opens.
+ * Pressing it creates nothing. The button goes when there is nothing to
+ * offer; a handoff under way stays until the owner leaves it.
+ */
+export function HandoffStart({
+  items,
+  keys,
+  label,
+  testId,
+  back,
+  note,
+  onDone,
+}: {
+  items: readonly WorkItem[];
+  keys: readonly HandoffKey[];
+  /** The button's words. They say that this goes on to Linear. */
+  label: string;
+  testId: string;
+  back: string;
+  note?: ReactNode;
+  onDone?: () => void;
+}) {
+  // The keys offered are those on the button when it was pressed.
+  const [offered, setOffered] = useState<readonly HandoffKey[] | null>(null);
+  return (
+    <>
+      <button
+        type="button"
+        className="kb-control"
+        data-testid={testId}
+        hidden={keys.length === 0}
+        disabled={keys.length === 0}
+        onClick={() => setOffered(keys)}
+      >
+        {label}
+      </button>
+      {offered && (
+        <HandoffFlow
+          items={items}
+          keys={offered}
+          back={back}
+          note={note}
+          onClosed={(finished) => {
+            setOffered(null);
+            if (finished) onDone?.();
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/**
+ * The Linear handoff as Review changes' further step (its `handoff` slot):
+ * one action in that dialog's bar. It acts on the changes listed there and
+ * on no others.
+ */
+export function HandoffStep({ items, reviewed }: { items: readonly WorkItem[]; reviewed: ReviewedChanges }) {
+  const keys = handoffKeys(items, reviewed.changes);
+  const previewed = reviewed.changes.filter(
+    (change) => change.by !== "hand" && (change.to === "backlog" || change.to === "to_do"),
+  ).length;
+  return (
+    <HandoffStart
+      items={items}
+      keys={keys}
+      label={`Create Linear issues (${keys.length}) →`}
+      testId="handoff-start"
+      back="Back to changes"
+      note={
+        previewed > 0 && (
+          <p className="kb-dim" data-testid="handoff-previewed">
+            {previewed} previewed by a profile {previewed === 1 ? "is" : "are"} not listed: a preview is not a
+            placement until it is saved. Once saved, create its issue from its card.
+          </p>
+        )
+      }
+      onDone={reviewed.close}
+    />
   );
 }

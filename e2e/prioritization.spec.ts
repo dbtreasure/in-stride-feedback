@@ -375,9 +375,10 @@ test("the product owner previews Reach and Revenue, overrides by hand, and saves
   await expect(changes.nth(2)).toContainText(HEADINGS);
   await expect(changes.nth(2)).toContainText("Feedback group · 9 reports · 8 firms");
   await expect(changes.nth(2)).toContainText("Needs decision → Backlog · Revenue represented");
-  // No Linear step is offered here, and nothing has been saved by looking.
-  await expect(review(page)).not.toContainText("Linear");
-  await expect(review(page).getByTestId("review-actions").getByRole("button")).toHaveCount(1);
+  // The Linear handoff (ticket 12) offers only the one placed by hand: a preview is not a placement.
+  // Nothing has been saved by looking.
+  await expect(review(page).getByTestId("handoff-start")).toHaveText("Create Linear issues (1) →");
+  await expect(review(page).getByTestId("review-actions").getByRole("button")).toHaveCount(2);
   expect(await saved()).toEqual([{ placements: 2, rankings: 0 }]);
   await capture(page, "review", false);
 
