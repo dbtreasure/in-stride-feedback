@@ -224,6 +224,11 @@ export const reports = pgTable(
     submissionKey: text("submission_key").notNull().unique(),
     /** Staff-only pointer to the masked recording, if recording was active at submission. */
     recordingId: uuid("recording_id"),
+    acknowledgedBy: text("acknowledged_by").references(() => personas.id),
+    acknowledgedAt: timestamp("acknowledged_at", { withTimezone: true }),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    potentialUrgency: boolean("potential_urgency").notNull().default(false),
+    urgencyReviewed: boolean("urgency_reviewed").notNull().default(false),
     source: reportSource("source").notNull(),
     /**
      * The Esquire conversation the report was made in. Chosen by the browser
@@ -602,6 +607,7 @@ export const feedbackGroups = pgTable(
   {
     id: uuid("id").primaryKey().defaultRandom(),
     title: text("title").notNull().unique(),
+    dissolvedAt: timestamp("dissolved_at", { withTimezone: true }),
     status: feedbackGroupStatus("status").notNull().default("proposed"),
     /**
      * True only for a group written by the rehearsal seed, which approves it
@@ -915,3 +921,24 @@ export const linearDrafts = pgTable(
 );
 
 export type LinearDraft = typeof linearDrafts.$inferSelect;
+
+export const linearReportLinks = pgTable("linear_report_links", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  reportId: uuid("report_id").notNull().references(() => reports.id, { onDelete: "cascade" }),
+  draftId: uuid("draft_id").notNull().references(() => linearDrafts.id, { onDelete: "cascade" }),
+  needsComment: boolean("needs_comment").notNull().default(false),
+  commentedAt: timestamp("commented_at", { withTimezone: true }),
+}, t => [unique().on(t.reportId, t.draftId)]);
+
+export const groupVotes = pgTable("group_votes", {
+  groupId: uuid("group_id").notNull().references(() => feedbackGroups.id, { onDelete: "cascade" }),
+  personaId: text("persona_id").notNull().references(() => personas.id),
+}, t => [primaryKey({ columns: [t.groupId, t.personaId] })]);
+
+export const groupNotes = pgTable("group_notes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  groupId: uuid("group_id").notNull().references(() => feedbackGroups.id, { onDelete: "cascade" }),
+  personaId: text("persona_id").notNull().references(() => personas.id),
+  body: text("body").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});

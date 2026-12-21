@@ -1,9 +1,11 @@
-// Server only. The Linear handoff: the product owner's drafts, creating the
-// issues on confirmation, and following their status afterwards. For the
-// product owner only: the caller checks the role first.
-import { eq, inArray, sql } from "drizzle-orm";
+// Server only. Staff draft issues, confirm creation and follow their status.
+// The caller checks the staff role before opening the database.
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Db } from "@/lib/db/client";
-import { linearDrafts, reports, type LinearDraft, type LinearDraftStatus } from "@/lib/db/schema";
+import {
+  linearDrafts, linearReportLinks, reportGroupings, reports, workItemPlacements,
+  type LinearDraft, type LinearDraftStatus,
+} from "@/lib/db/schema";
 import { listWorkItems, placeWorkItem, setDeliveryLane } from "@/lib/kanban/store";
 import {
   groupKey,
@@ -159,8 +161,8 @@ async function ownerItems(db: Db): Promise<Map<string, WorkItem>> {
 export interface PreparedDrafts {
   /** One draft per work item asked for that can be handed off, in the order asked. */
   drafts: DraftView[];
-  /** The keys that got no draft: no such work item, or one not staged for Backlog or To do. */
-  refused: { key: string; reason: "not_found" | "not_staged" }[];
+  /** The keys that got no draft, including reports already linked through a group. */
+  refused: { key: string; reason: "not_found" | "not_staged" | "already_linked" }[];
 }
 
 /**
@@ -197,6 +199,16 @@ export async function prepareDrafts(
     if (owner.groupId === null && owner.reportId === null) {
       prepared.refused.push({ key, reason: "not_found" });
       continue;
+    }
+    // A split report can be linked through its old group, with no draft of
+    // its own. A stale handoff request must not make it a second issue.
+    if (item.linear && owner.reportId) {
+      const [inherited] = await db.select({ id: linearReportLinks.id }).from(linearReportLinks)
+        .where(eq(linearReportLinks.reportId, owner.reportId)).limit(1);
+      if (inherited) {
+        prepared.refused.push({ key, reason: "already_linked" });
+        continue;
+      }
     }
     const content = draftContent(
       item,
@@ -382,6 +394,10 @@ async function confirmOne(
     // No issue exists: the draft as the owner now words it is what gets created.
     await applyEdit(db, row, edit, personaId);
     const item = (await ownerItems(db)).get(key);
+    if (item?.linear) {
+      await markUnlinked(db, edit.id, "rejected", "This report is already linked to a Linear issue.");
+      return;
+    }
     if (!item || !isPlanned(item.lane)) {
       await markUnlinked(db, edit.id, "rejected", NOT_STAGED);
       return;
@@ -489,6 +505,19 @@ export async function refreshLinearStatus(
     const lane = laneForState(issue.stateType);
     if (lane === null || issue.stateType === row.draft.issueStateType) continue;
     if (await follow(db, key, lane)) moved += 1;
+    if (row.draft.groupId) {
+      // The original draft remains on the group even when all members leave.
+      // Follow the same issue on each standalone card that inherited its link.
+      const children = db.select({ id: linearReportLinks.reportId }).from(linearReportLinks)
+        .leftJoin(reportGroupings, eq(reportGroupings.reportId, linearReportLinks.reportId))
+        .where(and(eq(linearReportLinks.draftId, row.draft.id), isNull(reportGroupings.groupId)));
+      const updated = await db.update(workItemPlacements)
+        .set({ savedLane: lane, draftLane: null, updatedAt: sql`now()` })
+        .where(and(inArray(workItemPlacements.reportId, children),
+          sql`${workItemPlacements.savedLane} is distinct from ${lane}`))
+        .returning({ id: workItemPlacements.id });
+      moved += updated.length;
+    }
   }
   return { checked: linked.length, moved };
 }

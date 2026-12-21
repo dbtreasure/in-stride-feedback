@@ -117,6 +117,8 @@ export type WorkItem = {
   aiFlagged?: boolean;
   /** Whether the viewer is among the item's staff supporters. Left out when that is not known. */
   hasVoted?: boolean;
+  /** At least one original has yet to be acknowledged by staff. */
+  unread?: boolean;
   /** When the item's newest report arrived, as an ISO time. */
   newestAt?: string;
   /** The lane this viewer sees the item in. */

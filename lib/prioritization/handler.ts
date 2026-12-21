@@ -1,13 +1,10 @@
 import { z } from "zod";
-import { refusalFor } from "@/lib/access/persona";
-import type { PersonaRole } from "@/lib/db/schema";
+import { STAFF_ROLES, refusalFor } from "@/lib/access/persona";
 import type { KanbanHandlerDeps } from "@/lib/kanban/handler";
 import { listWorkItems } from "@/lib/kanban/store";
 import { PROFILES, PROPOSED_LANES } from "./profiles";
 import { saveChanges } from "./store";
 
-/** Only the product owner applies a prioritization profile or saves placements. */
-const OWNER_ONLY: readonly PersonaRole[] = ["product_owner"];
 
 const changesBody = z.object({
   profile: z.enum(PROFILES).nullable(),
@@ -27,9 +24,7 @@ function refuse(status: number, code: string, message: string): Response {
 /**
  * Builds the route behind Review changes. A preview needs no route: it is
  * worked out from the board the product owner was already given, and saves
- * nothing. Saving is the product owner's alone, and the role is checked before
- * the request is read or the database opened, so a triager's request changes
- * nothing and an attorney learns nothing.
+ * nothing. Verify staff access before parsing requests or opening the database.
  */
 export function createPrioritizationHandlers(deps: KanbanHandlerDeps) {
   const logError = deps.logError ?? ((m, e) => console.error(m, e));
@@ -45,7 +40,7 @@ export function createPrioritizationHandlers(deps: KanbanHandlerDeps) {
      */
     async saveChanges(request: Request): Promise<Response> {
       const visitor = deps.getVisitor(request);
-      const refused = refusalFor(visitor, OWNER_ONLY);
+      const refused = refusalFor(visitor, STAFF_ROLES);
       if (refused || !visitor.persona) {
         return refused ?? refuse(403, "forbidden", "The persona you are acting as may not do this.");
       }

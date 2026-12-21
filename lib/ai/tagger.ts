@@ -22,6 +22,7 @@ export interface TaggerInput {
 }
 
 export interface TaggerResult {
+  potentialUrgency?: boolean;
   /** Tags from `TaggerInput.tags`, each with the reason it fits. May be empty. */
   tags: { tagId: string; reason: string }[];
 }

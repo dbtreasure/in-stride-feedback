@@ -1727,3 +1727,35 @@
   color: light-dark(#fff, #102d21);
   border-color: transparent;
 }
+
+/* The shared staff canvas supplies the outer gutter. */
+#stride-review-ui .staff-board .kb {
+  padding: 0;
+  height: 100%;
+}
+#stride-review-ui .kb .kb-toolbar .kb-search input[type="search"] {
+  border: 0;
+  background: transparent;
+  padding: 8px 0;
+}
+#stride-review-ui .kb .kb-toolbar :is([data-testid="review-button"],[data-testid="create-issues"]):disabled {
+  display: none;
+}
+#stride-review-ui .kb .kb-profilebox > button {
+  min-width: 145px;
+  justify-content: space-between;
+}
+#stride-review-ui .kb .kb-board {min-height:365px}
+#stride-review-ui .kb .kb-card-foot small {margin:0; font-size:11.5px}
+@media (hover:hover) and (pointer:fine) {
+  #stride-review-ui .kb-card:not(:hover,:focus-within) .kb-move {
+    position:absolute;
+    width:1px;
+    height:1px;
+    padding:0;
+    clip-path:inset(50%);
+  }
+}
+@container (max-width: 525px) {
+  #stride-review-ui .kb .kb-board {grid-auto-columns:minmax(190px,78%)}
+}

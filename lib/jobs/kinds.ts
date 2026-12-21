@@ -16,3 +16,6 @@ export const ASSESSMENT_JOB_KINDS: readonly string[] = [PROPOSE_TAGS_JOB, PROPOS
 
 /** Sends a report's one receipt. Written only when the report is created. */
 export const SEND_RECEIPT_JOB = "send_receipt";
+
+/** Add the reference of one additional report to an existing Linear issue. */
+export const LINEAR_REPORT_COMMENT_JOB = "linear_report_comment";

@@ -42,7 +42,6 @@ async function expectRefused(response: Response, status: number, code: string) {
 describe("the Review changes route", () => {
   it.each<[string, Visitor, number, string]>([
     ["the attorney", { access: "granted", persona: findPersona("attorney") }, 403, "forbidden"],
-    ["a triager", { access: "granted", persona: findPersona("triager") }, 403, "forbidden"],
     ["a visitor with no persona", { access: "granted", persona: null }, 403, "forbidden"],
     ["a visitor without the access code", { access: "denied", persona: null }, 401, "unauthorized"],
     ["anyone while the app is locked", { access: "locked", persona: null }, 503, "access_locked"],

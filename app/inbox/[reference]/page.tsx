@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Refused } from "@/components/in-stride/Refused";
+import { StrideFrame } from "@/components/in-stride/StrideFrame";
 import { ReportPane } from "@/components/triage/ReportPane";
 import { ROLE_LABEL, STAFF_ROLES, hasRole } from "@/lib/access/persona";
 import { currentVisitor } from "@/lib/access/server";
@@ -10,8 +11,10 @@ export const metadata: Metadata = { title: "Report — In Stride (demo)" };
 
 export default async function TriageCardPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ reference: string }>;
+  searchParams: Promise<{ back?: string | string[] }>;
 }) {
   const visitor = await currentVisitor();
   // The access gate comes first; its form lives on the front page.
@@ -32,11 +35,11 @@ export default async function TriageCardPage({
     );
   }
 
-  const { reference } = await params;
+  const [{ reference }, { back }] = await Promise.all([params, searchParams]);
+  const role = visitor.persona.role;
   return (
-    <ReportPane
-      reference={reference}
-      viewer={{ personaId: visitor.persona.id, role: visitor.persona.role }}
-    />
+    <StrideFrame role={role}>
+      <ReportPane reference={reference} role={role} back={typeof back === "string" ? back : null} />
+    </StrideFrame>
   );
 }

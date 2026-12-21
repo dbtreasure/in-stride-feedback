@@ -1,38 +1,53 @@
 // Server only. Which work items are linked to a Linear issue. Kept apart from
 // the handoff itself so the board can read links without depending on it.
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq, inArray, or } from "drizzle-orm";
 import type { Db } from "@/lib/db/client";
-import { linearDrafts, reports } from "@/lib/db/schema";
+import { linearDrafts, linearReportLinks, reportGroupings, reports } from "@/lib/db/schema";
 import type { Tx } from "@/lib/jobs/runner";
 import { groupKey, reportKey, type BoardViewer, type LinearLink } from "@/lib/kanban/view";
 
-/**
- * The Linear issue of every linked work item, by work item key. Only drafts
- * Linear returned an issue for are here: a draft or a failed attempt is no link.
- */
-export async function linearLinks(db: Db, viewer: BoardViewer): Promise<Map<string, LinearLink>> {
-  const rows = await db
-    .select({ draft: linearDrafts, reference: reports.reference })
-    .from(linearDrafts)
-    .leftJoin(reports, eq(reports.id, linearDrafts.reportId))
-    .where(eq(linearDrafts.status, "linked"));
+/** Linked drafts remain the single source of truth for original and inherited links alike. */
+export async function linearLinks(db: Db, _viewer: BoardViewer): Promise<Map<string, LinearLink>> {
+  const [rows, inherited, members] = await Promise.all([
+    db.select({ draft: linearDrafts, reference: reports.reference })
+      .from(linearDrafts)
+      .leftJoin(reports, eq(reports.id, linearDrafts.reportId))
+      .where(eq(linearDrafts.status, "linked"))
+      .orderBy(asc(linearDrafts.linkedAt), asc(linearDrafts.id)),
+    db.select({ draftId: linearReportLinks.draftId, reference: reports.reference })
+      .from(linearReportLinks).innerJoin(reports, eq(reports.id, linearReportLinks.reportId)),
+    db.select({ groupId: reportGroupings.groupId, reference: reports.reference })
+      .from(reportGroupings).innerJoin(reports, eq(reports.id, reportGroupings.reportId)),
+  ]);
   const links = new Map<string, LinearLink>();
+  const inheritedByDraft = new Map<string, string[]>();
+  for (const { draftId, reference } of inherited) {
+    const references = inheritedByDraft.get(draftId) ?? [];
+    references.push(reference);
+    inheritedByDraft.set(draftId, references);
+  }
   for (const { draft, reference } of rows) {
     if (draft.issueIdentifier === null || draft.issueUrl === null) continue;
     const key = draft.groupId !== null ? groupKey(draft.groupId) : reference ? reportKey(reference) : null;
     if (key === null) continue;
-    links.set(key, {
+    const link = {
       identifier: draft.issueIdentifier,
       url: draft.issueUrl,
       stateName: draft.issueStateName,
-      // Once linked these columns hold what Linear returned, not the draft.
       title: draft.title,
       priority: draft.priority,
       unapplied:
-        viewer === "product_owner" && draft.unappliedTitle !== null
+        draft.unappliedTitle !== null
           ? { title: draft.unappliedTitle, priority: draft.unappliedPriority ?? draft.priority }
           : null,
-    });
+    };
+    links.set(key, link);
+    for (const ref of inheritedByDraft.get(draft.id) ?? []) links.set(reportKey(ref), link);
+  }
+  // The original members may predate the link. A split makes their link permanent.
+  for (const { groupId, reference } of members) {
+    const link = groupId && links.get(groupKey(groupId));
+    if (link) links.set(reportKey(reference), link);
   }
   return links;
 }
@@ -42,16 +57,20 @@ export async function isLinked(
   db: Db | Tx,
   owner: { groupId: string | null; reportId: string | null },
 ): Promise<boolean> {
+  const { groupId, reportId } = owner;
+  if (!groupId && !reportId) return false;
   const [row] = await db
     .select({ id: linearDrafts.id })
     .from(linearDrafts)
-    .where(
-      and(
-        eq(linearDrafts.status, "linked"),
-        owner.groupId !== null
-          ? eq(linearDrafts.groupId, owner.groupId)
-          : eq(linearDrafts.reportId, owner.reportId ?? ""),
+    .where(and(
+      eq(linearDrafts.status, "linked"),
+      groupId ? eq(linearDrafts.groupId, groupId) : or(
+        eq(linearDrafts.reportId, reportId!),
+        inArray(linearDrafts.id, db.select({ id: linearReportLinks.draftId })
+          .from(linearReportLinks).where(eq(linearReportLinks.reportId, reportId!))),
+        inArray(linearDrafts.groupId, db.select({ id: reportGroupings.groupId })
+          .from(reportGroupings).where(eq(reportGroupings.reportId, reportId!))),
       ),
-    );
+    )).limit(1);
   return row !== undefined;
 }

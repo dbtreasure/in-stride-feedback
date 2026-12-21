@@ -267,7 +267,7 @@ function reviewRow(row: LoadedRow): ReviewRow {
  */
 export async function getGroupReview(db: Db): Promise<GroupReview> {
   const [groups, rows, [waiting]] = await Promise.all([
-    db.select().from(feedbackGroups).orderBy(asc(feedbackGroups.createdAt), asc(feedbackGroups.title)),
+    db.select().from(feedbackGroups).where(isNull(feedbackGroups.dissolvedAt)).orderBy(asc(feedbackGroups.createdAt), asc(feedbackGroups.title)),
     loadRows(db),
     db
       .select({ count: sql<number>`count(*)::int` })
@@ -660,7 +660,7 @@ export async function listApprovedGroups(db: Db): Promise<CountedGroup[]> {
     db
       .select()
       .from(feedbackGroups)
-      .where(eq(feedbackGroups.status, "approved"))
+      .where(and(eq(feedbackGroups.status, "approved"), isNull(feedbackGroups.dissolvedAt)))
       .orderBy(asc(feedbackGroups.createdAt), asc(feedbackGroups.title)),
     memberRows(db, and(isNotNull(reportGroupings.groupId))),
   ]);

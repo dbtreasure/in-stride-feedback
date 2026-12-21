@@ -57,7 +57,7 @@ function save(persona: "attorney" | "triager" | "product_owner", body: unknown) 
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    }),
+    })
   );
 }
 
@@ -67,35 +67,38 @@ const stored = async () => ({
 });
 
 describe("the Review changes route (real Postgres)", () => {
-  it("refuses a triager and an attorney with nothing changed, then saves the same request from the product owner", async () => {
-    const body = {
-      profile: "revenue",
-      expected: [
-        { item: large, lane: "to_do" },
-        { item: trial, lane: "backlog" },
-      ],
-    };
-    for (const persona of ["triager", "attorney"] as const) {
-      expect((await save(persona, body)).status).toBe(403);
+  it.each(["triager", "product_owner"] as const)(
+    "refuses an attorney then accepts the same request from %s",
+    async (role) => {
+      const body = {
+        profile: "revenue",
+        expected: [
+          { item: large, lane: "to_do" },
+          { item: trial, lane: "backlog" },
+        ],
+      };
+      await handle.db.delete(workItemRankings).where(inArray(workItemRankings.reportId, made));
+      await handle.db.delete(workItemPlacements).where(inArray(workItemPlacements.reportId, made));
+      expect((await save("attorney", body)).status).toBe(403);
       expect(await stored()).toEqual({ placements: [], rankings: [] });
-    }
 
-    const response = await save("product_owner", body);
-    expect(response.status).toBe(200);
-    const answer = (await response.json()) as { saved: number; items: WorkItem[] };
-    expect(answer.saved).toBe(2);
-    expect(answer.items.find((item) => item.key === large)).toMatchObject({
-      lane: "to_do",
-      draft: false,
-      ranking: { profile: "revenue", position: 1 },
-    });
-    // The triager now sees what was saved.
-    const seen = await listWorkItems(handle.db, "triager");
-    expect(seen.find((item) => item.key === trial)).toMatchObject({
-      lane: "backlog",
-      ranking: { profile: "revenue", position: 2 },
-    });
-  });
+      const response = await save(role, body);
+      expect(response.status).toBe(200);
+      const answer = (await response.json()) as { saved: number; items: WorkItem[] };
+      expect(answer.saved).toBe(2);
+      expect(answer.items.find((item) => item.key === large)).toMatchObject({
+        lane: "to_do",
+        draft: false,
+        ranking: { profile: "revenue", position: 1 },
+      });
+      // The triager now sees what was saved.
+      const seen = await listWorkItems(handle.db, "triager");
+      expect(seen.find((item) => item.key === trial)).toMatchObject({
+        lane: "backlog",
+        ranking: { profile: "revenue", position: 2 },
+      });
+    }
+  );
 
   it("answers 409 and saves nothing when the reviewed placements are not the board's", async () => {
     const before = await stored();

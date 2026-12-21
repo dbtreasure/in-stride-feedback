@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useMemo, useRef, useState, type DragEvent } from "react";
+import { useEffect, useCallback, useMemo, useRef, useState, type DragEvent } from "react";
 import {
   BOARD_COLUMNS,
   BOARD_SORTS,
@@ -83,7 +83,11 @@ function UrgencyBadge({ item }: { item: WorkItem }) {
       Urgent
     </span>
   ) : (
-    <span className="kb-badge kb-flag" data-testid="work-item-ai-flagged" title="Flagged by AI · not confirmed">
+    <span
+      className="kb-badge kb-flag"
+      data-testid="work-item-ai-flagged"
+      title="Flagged by AI · not confirmed"
+    >
       AI flagged
     </span>
   );
@@ -133,6 +137,23 @@ export function Board({
     setProfile(null);
   }
 
+  useEffect(() => {
+    if (busy || dragging || reviewing || creating || profile) return;
+    const check = async () => {
+      if (document.visibilityState !== "visible") return;
+      const response = await fetch("/api/kanban", { cache: "no-store" }).catch(() => null);
+      if (!response?.ok) return;
+      const latest = await response.json().catch(() => null);
+      if (latest?.items && JSON.stringify(latest.items) !== JSON.stringify(items)) router.refresh();
+    };
+    const timer = setInterval(check, 5000);
+    window.addEventListener("focus", check);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("focus", check);
+    };
+  }, [busy, dragging, reviewing, creating, profile, items, router]);
+
   const send = useCallback(
     async (method: "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<boolean> => {
       setBusy(true);
@@ -154,43 +175,43 @@ export function Board({
         setBusy(false);
       }
     },
-    [],
+    []
   );
 
   const move = useCallback(
-    async (key: string, lane: OwnerLane) => {
+    async (key: string, lane: OwnerLane | "urgent") => {
       const item = items.find((candidate) => candidate.key === key);
-      if (!item || item.lane === lane) return;
+      if (!item || columnOf(item) === lane) return;
       // An earlier "saved" or "discarded" confirmation no longer describes the board.
       setNotice(null);
-      if (!(await send("POST", "/api/kanban/placements", { item: key, lane }))) return;
+      if (!(await send("POST", "/api/staff", { type: "stage", key, lane }))) return;
       setHeld(lane === "not_now" && isOwnerLane(item.lane) ? { key, from: item.lane } : null);
       router.refresh();
     },
-    [items, router, send],
+    [items, router, send]
   );
 
-  /** The viewer's own vote on a single report, cast or taken back where it was cast. */
   async function vote(item: WorkItem) {
-    const reference = item.reports[0]?.reference;
-    if (item.kind !== "report" || !reference || item.hasVoted === undefined) return;
-    const path = `/api/inbox/reports/${encodeURIComponent(reference)}/upvote`;
-    if (await send(item.hasVoted ? "DELETE" : "PUT", path)) router.refresh();
+    if (await send("POST", "/api/staff", { type: "vote", key: item.key, voted: !item.hasVoted }))
+      router.refresh();
   }
 
   const proposals = useMemo(() => (profile !== null ? previewProfile(items, profile) : []), [profile, items]);
   const shown = useMemo(() => withPreview(items, proposals), [items, proposals]);
   const visible = useMemo(
     () => shown.filter((item) => (group === null || item.groupId === group) && matchesQuery(item, query)),
-    [shown, group, query],
+    [shown, group, query]
   );
   // What the filter and search show, from the same items the changes are worked out from.
   const visibleKeys = useMemo(
     () => (group !== null || query.trim() !== "" ? new Set(visible.map((item) => item.key)) : undefined),
-    [visible, group, query],
+    [visible, group, query]
   );
   const savedKeys = useMemo(() => savedHandoffKeys(items, visibleKeys), [items, visibleKeys]);
-  const pending = useMemo(() => pendingChanges(items, proposals, visibleKeys), [items, proposals, visibleKeys]);
+  const pending = useMemo(
+    () => pendingChanges(items, proposals, visibleKeys),
+    [items, proposals, visibleKeys]
+  );
   const previewed = visible.filter((item) => item.proposal !== null).length;
   // With a filter hiding some of them, the line counts what Review changes will list.
   const outside = pending.filter((change) => change.outsideFilter).length;
@@ -226,7 +247,7 @@ export function Board({
   const inColumn = (column: BoardColumn) =>
     sortItems(
       visible.filter((item) => columnOf(item) === column),
-      sort,
+      sort
     );
   const drafts = items.filter((item) => item.draft).length;
   const filtered = group !== null || query.trim() !== "";
@@ -244,8 +265,8 @@ export function Board({
   }
 
   /** Where a card dropped on this column goes. Urgent holds work that still needs a decision. */
-  const laneFor = (column: BoardColumn): OwnerLane | null =>
-    column === "urgent" ? "needs_decision" : isOwnerLane(column) ? column : null;
+  const laneFor = (column: BoardColumn): OwnerLane | "urgent" | null =>
+    column === "urgent" ? "urgent" : isOwnerLane(column) ? column : null;
 
   function onDrop(event: DragEvent, column: BoardColumn) {
     event.preventDefault();
@@ -262,7 +283,7 @@ export function Board({
     const movable = !item.locked;
     // Saved in Backlog or To do with no issue yet: one can be created from here, without moving it.
     const creatable = !item.proposal && savedKeys.some((saved) => saved.key === item.key);
-    const canVote = item.kind === "report" && item.hasVoted !== undefined;
+    const canVote = item.hasVoted !== undefined;
     const votes = (
       <>
         <Icon name="up" />
@@ -300,13 +321,23 @@ export function Board({
             <UrgencyBadge item={item} />
           </div>
         )}
-        <Link href={detailHref(item)} className="kb-card-title" data-testid="work-item-title" draggable={false}>
+        <Link
+          href={
+            detailHref(item) +
+            (item.groupId ? "&" : "?") +
+            "back=" +
+            encodeURIComponent(boardHref({ group, query, sort }))
+          }
+          className="kb-card-title"
+          data-testid="work-item-title"
+          draggable={false}
+        >
           {item.kind === "group" && <Icon name="group" />}
           {item.title}
         </Link>
         <small data-testid="work-item-demand">
           {summaryOf(item)}
-          {item.kind === "group" || item.proposal?.profile === "revenue" ? (
+          {profile === "revenue" ? (
             <>
               {" · "}
               <span data-testid="work-item-revenue">{revenueLabel(item.counts)}</span>
@@ -348,25 +379,29 @@ export function Board({
             <span
               className={`kb-vote${item.hasVoted ? " kb-sel" : ""}`}
               title={votesTitle}
-              aria-label={`${item.internalUpvotes} staff ${item.internalUpvotes === 1 ? "supporter" : "supporters"}`}
+              aria-label={`${item.internalUpvotes} staff ${
+                item.internalUpvotes === 1 ? "supporter" : "supporters"
+              }`}
               data-testid="work-item-upvotes"
             >
               {votes}
             </span>
           )}
-          {item.linear ? <LinearMark link={item.linear} /> : null}
+          {item.linear ? <LinearMark link={item.linear} /> : item.unread ? <small>● Unread</small> : null}
         </div>
         {movable ? (
           <select
             className="kb-move"
             aria-label={`Move ${item.title}`}
             data-testid="work-item-move"
-            value={isOwnerLane(item.lane) ? item.lane : ""}
+            value={columnOf(item)}
             disabled={busy}
             onChange={(event) => {
-              if (isOwnerLane(event.target.value)) void move(item.key, event.target.value);
+              if (event.target.value === "urgent" || isOwnerLane(event.target.value))
+                void move(item.key, event.target.value);
             }}
           >
+            <option value="urgent">Urgent</option>
             {OWNER_LANES.map((lane) => (
               <option key={lane} value={lane}>
                 {LANE_LABEL[lane]}
@@ -379,7 +414,12 @@ export function Board({
           </small>
         )}
         {creatable && (
-          <button type="button" className="kb-plain kb-create" data-testid="create-issue" onClick={() => setCreating(item.key)}>
+          <button
+            type="button"
+            className="kb-plain kb-create"
+            data-testid="create-issue"
+            onClick={() => setCreating(item.key)}
+          >
             Create Linear issue…
           </button>
         )}
@@ -391,7 +431,10 @@ export function Board({
     const box = lanes.current;
     if (!box) return;
     const smooth = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    box.scrollBy({ left: direction * Math.max(175, box.clientWidth * 0.8), behavior: smooth ? "smooth" : "auto" });
+    box.scrollBy({
+      left: direction * Math.max(175, box.clientWidth * 0.8),
+      behavior: smooth ? "smooth" : "auto",
+    });
   };
 
   return (
@@ -402,7 +445,9 @@ export function Board({
           <span className="kb-dim" data-testid="board-summary" aria-live="polite">
             {boardSummary(visible)}
             {outside > 0
-              ? ` · ${pending.length} to review, not saved · ${pending.length - outside} shown, ${outside} outside the current filter`
+              ? ` · ${pending.length} to review, not saved · ${
+                  pending.length - outside
+                } shown, ${outside} outside the current filter`
               : previewed > 0 && ` · ${previewed} previewed, not saved`}
           </span>
         </div>
@@ -476,14 +521,19 @@ export function Board({
         />
         {/* One card's handoff, held here so it outlives the card being redrawn as linked. */}
         {creating !== null && (
-          <HandoffFlow items={items} keys={[creating]} back="Back to board" onClosed={() => setCreating(null)} />
+          <HandoffFlow
+            items={items}
+            keys={[creating]}
+            back="Back to board"
+            onClosed={() => setCreating(null)}
+          />
         )}
       </div>
 
       {sort !== "newest" && (
         <p className="kb-dim kb-sortnote" data-testid="board-sort-note">
-          Sorted by {SORT_LABEL[sort].toLowerCase()} for viewing. Votes are staff support, counted once per staff
-          member; they change no lane, profile or customer figure.
+          Sorted by {SORT_LABEL[sort].toLowerCase()} for viewing. Votes are staff support, counted once per
+          staff member; they change no lane, profile or customer figure.
         </p>
       )}
 
@@ -543,7 +593,11 @@ export function Board({
       )}
 
       {profile !== null && (
-        <div className="kb-preview" data-testid="preview-summary" aria-label={`${PROFILE_LABEL[profile]} preview`}>
+        <div
+          className="kb-preview"
+          data-testid="preview-summary"
+          aria-label={`${PROFILE_LABEL[profile]} preview`}
+        >
           {proposals[0] ? (
             <p className="kb-winner" data-testid="preview-first">
               <span className="kb-origin">First by {profile} · Preview, not saved</span>
@@ -587,7 +641,14 @@ export function Board({
           No work items match these filters.
         </div>
       ) : (
-        <div className="kb-board" data-testid="board-lanes" ref={lanes} tabIndex={0} role="group" aria-label="Board columns">
+        <div
+          className="kb-board"
+          data-testid="board-lanes"
+          ref={lanes}
+          tabIndex={0}
+          role="group"
+          aria-label="Board columns"
+        >
           {BOARD_COLUMNS.map((column, stage) => {
             const own = inColumn(column);
             const droppable = dragging !== null && laneFor(column) !== null;

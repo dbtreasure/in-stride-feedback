@@ -59,7 +59,7 @@ export async function storeIfEvidenceCurrent(
       .select({ evidenceVersion: reports.evidenceVersion })
       .from(reports)
       .where(eq(reports.id, read.reportId))
-      .for("share");
+      .for("update");
     if (report?.evidenceVersion !== read.evidenceVersion) return false;
     await store(tx);
     return true;

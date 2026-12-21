@@ -170,8 +170,8 @@ describe("Linear handoff (real Postgres, fake Linear)", () => {
   it("creates one issue from the confirmed, edited draft and links the work item only once Linear returns it", async () => {
     const { key } = await stagedReport("Exports stall at 90 percent.", "to_do");
     const [draft] = await prepared(key);
-    // Staged, drafted, unconfirmed: a triager still sees it awaiting a decision, unlinked.
-    expect(await item(key)).toMatchObject({ lane: "needs_decision", linear: null });
+    // Both staff roles can see the draft placement. Linear has not confirmed a link.
+    expect(await item(key)).toMatchObject({ lane: "to_do", draft: true, linear: null });
 
     const [result] = await confirm(edit(draft!, { title: "Investigate stalled Word exports", priority: 2 }));
 
@@ -217,7 +217,7 @@ describe("Linear handoff (real Postgres, fake Linear)", () => {
     expect(failed?.error).toMatch(/^Not created\./);
     expect(failed?.error).not.toMatch(/confirm/i);
     expect(fakeLinearControl.issues()).toEqual([]);
-    expect(await item(key)).toMatchObject({ lane: "needs_decision", linear: null, locked: false });
+    expect(await item(key)).toMatchObject({ lane: "backlog", draft: true, linear: null, locked: false });
     expect(await item(key, "product_owner")).toMatchObject({ lane: "backlog", draft: true, linear: null });
 
     // Still editable; the retry looks the issue up by the same identifier first, finds none, and creates one.
@@ -321,19 +321,19 @@ describe("Linear handoff (real Postgres, fake Linear)", () => {
       issueIdentifier: held[0]?.identifier,
       issueUrl: held[0]?.url,
     });
-    // The owner sees the issue as it is, with the edits that were not applied; a triager sees no draft edits.
+    // Both staff roles see the actual issue alongside unapplied edits.
     expect((await item(key, "product_owner")).linear).toMatchObject({
       title: "Preserve Word headings",
       priority: 4,
       unapplied: { title: "Preserve heading styles on Word export", priority: 2 },
     });
-    expect((await item(key)).linear).toMatchObject({ title: "Preserve Word headings", priority: 4, unapplied: null });
+    expect((await item(key)).linear).toEqual((await item(key, "product_owner")).linear);
     // Exactly one issue, untouched: one creation, one lookup, and no other call of any kind.
     expect(fakeLinearControl.issues()).toEqual(held);
     expect(fakeLinearControl.issues()[0]).toMatchObject({ title: "Preserve Word headings", description: draft!.description, priority: 4 });
     expect(fakeLinearControl.received()).toHaveLength(1);
     expect(fakeLinearControl.calls()).toEqual(["createIssue", "findIssues"]);
-    expect(Object.keys(fakeLinear).sort()).toEqual(["createIssue", "findIssues"]);
+    expect(Object.keys(fakeLinear).sort()).toEqual(["createIssue", "ensureReportComment", "findIssues"]);
   });
 
   it("stores a linked issue's title, priority, identifier and address from Linear when the board refreshes, never from the draft", async () => {
@@ -525,7 +525,7 @@ describe("Linear handoff (real Postgres, fake Linear)", () => {
       expect((await addInternalUpvote(handle.db, { reference: member.reference, personaId: OWNER })).status).toBe("ok");
       expect((await escalate(handle.db, { reference: member.reference, personaId: TRIAGER, reason: SECRET_REASON })).status).toBe("ok");
     }
-    expect(await item(groupKey)).toMatchObject({ internalUpvotes: 4, urgent: true });
+    expect(await item(groupKey)).toMatchObject({ internalUpvotes: 2, urgent: true });
 
     const drafts = await prepared(groupKey, aloneKey);
     fakeLinearControl.setScript([{ fail: true }]);

@@ -29,6 +29,7 @@ const state = globalThis as typeof globalThis & {
     script: FakeLinearStep[];
     fallback: FakeLinearStep;
     issues: FakeLinearIssue[];
+    comments: { id: string; issueId: string; reference: string }[];
     /** Every payload `createIssue` was called with, whatever became of it. */
     received: NewLinearIssue[];
     lookups: string[][];
@@ -44,6 +45,7 @@ function current() {
     script: [],
     fallback: {},
     issues: [],
+    comments: [],
     received: [],
     lookups: [],
     calls: [],
@@ -111,6 +113,9 @@ export const fakeLinearControl = {
   calls(): string[] {
     return [...current().calls];
   },
+  comments() {
+    return current().comments.map((comment) => ({ ...comment }));
+  },
   /** Every issue the fake holds, oldest first. */
   issues(): FakeLinearIssue[] {
     return current().issues.map((issue) => ({ ...issue, received: { ...issue.received } }));
@@ -129,6 +134,7 @@ export const fakeLinearControl = {
     fake.script = [];
     fake.fallback = {};
     fake.issues = [];
+    fake.comments = [];
     fake.received = [];
     fake.lookups = [];
     fake.calls = [];
@@ -137,6 +143,13 @@ export const fakeLinearControl = {
 };
 
 export const fakeLinear: LinearPort = {
+  async ensureReportComment(input) {
+    const fake = current();
+    fake.calls.push("ensureReportComment");
+    if (fake.unavailable) throw new Error("Fake Linear: unavailable.");
+    if (!fake.comments.some(({ id }) => id === input.id)) fake.comments.push({ ...input });
+  },
+
   async createIssue(input: NewLinearIssue): Promise<LinearIssue> {
     const fake = current();
     fake.calls.push("createIssue");

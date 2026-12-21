@@ -1,7 +1,7 @@
 // Server only. The Kanban: work items and where they stand. For staff only:
 // the caller checks the role first. Both staff roles see and do the same; the
 // role only says whose own vote is marked.
-import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Db } from "@/lib/db/client";
 import {
   attorneys,
@@ -81,6 +81,7 @@ export async function listWorkItems(
       .select({
         reference: reports.reference,
         createdAt: reports.createdAt,
+        acknowledgedAt: reports.acknowledgedAt,
         comment: reports.comment,
         firmId: reports.firmId,
         firmName: firms.name,
@@ -134,7 +135,7 @@ export async function listWorkItems(
     }
     return {
       internalUpvotes: new Set(known.flatMap((fact) => fact.voters)).size,
-      hasVoted: known.some((fact) => fact.hasVoted),
+      hasVoted: facts.get(key)?.hasVoted ?? false,
     };
   };
 
@@ -166,6 +167,7 @@ export async function listWorkItems(
       })),
       counts,
       ...support(key, own),
+      unread:own.some(reference=>!detailOf.get(reference)?.acknowledgedAt),
       urgent,
       // A confirmed urgency settles the flag.
       aiFlagged: !urgent && [key, ...own.map(reportKey)].some((each) => facts.get(each)?.aiFlagged === true),
@@ -219,7 +221,7 @@ export async function ownerOf(
     const [group] = await tx
       .select({ id: feedbackGroups.id, status: feedbackGroups.status })
       .from(feedbackGroups)
-      .where(eq(feedbackGroups.id, ref.groupId));
+      .where(and(eq(feedbackGroups.id, ref.groupId),isNull(feedbackGroups.dissolvedAt)));
     return group?.status === "approved" ? { groupId: group.id, reportId: null } : null;
   }
   // Every report that is not in an approved group is a work item of its own,
@@ -230,7 +232,7 @@ export async function ownerOf(
     .select({ id: feedbackGroups.id })
     .from(reportGroupings)
     .innerJoin(feedbackGroups, eq(feedbackGroups.id, reportGroupings.groupId))
-    .where(and(eq(reportGroupings.reportId, report.id), eq(feedbackGroups.status, "approved")));
+    .where(and(eq(reportGroupings.reportId, report.id), eq(feedbackGroups.status, "approved"),isNull(feedbackGroups.dissolvedAt)));
   return inGroup ? null : { groupId: null, reportId: report.id };
 }
 
@@ -279,7 +281,7 @@ export type PlaceWorkItemResult =
  * lane stays as it was until the draft is confirmed (`confirmDraftPlacements`).
  */
 export async function placeWorkItem(
-  db: Db,
+  db: Db | Tx,
   input: { key: string; lane: OwnerLane; personaId: string },
 ): Promise<PlaceWorkItemResult> {
   return db.transaction(async (tx) => {

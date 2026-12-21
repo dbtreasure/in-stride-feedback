@@ -61,7 +61,7 @@ describe("internal material routes", () => {
     });
   });
 
-  it.each(["comment", "upvote", "removeUpvote"] as const)(
+  it.each(["comment", "upvote", "removeUpvote", "escalate"] as const)(
     "lets the product owner %s",
     async (action) => {
       const { getDb, response } = attempt(
@@ -72,13 +72,4 @@ describe("internal material routes", () => {
       expect(getDb).toHaveBeenCalledOnce();
     },
   );
-
-  it("refuses the product owner an escalation, which is a triager's request to them", async () => {
-    const { getDb, response } = attempt(
-      { access: "granted", persona: findPersona("product_owner") },
-      "escalate",
-    );
-    expect((await response).status).toBe(403);
-    expect(getDb).not.toHaveBeenCalled();
-  });
 });

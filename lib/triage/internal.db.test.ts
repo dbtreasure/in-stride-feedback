@@ -339,13 +339,13 @@ describe("internal material routes (real Postgres, seeded demo data)", () => {
     );
   });
 
-  it("leaves escalating to the triager: the product owner is the one being asked", async () => {
+  it("lets the product owner confirm an escalation too", async () => {
     const { reference } = await commentedReport();
     const response = await as("product_owner").escalate(
       ...call(reference, "POST", { reason: ESCALATION_REASON }),
     );
-    expect(response.status).toBe(403);
-    expect((await internalOf(reference)).escalation).toBeNull();
+    expect(response.status).toBe(201);
+    expect((await internalOf(reference)).escalation).toMatchObject({ requestedBy: "Ingrid Solberg", reason: ESCALATION_REASON });
   });
 
   it.each<[string, "comment" | "escalate", unknown]>([

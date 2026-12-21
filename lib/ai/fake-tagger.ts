@@ -5,6 +5,7 @@ import type { Tagger, TaggerResult } from "./tagger";
 
 /** One scripted answer. Steps are used in order, one per call. */
 export interface FakeTaggerStep {
+  potentialUrgency?: boolean;
   /** The tags to propose. Left out, nothing is proposed. */
   tags?: { tagId: string; reason?: string }[];
   /** Throw instead of answering, as a provider outage would. */
@@ -72,6 +73,7 @@ export const fakeTagger: Tagger = {
     }
     if (step.fail) throw new Error("Fake tagger: scripted failure.");
     return {
+      ...(step.potentialUrgency !== undefined ? {potentialUrgency: step.potentialUrgency} : {}),
       tags: (step.tags ?? []).map((tag) => ({
         tagId: tag.tagId,
         reason: tag.reason ?? `Fake tagger: scripted ${tag.tagId}.`,

@@ -67,6 +67,7 @@ export function TagPicker({
     options.push({ key: "create", label: `Create “${name}”`, choice: { kind: "create", label: name } });
   }
   const marked = Math.min(active, options.length - 1);
+  const typed = options.find((option) => option.key === "create" || sameTagName(option.label, name));
 
   function choose(option: Option | undefined) {
     if (!option || disabled) return;
@@ -93,58 +94,68 @@ export function TagPicker({
   }
 
   return (
-    <div className="picker">
-      <label htmlFor={inputId} className="visually-hidden">
-        Add a tag
-      </label>
-      <input
-        id={inputId}
-        type="text"
-        role="combobox"
-        autoComplete="off"
-        placeholder="Search or create a tag…"
-        maxLength={MAX_TAG_NAME_CHARS + 20}
-        aria-expanded={open}
-        aria-controls={listId}
-        aria-autocomplete="list"
-        aria-activedescendant={open && options[marked] ? `${listId}-${options[marked].key}` : undefined}
-        value={query}
-        onChange={(event) => {
-          setQuery(event.target.value);
-          setActive(0);
-          // The list shows while there is something typed, so it never sits
-          // over the controls below a field that is only focused.
-          setOpen(event.target.value.trim() !== "");
-        }}
-        onBlur={() => setOpen(false)}
-        onKeyDown={onKeyDown}
-      />
-      <ul id={listId} role="listbox" aria-label="Tags" hidden={!open}>
-        {options.map((option, index) => (
-          <li
-            key={option.key}
-            id={`${listId}-${option.key}`}
-            role="option"
-            aria-selected={index === marked}
-            aria-label={option.label}
-            // Keeps the field focused, so choosing does not close the list first.
-            onMouseDown={(event) => event.preventDefault()}
-            onClick={() => choose(option)}
-          >
-            {option.label}
-            {option.hint && <small> · {option.hint}</small>}
-          </li>
-        ))}
-        {options.length === 0 && (
-          <li role="presentation" className="dim">
-            {onReport
-              ? `“${onReport.label}” is already on this report`
-              : name.length > MAX_TAG_NAME_CHARS
-                ? `A tag name is at most ${MAX_TAG_NAME_CHARS} characters`
-                : "No tags to add"}
-          </li>
-        )}
-      </ul>
+    <div className="bar">
+      <div className="report-picker">
+        <label htmlFor={inputId} className="visually-hidden">
+          Add a tag
+        </label>
+        <input
+          id={inputId}
+          type="text"
+          role="combobox"
+          autoComplete="off"
+          placeholder="Add a tag"
+          maxLength={MAX_TAG_NAME_CHARS + 20}
+          aria-expanded={open}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={open && options[marked] ? `${listId}-${options[marked].key}` : undefined}
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setActive(0);
+            // The list shows while there is something typed, so it never sits
+            // over the controls below a field that is only focused.
+            setOpen(event.target.value.trim() !== "");
+          }}
+          onBlur={() => setOpen(false)}
+          onKeyDown={onKeyDown}
+        />
+        <ul id={listId} role="listbox" aria-label="Tags" hidden={!open}>
+          {options.map((option, index) => (
+            <li
+              key={option.key}
+              id={`${listId}-${option.key}`}
+              role="option"
+              aria-selected={index === marked}
+              aria-label={option.label}
+              // Keeps the field focused, so choosing does not close the list first.
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => choose(option)}
+            >
+              {option.label}
+              {option.hint && <small> · {option.hint}</small>}
+            </li>
+          ))}
+          {options.length === 0 && (
+            <li role="presentation" className="dim">
+              {onReport
+                ? `“${onReport.label}” is already on this report`
+                : name.length > MAX_TAG_NAME_CHARS
+                  ? `A tag name is at most ${MAX_TAG_NAME_CHARS} characters`
+                  : "No tags to add"}
+            </li>
+          )}
+        </ul>
+      </div>
+      <button
+        type="button"
+        data-a="addtag"
+        disabled={disabled || !name || !typed}
+        onClick={() => choose(typed)}
+      >
+        Add
+      </button>
     </div>
   );
 }

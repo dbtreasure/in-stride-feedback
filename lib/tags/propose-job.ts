@@ -1,5 +1,5 @@
 // Server only. The job that asks AI which tags fit a report.
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Tagger } from "@/lib/ai/tagger";
 import { readEvidenceVersion, storeIfEvidenceCurrent } from "@/lib/assessment/evidence";
 import { reports } from "@/lib/db/schema";
@@ -44,9 +44,13 @@ export function createProposeTagsHandler(getTagger: () => Promise<Tagger>): JobH
       tags: catalog.map(({ id, label, description }) => ({ id, label, description })),
     });
 
-    const stored = await storeIfEvidenceCurrent(db, { reportId, evidenceVersion }, (tx) =>
-      storeTagProposals(tx, { reportId, jobId: job.id, evidenceVersion, proposals: result.tags }),
-    );
+    const stored = await storeIfEvidenceCurrent(db, { reportId, evidenceVersion }, async (tx) => {
+      if (result.potentialUrgency !== undefined) {
+        await tx.update(reports).set({potentialUrgency:result.potentialUrgency})
+          .where(and(eq(reports.id,reportId),eq(reports.urgencyReviewed,false)));
+      }
+      await storeTagProposals(tx, { reportId, jobId: job.id, evidenceVersion, proposals: result.tags });
+    });
     return { payload: { evidenceVersion, discarded: !stored } };
   };
 }

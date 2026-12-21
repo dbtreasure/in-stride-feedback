@@ -6,8 +6,8 @@ import { createHandoffHandlers } from "./handler";
 import type { LinearPort } from "./port";
 import { getLinear, linearAvailability, MissingLinearConfigError } from "./providers";
 
-// Refusals only: none of these may reach a database or Linear. What the
-// product owner's requests do is covered against real Postgres in
+// Refusals only: none of these may reach a database or Linear. What staff
+// requests do is covered against real Postgres in
 // handoff.db.test.ts and handler.db.test.ts.
 
 const DRAFT = { id: "0b8f5c0e-3f0a-4c58-9a44-7d0a3c1f2b6e", title: "A title", description: "", priority: 0 };
@@ -57,7 +57,6 @@ async function expectRefused(response: Response, status: number, code: string) {
 describe("Linear handoff routes", () => {
   it.each<[string, Visitor, number, string]>([
     ["the attorney", { access: "granted", persona: findPersona("attorney") }, 403, "forbidden"],
-    ["a triager", { access: "granted", persona: findPersona("triager") }, 403, "forbidden"],
     ["a visitor with no persona", { access: "granted", persona: null }, 403, "forbidden"],
     ["a visitor without the access code", { access: "denied", persona: null }, 401, "unauthorized"],
     ["anyone while the app is locked", { access: "locked", persona: null }, 503, "access_locked"],
@@ -68,8 +67,8 @@ describe("Linear handoff routes", () => {
     expect(getLinear).not.toHaveBeenCalled();
   });
 
-  it("answer the product owner's malformed drafts with 400, before the database or Linear", async () => {
-    const { getDb, getLinear, routes, request } = routesFor({ access: "granted", persona: findPersona("product_owner") });
+  it.each(["triager", "product_owner"])("validates drafts for %s before the database or Linear", async (role) => {
+    const { getDb, getLinear, routes, request } = routesFor({ access: "granted", persona: findPersona(role) });
     const bad = [
       { drafts: [{ ...DRAFT, title: "   " }] },
       { drafts: [{ ...DRAFT, priority: 5 }] },

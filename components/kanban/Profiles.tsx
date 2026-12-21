@@ -65,12 +65,13 @@ export function Profiles({
         ref={button}
         type="button"
         className="kb-control"
+        aria-label={profile===null?"Prioritization profiles":PROFILE_LABEL[profile]}
         aria-controls={menuId}
         aria-expanded={open}
         data-testid="profiles-button"
         onClick={() => setOpen((shown) => !shown)}
       >
-        {profile === null ? "Prioritization profiles" : PROFILE_LABEL[profile]} ⌄
+        {profile === null ? "Manual" : PROFILE_LABEL[profile]} ⌄
       </button>
       <div
         className="kb-choices"

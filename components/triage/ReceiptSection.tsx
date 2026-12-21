@@ -9,7 +9,7 @@ import "./receipt.css";
 export function ReceiptSection({ receipt }: { receipt: CardReceipt | null }) {
   if (receipt === null) {
     return (
-      <section className="triage-card-section receipt" aria-label="Receipt" data-testid="receipt">
+      <section className="zone receipt" aria-label="Receipt" data-testid="receipt">
         <h3>Receipt</h3>
         <p className="hint" role="alert">
           The receipt&apos;s state could not be loaded right now. Reload to try again.
@@ -19,7 +19,7 @@ export function ReceiptSection({ receipt }: { receipt: CardReceipt | null }) {
   }
   return (
     <section
-      className="triage-card-section receipt"
+      className="zone receipt"
       aria-label="Receipt"
       data-testid="receipt"
       data-state={receipt.state}

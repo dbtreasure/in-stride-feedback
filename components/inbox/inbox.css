@@ -1,0 +1,74 @@
+/* The native dialog keeps keyboard focus in review, even on long proposals. */
+#stride-review-ui .frame .inbox-dialog {
+  color: var(--ink);
+  position: fixed;
+  inset: 0;
+  margin: 22px auto auto;
+  translate: 86px 0;
+  width: min(520px, calc(100% - 22px));
+  max-height: calc(100dvh - 44px);
+  overscroll-behavior: contain;
+}
+#stride-review-ui .inbox-dialog::backdrop {
+  background: rgba(12, 20, 17, 0.32);
+}
+#stride-review-ui .inbox-dialog select {
+  width: 100%;
+  margin-top: 10px;
+}
+#stride-review-ui .inbox-dialog [role="alert"] {
+  margin-top: 10px;
+  color: var(--amber);
+}
+#stride-review-ui .inbox-dialog .evidence p {
+  white-space: pre-wrap;
+}
+#stride-review-ui .inbox-table .r > *,
+#stride-review-ui .inbox-detail {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#stride-review-ui .inbox-detail a {
+  color: var(--green);
+}
+#stride-review-ui .inbox-table .tools select {
+  max-width: min(100%, 240px);
+}
+#stride-review-ui .inbox-table .r.head button {
+  justify-self: start;
+}
+#stride-review-ui .inbox-table .r .urg .pill {
+  white-space: nowrap;
+}
+#stride-review-ui .inbox-table .subject {
+  text-align: left;
+}
+#stride-review-ui .inbox-table .r .time {
+  overflow-wrap: normal;
+}
+#stride-review-ui .inbox-table .r .lin {
+  overflow-wrap: anywhere;
+}
+#stride-review-ui .inbox-detail .chunk {
+  flex-wrap: wrap;
+}
+#stride-review-ui .inbox-detail .chunk > div {
+  min-width: min(140px, 100%);
+}
+#stride-review-ui .inbox-detail .zone {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (max-width: 900px) {
+  #stride-review-ui .frame .inbox-dialog {
+    translate: 69px 0;
+  }
+}
+@media (max-width: 680px) {
+  #stride-review-ui .frame .inbox-dialog {
+    translate: none;
+    margin-top: 10px;
+    max-height: calc(100dvh - 20px);
+  }
+}

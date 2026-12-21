@@ -37,7 +37,7 @@ _Avoid_: Label (reserved for development tickets)
 A count kept on a **report** that increases whenever the attorney adds to it, such as a late comment. An AI result is kept only if it was computed from the current version.
 
 **Work item**  
-What a product owner decides on: a **feedback group**, or a **report** that stands alone.
+A standalone **report** or a **feedback group**. Inbox and Kanban show the same active work items. A report enters both as soon as it arrives.
 
 **Demo persona**  
 A seeded fictional attorney, triager or product owner that a demo visitor acts as. It shows what each role may do; it does not identify the visitor.
@@ -46,7 +46,19 @@ A seeded fictional attorney, triager or product owner that a demo visitor acts a
 The internal view of a **report**, with its source context and staff discussion.
 
 **Feedback group**  
-A collection of **reports** describing the same underlying problem. Each original report remains available. A group suggested by AI is a proposal until a staff member approves it.
+Two or more **reports** about the same underlying problem. Once staff confirm a group, it appears once in Inbox and Kanban. Each original report remains accessible inside it. Staff can split a report out to stand alone. A single remaining report also stands alone. Sharing a **Linear issue** does not by itself create a group.
+
+**Acknowledgment**
+
+Opening a **report** marks it read for the whole staff team. Approving a grouping acknowledges every included report, even if nobody opened it individually. Staff can see who acknowledged each report. This completes triage even without a tag, vote or comment. Staff can mark the report unread again.
+
+**Urgency flag**
+
+When AI flags a **report**, it appears immediately in the **Urgent** column on Kanban. The AI flag remains visibly provisional until a staff member confirms or dismisses it.
+
+**Archive**
+
+Remove an item from Inbox and Kanban while keeping it retrievable in Archived reports. Staff can restore it. Declining work is a separate product decision.
 
 **Escalation**  
 A triager’s request for prompt review by a product owner. The owner decides the work’s priority.
@@ -55,13 +67,13 @@ A triager’s request for prompt review by a product owner. The owner decides th
 A set of criteria a product owner uses to compare problems, such as the number of affected firms or the revenue those firms represent.
 
 **Internal upvote**  
-A staff member’s expression of support on a **triage card**. Customer demand counts remain unchanged.
+A staff member’s expression of support for a **report** or a **feedback group**. Customer demand counts remain unchanged.
 
 **Internal comment**  
 A private message on a **triage card** visible to triage and product staff.
 
 **Linear issue**  
-An engineering work item that tracks delivery status and deadlines for approved work.
+An engineering work item that tracks delivery status and deadlines. Multiple **reports** can link to one issue, whether grouped or standalone. A report added to a linked **feedback group** inherits the issue link and keeps it if split out of the group.
 
 **Customer proposal**  
 A customer-safe description of a possible change. Publishing it is a separate decision from creating a **Linear issue**.

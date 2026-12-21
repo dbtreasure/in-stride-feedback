@@ -244,7 +244,8 @@ function isClassifierScript(steps: unknown): boolean {
 /** A fake tagger step: `{ tags?: [{ tagId, reason? }], fail?, hold? }`. */
 function isTaggerStep(step: unknown): boolean {
   if (typeof step !== "object" || step === null || Array.isArray(step)) return false;
-  const { tags } = step as { tags?: unknown };
+  const { tags, potentialUrgency } = step as { tags?: unknown; potentialUrgency?:unknown };
+  if (potentialUrgency !== undefined && typeof potentialUrgency !== "boolean") return false;
   return (
     tags === undefined ||
     (Array.isArray(tags) &&

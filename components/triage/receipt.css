@@ -11,7 +11,7 @@
 .receipt .receipt-state {
   display: inline-block;
   padding: 0.1rem 0.55rem;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 999px;
   font-size: 12px;
   font-weight: 600;
@@ -24,7 +24,7 @@
 }
 
 .receipt .hint {
-  margin: 0.35rem 0 0;
+  color: var(--quiet);
   font-size: 12px;
 }
 

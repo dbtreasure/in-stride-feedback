@@ -33,7 +33,7 @@ export function isLinearPriority(value: unknown): value is LinearPriority {
   return LINEAR_PRIORITIES.some((priority) => priority === value);
 }
 
-/** Everything the app ever sends to Linear about an issue. Nothing else leaves In Stride. */
+/** Everything the app sends when creating an issue. Nothing else leaves In Stride. */
 export interface NewLinearIssue {
   /** The draft's identifier (a UUID v4), fixed before the first attempt and sent as the issue's id. */
   id: string;
@@ -88,6 +88,8 @@ export class LinearRejectedError extends Error {
  * after it exists.
  */
 export interface LinearPort {
+  /** Ensure a reference-only comment exists, using its persistent UUID on every attempt. */
+  ensureReportComment(input: { id: string; issueId: string; reference: string }): Promise<void>;
   createIssue(issue: NewLinearIssue): Promise<LinearIssue>;
   /** The issues with these ids that exist. An id that names none is simply left out. */
   findIssues(ids: readonly string[]): Promise<LinearIssue[]>;

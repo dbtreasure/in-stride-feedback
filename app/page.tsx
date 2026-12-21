@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { AccessForm } from "@/components/access/AccessForm";
 import { ChatHeader } from "@/components/chat/ChatHeader";
 import { EsquireWorkspace } from "@/components/chat/EsquireWorkspace";
@@ -11,6 +12,7 @@ export const dynamic = "force-dynamic";
 export default async function HomePage() {
   const { access, persona } = await currentVisitor();
   const attorney = persona?.role === "attorney";
+  if (access === "granted" && persona && !attorney) redirect(persona.home);
 
   // The attorney's chat brings its own header, which carries the scenario
   // controls. Every other state gets the same frame around a short notice.

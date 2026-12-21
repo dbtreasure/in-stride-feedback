@@ -102,7 +102,7 @@ describe("Linear handoff routes (real Postgres, fake Linear)", () => {
       plannedLane: "backlog",
     });
     expect(fakeLinearControl.received()).toEqual([]);
-    expect((await triagerBoard()).get(key)).toMatchObject({ lane: "needs_decision", linear: null });
+    expect((await triagerBoard()).get(key)).toMatchObject({ lane: "backlog", draft: true, linear: null });
 
     const confirmed = await routes.confirm([{ ...fields(draft!), title: "Investigate stalled exports", priority: 2 }]);
     expect(confirmed.status).toBe(200);
@@ -157,6 +157,6 @@ describe("Linear handoff routes (real Postgres, fake Linear)", () => {
       error: expect.stringMatching(/^Not created\./),
     });
     expect(fakeLinearControl.issues()).toEqual([]);
-    expect((await triagerBoard()).get(key)).toMatchObject({ lane: "needs_decision", linear: null });
+    expect((await triagerBoard()).get(key)).toMatchObject({ lane: "to_do", draft: true, linear: null });
   });
 });

@@ -1,33 +1,29 @@
+import { PERSONAS, ROLE_LABEL } from "@/lib/access/persona";
 import type { ReactNode } from "react";
-import type { PersonaRole } from "@/lib/db/schema";
+import { and, count, isNull } from "drizzle-orm";
+import { getDb } from "@/lib/db/client";
+import { reports, type PersonaRole } from "@/lib/db/schema";
 import { StaffNav } from "./StaffNav";
+import "@/app/staff.css";
 
-const WORKSPACE: Partial<Record<PersonaRole, string>> = {
-  triager: "Triage",
-  product_owner: "Product review",
-};
-
-/**
- * The In Stride workspace frame staff see on every In Stride screen: the
- * product, their workspace, the two destinations, and the screen itself. It
- * only frames: the page inside has already checked the role.
- */
-export function StrideFrame({ role, children }: { role: PersonaRole; children: ReactNode }) {
+export async function StrideFrame({ role, children }: { role: PersonaRole; children: ReactNode }) {
+  if (role === "attorney") return null;
+  const [row] = await getDb()
+    .select({ unread: count() })
+    .from(reports)
+    .where(and(isNull(reports.archivedAt), isNull(reports.acknowledgedAt)))
+    .catch(() => []);
   return (
-    <div className="stride-context">
-      <header>
-        <span className="logo" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-        </span>
-        <span className="brand">In Stride</span>
-        <span className="dim" aria-hidden="true">
-          /
-        </span>{" "}
-        <span className="workspace">{WORKSPACE[role]}</span> <StaffNav role={role} />
-      </header>
-      {children}
+    <div id="stride-review-ui">
+      <div className="frame">
+        <StaffNav
+          personas={PERSONAS.map((p) => ({ ...p, label: ROLE_LABEL[p.role] }))}
+          role={role}
+          unread={row?.unread}
+        >
+          {children}
+        </StaffNav>
+      </div>
     </div>
   );
 }

@@ -1,7 +1,6 @@
 import { z } from "zod";
-import { refusalFor, type Persona, type Visitor } from "@/lib/access/persona";
+import { STAFF_ROLES, refusalFor, type Persona, type Visitor } from "@/lib/access/persona";
 import type { Db } from "@/lib/db/client";
-import type { PersonaRole } from "@/lib/db/schema";
 import type { LinearDestination } from "./config";
 import { MAX_DRAFT_DESCRIPTION_CHARS, MAX_DRAFT_TITLE_CHARS } from "./content";
 import { confirmDrafts, prepareDrafts, saveDraftEdits } from "./handoff";
@@ -20,9 +19,6 @@ export interface HandoffHandlerDeps {
   destination: () => LinearDestination;
   logError?: (message: string, error: unknown) => void;
 }
-
-/** Only the product owner hands work to Linear. */
-const OWNER_ONLY: readonly PersonaRole[] = ["product_owner"];
 
 /** At most this many work items in one request. */
 const MAX_ITEMS = 50;
@@ -49,19 +45,17 @@ function refuse(status: number, code: string, message: string): Response {
 }
 
 /**
- * Builds the routes behind the Linear handoff. All of them are the product
- * owner's alone, and the role is checked before the request is read, the
- * database opened or Linear asked: an attorney learns nothing here and a
- * triager's request changes nothing.
+ * Both staff roles can hand work to Linear. Check access before parsing a
+ * request, opening the database or asking Linear.
  *
  * Only `confirm` reaches Linear. Preparing and saving drafts stay in In Stride.
  */
 export function createHandoffHandlers(deps: HandoffHandlerDeps) {
   const logError = deps.logError ?? ((m, e) => console.error(m, e));
 
-  async function asOwner(request: Request, work: (persona: Persona) => Promise<Response>): Promise<Response> {
+  async function asStaff(request: Request, work: (persona: Persona) => Promise<Response>): Promise<Response> {
     const visitor = deps.getVisitor(request);
-    const refused = refusalFor(visitor, OWNER_ONLY);
+    const refused = refusalFor(visitor, STAFF_ROLES);
     if (refused || !visitor.persona) {
       return refused ?? refuse(403, "forbidden", "The persona you are acting as may not do this.");
     }
@@ -81,7 +75,7 @@ export function createHandoffHandlers(deps: HandoffHandlerDeps) {
      * `{ items: <work item key>[] }`. Saved in In Stride only.
      */
     async prepare(request: Request): Promise<Response> {
-      return asOwner(request, async (persona) => {
+      return asStaff(request, async (persona) => {
         const parsed = prepareBody.safeParse(await request.json().catch(() => null));
         if (!parsed.success) return refuse(400, "invalid_request", "Send the work items to draft issues for.");
         const prepared = await prepareDrafts(deps.getDb(), { keys: parsed.data.items, personaId: persona.id });
@@ -91,7 +85,7 @@ export function createHandoffHandlers(deps: HandoffHandlerDeps) {
 
     /** Saves the wording of drafts. Body: `{ drafts: [{ id, title, description, priority, plannedLane? }] }`. Saved in In Stride only. */
     async save(request: Request): Promise<Response> {
-      return asOwner(request, async (persona) => {
+      return asStaff(request, async (persona) => {
         const parsed = editsBody.safeParse(await request.json().catch(() => null));
         if (!parsed.success) return refuse(400, "invalid_request", INVALID_EDITS);
         const drafts = await saveDraftEdits(deps.getDb(), {
@@ -108,7 +102,7 @@ export function createHandoffHandlers(deps: HandoffHandlerDeps) {
      * stands, linked or failed, so a partial result is never hidden.
      */
     async confirm(request: Request): Promise<Response> {
-      return asOwner(request, async (persona) => {
+      return asStaff(request, async (persona) => {
         const parsed = editsBody.safeParse(await request.json().catch(() => null));
         if (!parsed.success) return refuse(400, "invalid_request", INVALID_EDITS);
         let linear: LinearPort;

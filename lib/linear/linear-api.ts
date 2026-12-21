@@ -1,5 +1,5 @@
 // Server only. The real Linear adapter: plain `fetch` against Linear's GraphQL
-// API. No SDK: three small operations do not earn a dependency.
+// API, including idempotent report comments.
 //
 // UNVERIFIED against the live service: this has only ever run against a
 // stubbed fetch. No test and no part of the app's checks calls Linear; the
@@ -56,6 +56,14 @@ const CREATE = `mutation InStrideIssueCreate($input: IssueCreateInput!) {
 
 const FIND = `query InStrideIssues($ids: [ID!], $first: Int!) {
   issues(filter: { id: { in: $ids } }, first: $first, includeArchived: true) { nodes { ${ISSUE_FIELDS} } }
+}`;
+
+const FIND_COMMENT = `query InStrideReportComment($id: ID!) {
+  comments(filter: { id: { eq: $id } }, first: 1) { nodes { id issue { id } } }
+}`;
+
+const ADD_COMMENT = `mutation InStrideAddReport($input: CommentCreateInput!) {
+  commentCreate(input: $input) { success comment { id issue { id } } }
 }`;
 
 const STATES = `query InStrideWorkflowStates($teamId: ID!) {
@@ -144,6 +152,23 @@ export function createLinearApi(
   }
 
   return {
+    async ensureReportComment({ id, issueId, reference }) {
+      // A previous request can time out after Linear saved the comment. Reconcile
+      // by UUID, and use that same UUID even if two attempts overlap.
+      const matches = (value: unknown) => field(value, "id") === id && field(field(value, "issue"), "id") === issueId;
+      const nodes = field(field(await call(FIND_COMMENT, { id }), "comments"), "nodes");
+      if (!Array.isArray(nodes)) throw new Error("Linear did not return the comment lookup.");
+      if (nodes.some(matches)) return;
+      if (nodes.length) throw new Error("The comment belongs to a different issue.");
+      const result = await call(ADD_COMMENT, {
+        input: { id, issueId, body: `Additional In Stride report: \`${reference}\``, doNotSubscribeToIssue: true },
+      });
+      const payload = field(result, "commentCreate");
+      if (field(payload, "success") !== true || !matches(field(payload, "comment"))) {
+        throw new Error("Linear did not confirm the report comment.");
+      }
+    },
+
     async createIssue(issue: NewLinearIssue): Promise<LinearIssue> {
       // Read before anything is created: a failure here created nothing.
       let stateId: string | null;

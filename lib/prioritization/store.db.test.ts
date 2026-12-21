@@ -234,8 +234,8 @@ describe("prioritization profiles on the board (real Postgres)", () => {
     let items = await board();
     expect(find(items, skipped)).toMatchObject({ lane: "to_do", draft: true, savedLane: "backlog" });
     expect(previewProfile(items, "revenue").map((proposal) => proposal.key)).toEqual([blocked, headings]);
-    // The triager sees the saved board and nothing of the draft.
-    expect(await board(TRIAGER)).toEqual(saved);
+    // Both staff members can review the draft.
+    expect(find(await board(TRIAGER), skipped)).toMatchObject({lane:"to_do",draft:true,savedLane:"backlog"});
 
     expect(await discardDraftPlacements(handle.db)).toBe(1);
     expect((await stored()).rankings).toEqual(before.rankings);
