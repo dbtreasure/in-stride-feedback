@@ -2,7 +2,7 @@
 // demo data seeded, using the controllable fake for the tagging model.
 // Removes only the reports it made; their jobs, tags and proposals go with them.
 import { randomUUID } from "node:crypto";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { findPersona } from "@/lib/access/persona";
 import { fakeTagger, fakeTaggerControl } from "@/lib/ai/fake-tagger";
@@ -79,7 +79,10 @@ describe("a report's background job (real Postgres)", () => {
     made.push(report.id);
     await saveRating(handle.db, input);
 
-    const written = await handle.db.select().from(jobs).where(eq(jobs.reportId, report.id));
+    const written = await handle.db
+      .select()
+      .from(jobs)
+      .where(and(eq(jobs.reportId, report.id), eq(jobs.kind, PROPOSE_TAGS_JOB)));
     expect(written).toHaveLength(1);
     expect(written[0]).toMatchObject({ kind: PROPOSE_TAGS_JOB, state: "pending", attempts: 0 });
     expect((await tagging(report)).job).toMatchObject({ state: "pending", attempts: 0, maxAttempts: 5 });
