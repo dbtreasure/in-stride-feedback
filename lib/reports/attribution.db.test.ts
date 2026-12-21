@@ -88,6 +88,9 @@ describe("report attribution (real Postgres, seeded demo data)", () => {
         createdAt: expect.any(String),
         // Staff-only: nobody has escalated it.
         escalated: false,
+        // Made in Esquire, so neither an unknown sender nor a follow-up.
+        unknownSender: false,
+        followUpOf: null,
       },
     ]);
   });

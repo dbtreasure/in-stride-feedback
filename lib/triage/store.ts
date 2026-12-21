@@ -1,5 +1,5 @@
 import { alias } from "drizzle-orm/pg-core";
-import { and, desc, eq, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, lte, sql } from "drizzle-orm";
 import type { Db } from "@/lib/db/client";
 import {
   attorneys,
@@ -36,6 +36,7 @@ export async function getTriageCard(
   if (!REFERENCE_PATTERN.test(reference)) return null;
 
   const earned = alias(messages, "earned");
+  const original = alias(reports, "original");
   const [report] = await db
     .select({
       id: reports.id,
@@ -51,6 +52,11 @@ export async function getTriageCard(
       triggerReason: triggers.reason,
       earnedMessageId: earned.id,
       earnedPosition: earned.position,
+      source: reports.source,
+      unknownSender: reports.unknownSender,
+      emailFrom: reports.emailFrom,
+      emailSubject: reports.emailSubject,
+      followUpOf: original.reference,
     })
     .from(reports)
     .leftJoin(attorneys, eq(attorneys.id, reports.attorneyId))
@@ -58,6 +64,7 @@ export async function getTriageCard(
     .leftJoin(feedbackPrompts, eq(feedbackPrompts.id, reports.promptId))
     .leftJoin(triggers, eq(triggers.id, feedbackPrompts.triggerId))
     .leftJoin(earned, eq(earned.id, triggers.messageId))
+    .leftJoin(original, eq(original.id, reports.followUpOf))
     .where(eq(reports.reference, reference));
   if (!report) return null;
 
@@ -84,6 +91,12 @@ export async function getTriageCard(
           .orderBy(desc(messages.position))
           .limit(EXCERPT_MESSAGE_LIMIT);
 
+  const followUps = await db
+    .select({ reference: reports.reference, createdAt: reports.createdAt })
+    .from(reports)
+    .where(eq(reports.followUpOf, report.id))
+    .orderBy(asc(reports.createdAt), asc(reports.id));
+
   return {
     reference: report.reference,
     rating: report.rating,
@@ -101,5 +114,14 @@ export async function getTriageCard(
         ? null
         : { outcome: report.triggerOutcome, reason: report.triggerReason },
     internal: await getInternal(db, report.id),
+    source: report.source,
+    unknownSender: report.unknownSender,
+    emailFrom: report.emailFrom,
+    emailSubject: report.emailSubject,
+    followUpOf: report.followUpOf,
+    followUps: followUps.map((followUp) => ({
+      reference: followUp.reference,
+      createdAt: followUp.createdAt.toISOString(),
+    })),
   };
 }
