@@ -340,12 +340,30 @@ test("the product owner hands staged work items to Linear: select, edit, confirm
   expect((await queryDatabase<{ status: string }>("select status from linear_drafts where title = 'Preserve Word headings'"))[0]?.status).toBe("unconfirmed");
   expect((await fakeLinearState(page)).issues).toHaveLength(3);
   await expect(item(page, headings)).toHaveAttribute("data-draft", "true");
+  // The consequence for edits is in that same warning, on screen with Retry, at both widths, without scrolling.
+  const consequence = "If it was created, it keeps its original title and priority and your edits here will not be applied.";
+  await expect(unclear).toContainText(`Retry checks Linear first, so a second issue is never made. ${consequence}`);
+  const retry = drafts(page).getByRole("button", { name: "Retry 1 Linear issue" });
+  await expect(retry).toHaveAttribute("aria-describedby", (await unclear.getAttribute("id")) as string);
+  expect(await drafts(page).getByText(consequence).count()).toBe(1);
+  expect(
+    await unclear.evaluate((warning, button) => Boolean(warning.compareDocumentPosition(button as Node) & Node.DOCUMENT_POSITION_FOLLOWING), await retry.elementHandle()),
+  ).toBe(true);
+  for (const [width, height] of [
+    [390, 844],
+    [1280, 800],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(unclear).toBeInViewport({ ratio: 1 });
+    await expect(drafts(page).getByTestId("handoff-edits-warning")).toBeInViewport({ ratio: 1 });
+    await expect(retry).toBeInViewport({ ratio: 1 });
+  }
   await capture(page, "unconfirmed-draft");
 
   // The owner edits the draft and retries. Linear already holds the issue as first sent.
   await drafts(page).getByLabel("Issue title").fill("Preserve heading styles on Word export");
   await drafts(page).getByLabel("Priority").selectOption({ label: "High" });
-  await expect(drafts(page)).toContainText("If this issue already exists it is linked as Linear holds it");
+  await expect(drafts(page).getByTestId("handoff-edits-warning")).toBeInViewport({ ratio: 1 });
   const before = await fakeLinearState(page);
   await drafts(page).getByRole("button", { name: "Retry 1 Linear issue" }).click();
   await expect(drafts(page).getByTestId("handoff-confirmation")).toHaveText("1 Linear issue linked");
