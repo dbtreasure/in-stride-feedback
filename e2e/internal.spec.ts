@@ -29,7 +29,7 @@ async function inboxData(page: Page): Promise<string> {
   return JSON.stringify((await inboxRows(page)).map((row) => ({ ...row, escalated: null })));
 }
 
-const urgentCue = (page: Page) => page.getByTestId("inbox-urgent-review");
+const urgentCue = (page: Page) => page.getByTestId("inbox-urgent");
 
 async function inboxReferences(page: Page): Promise<string[]> {
   return page.getByTestId("inbox-report").locator("th code").allInnerTexts();
@@ -178,7 +178,7 @@ test("the product owner sees which report was escalated from the Inbox list, and
   const alreadyFlagged = await urgentCue(page).count();
   const row = page.getByTestId("inbox-report").filter({ hasText: escalated });
   await expect(row).toHaveCount(1);
-  await expect(row.getByTestId("inbox-urgent-review")).toHaveCount(0);
+  await expect(row.getByTestId("inbox-urgent")).toHaveCount(0);
 
   await page.getByRole("link", { name: escalated }).click();
   const internal = page.getByTestId("internal");
@@ -189,15 +189,16 @@ test("the product owner sees which report was escalated from the Inbox list, and
   // The product owner opens the Inbox and opens no report.
   await actAs(page, "Product owner");
   await page.goto("/inbox");
-  await expect(row.getByTestId("inbox-urgent-review")).toHaveText("Urgent review");
+  await expect(row.getByTestId("inbox-urgent")).toHaveText("Urgent review");
+  await expect(row.getByTestId("inbox-urgent")).toHaveAccessibleName("Urgent review requested");
   await expect(urgentCue(page)).toHaveCount(alreadyFlagged + 1);
   for (const quiet of [references[0], references[2]] as string[]) {
     await expect(
-      page.getByTestId("inbox-report").filter({ hasText: quiet }).getByTestId("inbox-urgent-review"),
+      page.getByTestId("inbox-report").filter({ hasText: quiet }).getByTestId("inbox-urgent"),
     ).toHaveCount(0);
   }
   await row.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: "e2e/.results/qa-inbox-urgent-review.png" });
+  await page.screenshot({ path: "e2e/.results/qa-inbox-urgent.png" });
 
   // Why it was escalated, and by whom, is on the private triage card only.
   await expect(page.getByText(REASON)).toHaveCount(0);
@@ -217,7 +218,7 @@ test("the product owner sees which report was escalated from the Inbox list, and
   // The triager sees the same cue. The attorney sees no Inbox at all.
   await actAs(page, "Triager");
   await page.goto("/inbox");
-  await expect(row.getByTestId("inbox-urgent-review")).toBeVisible();
+  await expect(row.getByTestId("inbox-urgent")).toBeVisible();
   await actAs(page, "Attorney");
   await page.goto("/inbox");
   await expect(page.getByText(REFUSAL)).toBeVisible();

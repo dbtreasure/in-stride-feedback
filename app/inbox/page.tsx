@@ -105,8 +105,9 @@ export default async function InboxPage() {
                       {report.escalated && (
                         <span
                           className="inbox-urgent"
-                          data-testid="inbox-urgent-review"
-                          title="A triager asked for prompt review. The reason is on the triage card."
+                          data-testid="inbox-urgent"
+                          role="note"
+                          aria-label="Urgent review requested"
                         >
                           Urgent review
                         </span>
