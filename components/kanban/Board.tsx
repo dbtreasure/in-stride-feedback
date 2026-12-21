@@ -36,7 +36,7 @@ import { savedHandoffKeys } from "@/lib/linear/eligibility";
 import { HandoffFlow, type HandoffKey } from "./HandoffSelection";
 import { LinearMark } from "./LinearMark";
 import { Profiles } from "./Profiles";
-import { ReviewChanges, UrgentCue } from "./ReviewChanges";
+import { AiFlag, PreviewUrgency, ReviewChanges, UrgentCue } from "./ReviewChanges";
 
 /** The board's address with this filter and sort. */
 function boardHref(filter: { group: string | null; query: string; sort: BoardSort }): string {
@@ -81,13 +81,7 @@ function UrgencyBadge({ item }: { item: WorkItem }) {
       Urgent
     </span>
   ) : (
-    <span
-      className="kb-badge kb-flag"
-      data-testid="work-item-ai-flagged"
-      title="Flagged by AI · not confirmed"
-    >
-      AI flagged
-    </span>
+    <AiFlag testId="work-item-ai-flagged" />
   );
 }
 
@@ -216,9 +210,9 @@ export function Board({
   const previewed = visible.filter((item) => item.proposal !== null).length;
   // With a filter hiding some of them, the line counts what Review changes will list.
   const outside = pending.filter((change) => change.outsideFilter).length;
-  const titleOf = new Map(items.map((item) => [item.key, item.title]));
-  const urgentKeys = new Set(items.filter((item) => item.urgent).map((item) => item.key));
-  const urgentPreviewed = proposals.filter((proposal) => urgentKeys.has(proposal.key)).length;
+  const itemOf = new Map(items.map((item) => [item.key, item]));
+  const urgentPreviewed = proposals.filter((proposal) => itemOf.get(proposal.key)?.urgent).length;
+  const firstPreviewed = proposals[0] && itemOf.get(proposals[0].key);
 
   async function saveChanges() {
     const count = pending.length;
@@ -576,9 +570,9 @@ export function Board({
           {proposals[0] ? (
             <p className="kb-winner" data-testid="preview-first">
               <span className="kb-origin">First by {profile} · Preview, not saved</span>
-              <strong>{titleOf.get(proposals[0].key)}</strong>
+              <strong>{firstPreviewed?.title}</strong>
               <span>{proposals[0].figure}</span>
-              {urgentKeys.has(proposals[0].key) && <UrgentCue testId="preview-urgent" />}
+              <PreviewUrgency item={firstPreviewed} testId="preview-urgent" />
             </p>
           ) : (
             <p className="kb-winner">Nothing for this profile to order.</p>
@@ -590,17 +584,15 @@ export function Board({
           )}
           {proposals.length > 1 && (
             <ol start={2}>
-              {proposals.slice(1).map((proposal) => (
-                <li key={proposal.key}>
-                  <b>{titleOf.get(proposal.key)}</b> · {proposal.figure}
-                  {urgentKeys.has(proposal.key) && (
-                    <>
-                      {" "}
-                      <UrgentCue testId="preview-urgent" />
-                    </>
-                  )}
-                </li>
-              ))}
+              {proposals.slice(1).map((proposal) => {
+                const item = itemOf.get(proposal.key);
+                return (
+                  <li key={proposal.key}>
+                    <b>{item?.title}</b> · {proposal.figure}{" "}
+                    <PreviewUrgency item={item} testId="preview-urgent" />
+                  </li>
+                );
+              })}
             </ol>
           )}
           {pending.some((change) => change.outsideFilter) && (

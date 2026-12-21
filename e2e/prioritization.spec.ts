@@ -480,11 +480,15 @@ test("a preview on a filtered board says what it changes outside the filter, lis
   await actAs(page, "Product owner");
   await deliver(page, delivering);
 
+  // Each group has an unsettled AI flag. Only the single report is confirmed urgent.
+  await queryDatabase("update reports set potential_urgency = true where reference = any($1)", [[words[0], words[9]]]);
+
   // The board is filtered to one feedback group: one card shows, two more eligible items do not.
   await page.goto(`/kanban?group=${groupIds[BLOCKED]}`);
   await expect(page.getByTestId("board-filter")).toHaveText(`1 shown · ${BLOCKED}`);
   await expect(page.getByTestId("work-item")).toHaveCount(1);
   await expect(item(page, blocked)).toBeVisible();
+  await expect(lane(page, "Urgent").getByTestId("work-item-ai-flagged")).toHaveText("AI flagged");
 
   // The menu says, before anything is previewed, how much of each profile's change is hidden.
   const profiles = page.getByTestId("profiles-button");
@@ -505,6 +509,8 @@ test("a preview on a filtered board says what it changes outside the filter, lis
   // The summary names the hidden first-placed item and says how many changes are out of sight.
   await expect(page.getByTestId("preview-first")).toContainText(HEADINGS);
   await expect(page.getByTestId("preview-first")).toContainText("8 distinct firms reported this.");
+  await expect(page.getByTestId("preview-first")).toContainText("AI flagged");
+  await expect(page.getByTestId("preview-summary").getByRole("listitem").first()).toContainText("AI flagged");
   await expect(page.getByTestId("preview-scope")).toHaveText(`${OUTSIDE}. Review changes lists them all.`);
   // The line under the heading and the button count the same three changes, and say where they are.
   for (const [width, height] of [
@@ -530,15 +536,17 @@ test("a preview on a filtered board says what it changes outside the filter, lis
   const changes = review(page).getByTestId("pending-change");
   await expect(changes).toHaveCount(3);
   await expect(changes.nth(0)).toContainText(HEADINGS);
-  await expect(changes.nth(0)).toContainText("Needs decision → To do · Customer reach");
+  await expect(changes.nth(0)).toContainText("AI flagged");
+  await expect(changes.nth(0)).toContainText("Urgent → To do · Customer reach");
   await expect(changes.nth(0)).toContainText("1st by reach: 8 distinct firms reported this.");
   await expect(changes.nth(0)).toHaveAttribute("data-outside", "true");
   await expect(changes.nth(0).getByTestId("pending-change-outside")).toBeVisible();
   await expect(changes.nth(1)).toContainText(BLOCKED);
-  await expect(changes.nth(1)).toContainText("Needs decision → Backlog · Customer reach");
+  await expect(changes.nth(1)).toContainText("AI flagged");
+  await expect(changes.nth(1)).toContainText("Urgent → Backlog · Customer reach");
   await expect(changes.nth(1).getByTestId("pending-change-outside")).toHaveCount(0);
   await expect(changes.nth(2)).toContainText(MISSED_TITLE);
-  await expect(changes.nth(2)).toContainText("Needs decision → Backlog · Customer reach");
+  await expect(changes.nth(2)).toContainText("Urgent → Backlog · Customer reach");
   await expect(changes.nth(2)).toContainText("3rd by reach: 1 firm reported this.");
   await expect(changes.nth(2).getByTestId("pending-change-outside")).toBeVisible();
   // Only the escalated report carries the urgent cue.
