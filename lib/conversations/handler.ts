@@ -1,11 +1,11 @@
-import type { AccessDecision } from "@/lib/access/gate";
+import { refusalFor, type Visitor } from "@/lib/access/persona";
 import type { Classifier } from "@/lib/ai/classifier";
 import type { Db } from "@/lib/db/client";
 import { isConversationId } from "@/lib/reports/store";
 import { classifyLatestTurn, openPromptForReply } from "./store";
 
 export interface PromptHandlerDeps {
-  checkAccess: (request: Request) => AccessDecision;
+  getVisitor: (request: Request) => Visitor;
   /** Throws when the database is not configured. */
   getDb: () => Db;
   /** Throws when no classifier can be used. */
@@ -33,17 +33,8 @@ export function createPromptHandler(deps: PromptHandlerDeps) {
   const logError = deps.logError ?? ((m, e) => console.error(m, e));
 
   return async function POST(request: Request): Promise<Response> {
-    const access = deps.checkAccess(request);
-    if (access === "locked") {
-      return errorResponse(
-        503,
-        "access_locked",
-        "This demo is locked because no access code is configured on the server.",
-      );
-    }
-    if (access !== "granted") {
-      return errorResponse(401, "unauthorized", "Enter the demo access code first.");
-    }
+    const refusal = refusalFor(deps.getVisitor(request), ["attorney"]);
+    if (refusal) return refusal;
 
     const body: unknown = await request.json().catch(() => null);
     const conversationId =

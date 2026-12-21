@@ -434,7 +434,11 @@ describe("the attorney and internal material (real Postgres, seeded demo data)",
     made.push(conversationId);
     await appendMessage(handle.db, { id: randomUUID(), conversationId, role: "user", content: "ask" });
     await appendMessage(handle.db, { id: randomUUID(), conversationId, role: "assistant", content: "reply" });
-    const prompts = createPromptHandler({ ...attorneyDeps, getClassifier: async () => classifier });
+    const prompts = createPromptHandler({
+      getVisitor: () => ({ access: "granted", persona: attorney }),
+      getDb: attorneyDeps.getDb,
+      getClassifier: async () => classifier,
+    });
     const prompted = await prompts(post("/api/prompts", { conversationId }));
     const { prompt } = (await prompted.clone().json()) as { prompt: { id: string } };
     const reportRoutes = createReportHandlers(attorneyDeps);

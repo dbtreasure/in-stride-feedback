@@ -12,6 +12,14 @@ export async function enterEsquire(page: Page): Promise<void> {
   ).toBeVisible();
 }
 
+/** Staff create a group in one decision, with all of its original reports. */
+export async function groupReports(page: Page, title: string, references: string[]): Promise<void> {
+  const response = await page.request.post("/api/staff", {
+    data: { type: "group", title, references },
+  });
+  expect(response.status()).toBe(204);
+}
+
 /** Runs one query against the browser-check database. */
 export async function queryDatabase<Row extends pg.QueryResultRow>(
   text: string,
