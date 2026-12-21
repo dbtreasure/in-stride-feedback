@@ -743,7 +743,10 @@ for (const width of [390, 1280]) {
   test(`at ${width}px opening a report replaces the list and returning restores its exact position`, async ({ page }) => {
     await enterEsquire(page);
     const token = crypto.randomUUID().slice(0, 8);
-    const oldest = await sendFormReport(page, "fine", `Original report ${token}`);
+    // Keep the target above the bottom edge so acknowledging it can change
+    // its line wrapping without reducing the maximum scroll offset below the saved position.
+    for (let i = 0; i < 3; i++) await sendFormReport(page, "fine", `Earlier report ${i} · ${token}`);
+    const targetRef = await sendFormReport(page, "fine", `Original report ${token}`);
     for (let i = 0; i < 10; i++) await sendFormReport(page, "fine", `Later report ${i} · ${token}`);
     await page.setViewportSize({ width, height: 650 });
     await actAs(page, "Triager");
@@ -753,7 +756,7 @@ for (const width of [390, 1280]) {
     await search.fill(token);
     await filter.selectOption("Standalone");
     await sort.selectOption("Most votes");
-    const item = page.getByTestId("inbox-report").filter({ hasText: oldest });
+    const item = page.getByTestId("inbox-report").filter({ hasText: targetRef });
     const pane = page.locator("main");
     await item.locator(".subject").scrollIntoViewIfNeeded();
     const position = await pane.evaluate((node) => node.scrollTop);

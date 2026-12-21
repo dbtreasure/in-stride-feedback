@@ -27,22 +27,15 @@ test("a late comment is reassessed on the same report and the approved tag stays
   // The attorney is prompted and rates; she has not commented yet.
   await enterEsquire(page);
   await scriptClassifier(page, [{ outcome: "complete_work", title: "Evidence matrix" }]);
+  // Other reports may still have jobs in the same test server. Script the
+  // response for each evidence phase, independent of unrelated call order.
   await scriptTagger(page, {
-    steps: [
-      {
-        tags: [
-          { tagId: "slow", reason: "From the rating alone." },
-          { tagId: "praise", reason: "From the rating alone." },
-        ],
-      },
-      {
-        // The reassessment repeats the approved tag and reads the comment.
-        tags: [
-          { tagId: "slow", reason: "Again." },
-          { tagId: "incomplete_work", reason: "The comment says files were skipped." },
-        ],
-      },
-    ],
+    fallback: {
+      tags: [
+        { tagId: "slow", reason: "From the rating alone." },
+        { tagId: "praise", reason: "From the rating alone." },
+      ],
+    },
   });
   const conversationId = await currentConversationId(page);
   await untilClassified(page, () =>
@@ -78,6 +71,14 @@ test("a late comment is reassessed on the same report and the approved tag stays
   await expect(tags).toHaveText([/Slow.*Proposed by AI, approved by Tomas Reyes/]);
 
   // Only now does the attorney add her comment, in her own words.
+  await scriptTagger(page, {
+    fallback: {
+      tags: [
+        { tagId: "slow", reason: "Again." },
+        { tagId: "incomplete_work", reason: "The comment says files were skipped." },
+      ],
+    },
+  });
   const posted = page.waitForResponse((response) => response.url().endsWith("/api/reports/comment"));
   await prompt.getByLabel("What didn't work for you?").fill(COMMENT);
   await prompt.getByRole("button", { name: "Send comment" }).click();

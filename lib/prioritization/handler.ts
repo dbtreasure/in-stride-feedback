@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { STAFF_ROLES, refusalFor } from "@/lib/access/persona";
-import type { KanbanHandlerDeps } from "@/lib/kanban/handler";
+import { viewerFor, type KanbanHandlerDeps } from "@/lib/kanban/handler";
 import { listWorkItems } from "@/lib/kanban/store";
 import { PROFILES, PROPOSED_LANES } from "./profiles";
 import { saveChanges } from "./store";
@@ -62,7 +62,7 @@ export function createPrioritizationHandlers(deps: KanbanHandlerDeps) {
             "The board changed since you reviewed it. Nothing was saved. Review the changes again.",
           );
         }
-        return json(200, { saved: result.saved, items: await listWorkItems(db, "product_owner") });
+        return json(200, { saved: result.saved, items: await listWorkItems(db, viewerFor(visitor.persona)) });
       } catch (error) {
         logError("[prioritization] request failed", error);
         return refuse(503, "unavailable", "The changes could not be saved right now. Please try again.");
