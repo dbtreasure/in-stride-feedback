@@ -1,7 +1,7 @@
 // Server only. The Kanban: work items and where they stand. For staff only:
-// the caller checks the role first, and says which role is looking, because a
-// placement the product owner has not confirmed is shown to nobody else.
-import { eq, inArray, isNotNull, sql } from "drizzle-orm";
+// the caller checks the role first. Both staff roles see and do the same; the
+// role only says whose own vote is marked.
+import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { Db } from "@/lib/db/client";
 import {
   attorneys,
@@ -15,13 +15,15 @@ import {
   type PlacementLane,
   type WorkItemPlacement,
 } from "@/lib/db/schema";
-import { listApprovedGroups, listStandAloneReports } from "@/lib/groups/store";
+import { listApprovedGroups } from "@/lib/groups/store";
 import type { GroupCounts } from "@/lib/groups/view";
 import type { Tx } from "@/lib/jobs/runner";
 import { isLinked, linearLinks } from "@/lib/linear/links";
 import type { TriageCardView } from "@/lib/triage/card-view";
 import { escalatedReferences, internalUpvoteTallies } from "@/lib/triage/internal";
 import { getTriageCard } from "@/lib/triage/store";
+import { staffFacts } from "@/lib/staff/board";
+import type { ReadStaffFacts } from "./facts";
 import {
   groupKey,
   parseWorkItemKey,
@@ -40,10 +42,10 @@ const DELIVERY_OWNED: readonly PlacementLane[] = ["in_progress", "completed"];
 
 type Standing = Pick<WorkItem, "lane" | "draft" | "savedLane" | "locked">;
 
-/** Where an item stands for this viewer. Only the product owner is shown a draft. */
-function standing(placement: WorkItemPlacement | undefined, viewer: BoardViewer): Standing {
+/** Where an item stands. A placement not yet confirmed is a draft, shown to every staff member. */
+function standing(placement: WorkItemPlacement | undefined): Standing {
   const savedLane: BoardLane = placement?.savedLane ?? "needs_decision";
-  const draftLane = viewer === "product_owner" ? (placement?.draftLane ?? null) : null;
+  const draftLane = placement?.draftLane ?? null;
   return {
     lane: draftLane ?? savedLane,
     draft: draftLane !== null,
@@ -53,22 +55,44 @@ function standing(placement: WorkItemPlacement | undefined, viewer: BoardViewer)
 }
 
 /**
- * Every work item as this viewer sees it: each approved feedback group that
- * has a report in it, then each report that stands alone, oldest first.
+ * Every active work item: each approved feedback group that has a report in
+ * it, as one card, then every other report as a card of its own. A report is
+ * a card from the moment it arrives: awaiting a grouping job, proposed for a
+ * group nobody approved, held back or left alone, it is on the board once.
+ * Nothing here approves or decides anything.
  *
- * Reports, distinct firms and revenue are the group counts' own
- * (lib/groups/store.ts): a firm once however many reports it has, its revenue
- * once. Internal upvotes are read separately and never enter those counts.
- * An item is urgent when any of its reports is escalated.
+ * Archived work is left out. Reports, distinct firms and revenue count a firm
+ * once however many reports it has, its revenue once. Staff votes are kept
+ * apart from those counts: the distinct staff members who voted for the item
+ * or any of its reports. An item is urgent when any of its reports is
+ * escalated, and AI flagged when a flag on it is still unsettled.
  *
  * This is the read the Reach and Revenue previews and the Linear handoff
- * build on: counts, revenue, tallies, the current lane and whether it is a
- * draft.
+ * build on.
  */
-export async function listWorkItems(db: Db, viewer: BoardViewer): Promise<WorkItem[]> {
-  const [groups, alone, rankings, placements] = await Promise.all([
+export async function listWorkItems(
+  db: Db,
+  viewer: BoardViewer,
+  readFacts: ReadStaffFacts = staffFacts,
+): Promise<WorkItem[]> {
+  const [groups, every, rankings, placements, facts, links] = await Promise.all([
     listApprovedGroups(db),
-    listStandAloneReports(db),
+    db
+      .select({
+        reference: reports.reference,
+        createdAt: reports.createdAt,
+        comment: reports.comment,
+        firmId: reports.firmId,
+        firmName: firms.name,
+        monthlyRecurringRevenueCents: firms.monthlyRecurringRevenueCents,
+        customerName: attorneys.name,
+        taskTitle: tasks.title,
+      })
+      .from(reports)
+      .leftJoin(firms, eq(firms.id, reports.firmId))
+      .leftJoin(attorneys, eq(attorneys.id, reports.attorneyId))
+      .leftJoin(tasks, eq(tasks.id, reports.taskId))
+      .orderBy(asc(reports.createdAt), asc(reports.reference)),
     db
       .select({ ranking: workItemRankings, reference: reports.reference })
       .from(workItemRankings)
@@ -77,32 +101,16 @@ export async function listWorkItems(db: Db, viewer: BoardViewer): Promise<WorkIt
       .select({ placement: workItemPlacements, reference: reports.reference })
       .from(workItemPlacements)
       .leftJoin(reports, eq(reports.id, workItemPlacements.reportId)),
-  ]);
-  const references = [
-    ...groups.flatMap((group) => group.references),
-    ...alone.map((report) => report.reference),
-  ];
-  const [details, tallies, escalated, links] = await Promise.all([
-    references.length === 0
-      ? []
-      : db
-          .select({
-            reference: reports.reference,
-            comment: reports.comment,
-            firmName: firms.name,
-            customerName: attorneys.name,
-            taskTitle: tasks.title,
-          })
-          .from(reports)
-          .leftJoin(firms, eq(firms.id, reports.firmId))
-          .leftJoin(attorneys, eq(attorneys.id, reports.attorneyId))
-          .leftJoin(tasks, eq(tasks.id, reports.taskId))
-          .where(inArray(reports.reference, references)),
-    internalUpvoteTallies(db, references),
-    escalatedReferences(db, references),
+    readFacts(db, viewer),
     linearLinks(db, viewer),
   ]);
-  const detailOf = new Map(details.map((detail) => [detail.reference, detail]));
+  const detailOf = new Map(every.map((detail) => [detail.reference, detail]));
+  const grouped = new Set(groups.flatMap((group) => group.references));
+  const references = every.map((report) => report.reference);
+  const [tallies, escalated] = await Promise.all([
+    internalUpvoteTallies(db, references),
+    escalatedReferences(db, references),
+  ]);
   const placementOf = new Map(
     placements.map(({ placement, reference }) => [
       placement.groupId !== null ? groupKey(placement.groupId) : reportKey(reference ?? ""),
@@ -116,6 +124,20 @@ export async function listWorkItems(db: Db, viewer: BoardViewer): Promise<WorkIt
     ]),
   );
 
+  /** Staff support: each staff member once across the item and its reports. */
+  const support = (key: string, own: readonly string[]) => {
+    const keys = [key, ...own.map(reportKey)];
+    const known = keys.flatMap((each) => facts.get(each) ?? []);
+    if (known.length === 0) {
+      // No staff facts for this item: the reports' own internal upvotes.
+      return { internalUpvotes: own.reduce((sum, reference) => sum + (tallies.get(reference) ?? 0), 0) };
+    }
+    return {
+      internalUpvotes: new Set(known.flatMap((fact) => fact.voters)).size,
+      hasVoted: known.some((fact) => fact.hasVoted),
+    };
+  };
+
   const item = (
     key: string,
     kind: WorkItem["kind"],
@@ -124,50 +146,65 @@ export async function listWorkItems(db: Db, viewer: BoardViewer): Promise<WorkIt
     fullTitle: string,
     own: readonly string[],
     counts: GroupCounts,
-  ): WorkItem => ({
-    key,
-    kind,
-    groupId,
-    title,
-    fullTitle,
-    reports: own.map((reference) => ({
-      reference,
-      firmName: detailOf.get(reference)?.firmName ?? null,
-      customerName: detailOf.get(reference)?.customerName ?? null,
-      urgent: escalated.has(reference),
-    })),
-    counts,
-    internalUpvotes: own.reduce((sum, reference) => sum + (tallies.get(reference) ?? 0), 0),
-    urgent: own.some((reference) => escalated.has(reference)),
-    ...standing(placementOf.get(key), viewer),
-    // Once linked, Linear owns the lane: the board cannot move the item.
-    ...(links.has(key) ? { locked: true } : {}),
-    linear: links.get(key) ?? null,
-    ranking: rankingOf.get(key) ?? null,
-  });
+  ): WorkItem => {
+    const urgent = own.some((reference) => escalated.has(reference));
+    const newest = own.reduce<Date | null>((latest, reference) => {
+      const at = detailOf.get(reference)?.createdAt ?? null;
+      return at !== null && (latest === null || at > latest) ? at : latest;
+    }, null);
+    return {
+      key,
+      kind,
+      groupId,
+      title,
+      fullTitle,
+      reports: own.map((reference) => ({
+        reference,
+        firmName: detailOf.get(reference)?.firmName ?? null,
+        customerName: detailOf.get(reference)?.customerName ?? null,
+        urgent: escalated.has(reference),
+      })),
+      counts,
+      ...support(key, own),
+      urgent,
+      // A confirmed urgency settles the flag.
+      aiFlagged: !urgent && [key, ...own.map(reportKey)].some((each) => facts.get(each)?.aiFlagged === true),
+      ...(newest === null ? {} : { newestAt: newest.toISOString() }),
+      ...standing(placementOf.get(key)),
+      // Once linked, Linear owns the lane: the board cannot move the item.
+      ...(links.has(key) ? { locked: true } : {}),
+      linear: links.get(key) ?? null,
+      ranking: rankingOf.get(key) ?? null,
+    };
+  };
+
+  const active = (key: string) => facts.get(key)?.archived !== true;
 
   return [
     ...groups
-      .filter((group) => group.references.length > 0)
+      .filter((group) => group.references.length > 0 && active(groupKey(group.id)))
       .map((group) =>
         item(groupKey(group.id), "group", group.id, group.title, group.title, group.references, group.counts),
       ),
-    ...alone.map((report) => {
-      const words = {
-        reference: report.reference,
-        taskTitle: detailOf.get(report.reference)?.taskTitle ?? null,
-        comment: detailOf.get(report.reference)?.comment ?? null,
-      };
-      return item(
-        reportKey(report.reference),
-        "report",
-        null,
-        standAloneTitle(words),
-        standAloneFullTitle(words),
-        [report.reference],
-        report.counts,
-      );
-    }),
+    ...every
+      .filter((report) => !grouped.has(report.reference) && active(reportKey(report.reference)))
+      .map((report) => {
+        const words = { reference: report.reference, taskTitle: report.taskTitle, comment: report.comment };
+        return item(
+          reportKey(report.reference),
+          "report",
+          null,
+          standAloneTitle(words),
+          standAloneFullTitle(words),
+          [report.reference],
+          {
+            reports: 1,
+            // An unknown sender counts for no firm.
+            firms: report.firmId === null ? 0 : 1,
+            monthlyRecurringRevenueCents: report.monthlyRecurringRevenueCents ?? 0,
+          },
+        );
+      }),
   ];
 }
 
@@ -185,13 +222,16 @@ export async function ownerOf(
       .where(eq(feedbackGroups.id, ref.groupId));
     return group?.status === "approved" ? { groupId: group.id, reportId: null } : null;
   }
-  // Only a report a staff member decided stands alone is a work item.
-  const [alone] = await tx
-    .select({ id: reports.id, groupId: reportGroupings.groupId })
-    .from(reports)
-    .innerJoin(reportGroupings, eq(reportGroupings.reportId, reports.id))
-    .where(eq(reports.reference, ref.reference));
-  return alone && alone.groupId === null ? { groupId: null, reportId: alone.id } : null;
+  // Every report that is not in an approved group is a work item of its own,
+  // whatever has or has not been decided about its grouping.
+  const [report] = await tx.select({ id: reports.id }).from(reports).where(eq(reports.reference, ref.reference));
+  if (!report) return null;
+  const [inGroup] = await tx
+    .select({ id: feedbackGroups.id })
+    .from(reportGroupings)
+    .innerJoin(feedbackGroups, eq(feedbackGroups.id, reportGroupings.groupId))
+    .where(and(eq(reportGroupings.reportId, report.id), eq(feedbackGroups.status, "approved")));
+  return inGroup ? null : { groupId: null, reportId: report.id };
 }
 
 export async function placementFor(
@@ -226,19 +266,17 @@ async function forgetRanking(
 
 export type PlaceWorkItemResult =
   | { status: "ok" }
-  /** The key names no work item: no approved group, no report that stands alone. */
+  /** The key names no work item: no approved group, no report outside one. */
   | { status: "not_found" }
   /** Delivery status owns the item's lane; the board cannot move it. */
   | { status: "locked" };
 
 /**
- * The product owner places a work item. The caller has checked that the
- * persona is the product owner.
+ * A staff member places a work item. The caller has checked the role.
  *
- * Not now is a hold and is saved at once, for every staff member to see; so
- * is returning the item to Needs decision. Backlog and To do are staged as a
- * draft: the confirmed lane stays as it was, and only the product owner is
- * shown the draft until it is confirmed (`confirmDraftPlacements`).
+ * Declined (stored as `not_now`) is saved at once; so is returning the item
+ * to Needs decision. Backlog and To do are staged as a draft: the confirmed
+ * lane stays as it was until the draft is confirmed (`confirmDraftPlacements`).
  */
 export async function placeWorkItem(
   db: Db,

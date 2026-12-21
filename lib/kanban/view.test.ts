@@ -3,10 +3,12 @@ import {
   boardSummary,
   demandLabel,
   matchesQuery,
-  originLabel,
   parseWorkItemKey,
   revenueLabel,
-  decisionLabel,
+  columnOf,
+  detailHref,
+  sortItems,
+  urgency,
   standAloneTitle,
   upvotesLabel,
   type WorkItem,
@@ -54,13 +56,6 @@ describe("the board's wording", () => {
     expect(long.endsWith("…")).toBe(true);
   });
 
-  it("says how an item was placed", () => {
-    expect(originLabel(item())).toBe("Single report");
-    expect(originLabel(item({ kind: "group" }))).toBe("Feedback group");
-    expect(originLabel(item({ lane: "not_now", savedLane: "not_now" }))).toBe("Saved internally");
-    expect(originLabel(item({ lane: "to_do", draft: true }))).toBe("Draft · Only you see this");
-  });
-
   it("searches titles, references, firms and customers", () => {
     for (const query of ["skipped", "esq-0123", "#ESQ-0123ABCD", "northline", "maya", "  "]) {
       expect(matchesQuery(item(), query)).toBe(true);
@@ -86,16 +81,14 @@ describe("the board's wording", () => {
     expect(matchesQuery(item(), "preserve word")).toBe(false);
   });
 
-  it("summarises the board for each role without telling a triager about drafts", () => {
+  it("summarises the board as items and the reports behind them", () => {
     const items = [
       item(),
       item({ key: "a", lane: "not_now", savedLane: "not_now" }),
-      item({ key: "b", lane: "to_do", draft: true }),
       item({ key: "c", kind: "group", counts: { reports: 9, firms: 8, monthlyRecurringRevenueCents: 0 } }),
     ];
-    expect(boardSummary(items, "product_owner")).toBe("2 awaiting a decision · 1 saved internally · 1 draft");
-    expect(boardSummary([item()], "product_owner")).toBe("1 awaiting a decision");
-    expect(boardSummary(items, "triager")).toBe("12 reports · 1 approved group");
+    expect(boardSummary(items)).toBe("3 items · 11 reports");
+    expect(boardSummary([item()])).toBe("1 item · 1 report");
   });
 
   it("reads only well-formed work item keys", () => {
@@ -110,11 +103,54 @@ describe("the board's wording", () => {
   });
 });
 
-describe("the decision button", () => {
-  it("says whether it stages a group or a report, or only saves internally", () => {
-    expect(decisionLabel("group", "backlog")).toBe("Stage group for Backlog");
-    expect(decisionLabel("report", "to_do")).toBe("Stage report for To do");
-    expect(decisionLabel("group", "not_now")).toBe("Save in Not now · Internal only");
-    expect(decisionLabel("report", "needs_decision")).toBe("Save in Needs decision · Internal only");
+describe("the board's columns", () => {
+  it("puts flagged and urgent work that still needs a decision in Urgent, and keeps the two apart", () => {
+    expect(columnOf(item())).toBe("needs_decision");
+    expect(columnOf(item({ aiFlagged: true }))).toBe("urgent");
+    expect(columnOf(item({ urgent: true }))).toBe("urgent");
+    expect(urgency(item({ aiFlagged: true }))).toBe(1);
+    expect(urgency(item({ urgent: true, aiFlagged: true }))).toBe(2);
+    expect(urgency(item())).toBe(0);
+  });
+
+  it("leaves decided work in its lane, whatever its flag", () => {
+    expect(columnOf(item({ urgent: true, lane: "to_do" }))).toBe("to_do");
+    expect(columnOf(item({ aiFlagged: true, lane: "not_now" }))).toBe("not_now");
+    expect(columnOf(item({ urgent: true, lane: "completed" }))).toBe("completed");
+  });
+
+  it("links a report to its Inbox page and a group to its reports", () => {
+    expect(detailHref(item())).toBe("/inbox/ESQ-0123ABCD");
+    expect(detailHref(item({ kind: "group", groupId: "0b8f5c0e-3f0a-4c58-9a44-7d0a3c1f2b6e" }))).toBe(
+      "/inbox?group=0b8f5c0e-3f0a-4c58-9a44-7d0a3c1f2b6e",
+    );
+  });
+});
+
+describe("sorting a column for viewing", () => {
+  const a = item({ key: "report:A", internalUpvotes: 2, newestAt: "2026-12-01T00:00:00.000Z" });
+  const b = item({ key: "report:B", internalUpvotes: 5, newestAt: "2026-12-03T00:00:00.000Z", aiFlagged: true });
+  const c = item({ key: "report:C", internalUpvotes: 2, newestAt: "2026-12-02T00:00:00.000Z", urgent: true });
+  const keys = (items: WorkItem[]) => items.map((each) => each.key);
+
+  it("lists the newest first by default", () => {
+    expect(keys(sortItems([a, b, c], "newest"))).toEqual(["report:B", "report:C", "report:A"]);
+  });
+
+  it("lists the most staff votes first, ties in the same fixed order however they arrive", () => {
+    expect(keys(sortItems([a, b, c], "votes"))).toEqual(["report:B", "report:C", "report:A"]);
+    expect(keys(sortItems([c, a, b], "votes"))).toEqual(["report:B", "report:C", "report:A"]);
+  });
+
+  it("lists confirmed urgent before AI flagged before the rest", () => {
+    expect(keys(sortItems([a, b, c], "urgency"))).toEqual(["report:C", "report:B", "report:A"]);
+  });
+
+  it("keeps a saved profile's order ahead of arrival time, and changes nothing it is given", () => {
+    const ranked = item({ key: "report:R", ranking: { profile: "reach", position: 1 }, newestAt: "2026-11-01T00:00:00.000Z" });
+    const given = [a, ranked];
+    expect(keys(sortItems(given, "newest"))).toEqual(["report:R", "report:A"]);
+    expect(keys(given)).toEqual(["report:A", "report:R"]);
+    expect(sortItems(given, "votes")[0]).toBe(a);
   });
 });

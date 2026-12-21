@@ -52,10 +52,11 @@ describe("Kanban routes", () => {
     expect(getDb).not.toHaveBeenCalled();
   });
 
-  it("refuse a triager every placement before the request is read or the database opened", async () => {
+  it("let a triager place work items like a product owner: the request reaches the board's data", async () => {
     const { getDb, writes } = routesFor({ access: "granted", persona: findPersona("triager") });
-    for (const response of await Promise.all(writes())) await expectRefused(response, 403, "forbidden");
-    expect(getDb).not.toHaveBeenCalled();
+    // The database is not set up in this test, so reaching it answers 503 rather than a refusal.
+    for (const response of await Promise.all(writes())) await expectRefused(response, 503, "unavailable");
+    expect(getDb).toHaveBeenCalled();
   });
 
   it("answer the product owner's malformed placement with 400, not a write", async () => {

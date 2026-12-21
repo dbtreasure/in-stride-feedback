@@ -1219,3 +1219,511 @@
     font-size: 16px;
   }
 }
+
+/* ───────────────────────────────────────────────────────────────────────────
+   The staff board as approved (mockup 05 · Kanban): seven columns that scroll
+   sideways, quiet cards, and the approved theme. Colours follow the frame's
+   colour scheme through light-dark(), so the board is dark only where the
+   frame is. These rules come last and use their own class names, so the older
+   board rules above no longer reach the board; the dialogs keep theirs.
+   ─────────────────────────────────────────────────────────────────────────── */
+
+.kb {
+  --paper: light-dark(#fff, #181e1b);
+  --base: light-dark(#f5f8f6, #202823);
+  --ink: light-dark(#1c2a24, #edf4ef);
+  --quiet: light-dark(#55685e, #b4c5bb);
+  --line: light-dark(#dce5df, #36453e);
+  --mid: light-dark(#ecf3ef, #293a32);
+  --green: light-dark(#106247, #97dfbd);
+  --wash: light-dark(#e1f2e9, #1d4031);
+  --tint: light-dark(#f2faf6, #1d2c25);
+  --shadow: light-dark(#21372c0a, #00000024);
+  --violet: light-dark(#5d56a8, #c4bbfd);
+  --amber: light-dark(#92510f, #ffd096);
+  /* The dialogs' own names, on the same theme. */
+  --kb-bg: var(--paper);
+  --kb-canvas: var(--base);
+  --kb-soft: var(--mid);
+  --kb-ink: var(--ink);
+  --kb-dim: var(--quiet);
+  --kb-edge: var(--line);
+  --kb-green: var(--green);
+  --kb-wash: var(--wash);
+  --kb-warn: light-dark(#902e1c, #ffcec2);
+  --kb-amber: light-dark(#fff5e4, #402e19);
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+  background: var(--paper);
+  color: var(--ink);
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.08px;
+  /* Fills the frame; the columns take what the head leaves. */
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding: 21px;
+}
+
+.kb-page {
+  padding: 0;
+  background: var(--paper, transparent);
+}
+
+.kb :is(.kb-intro, .kb-toolbar, .kb-status, .kb-board, .kb-sortnote),
+.kb :is(.kb-intro, .kb-toolbar, .kb-status, .kb-board) * {
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.kb .kb-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.kb .kb-intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-bottom: 16px;
+}
+
+.kb .kb-intro h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 660;
+  letter-spacing: -0.85px;
+  line-height: 1.2;
+  color: inherit;
+}
+
+.kb .kb-dim {
+  color: var(--quiet);
+  font-size: 12px;
+}
+
+.kb :is(.kb-btn, .kb-move, .kb-vote),
+.kb .kb-toolbar :is(button.kb-control, .kb-profilebox > button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0;
+  padding: 7px 10px;
+  min-height: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.kb :is(.kb-btn, .kb-move):hover,
+.kb .kb-toolbar :is(button.kb-control, .kb-profilebox > button):hover:not(:disabled) {
+  background: var(--mid);
+}
+
+.kb .kb-toolbar button.kb-control.kb-primary {
+  background: light-dark(#116348, #93dfbb);
+  color: light-dark(#fff, #102d21);
+  border-color: transparent;
+  font-weight: 600;
+}
+
+.kb .kb-toolbar button.kb-control.kb-primary:hover:not(:disabled) {
+  background: light-dark(#0b5039, #bdf6da);
+}
+
+.kb .kb-toolbar button:disabled {
+  opacity: 0.48;
+  cursor: default;
+}
+
+.kb :is(input, button, select, a):focus-visible,
+.kb .kb-board:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+
+.kb .kb-toolbar {
+  margin-bottom: 12px;
+  font-size: 12px;
+  gap: 6px;
+}
+
+.kb .kb-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1 1 185px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--quiet);
+}
+
+.kb-page .kb .kb-toolbar label.kb-search > input[type="search"] {
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 8px 0;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  outline-offset: 6px;
+}
+
+.kb .kb-search input::placeholder {
+  color: var(--quiet);
+}
+
+.kb svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  vertical-align: middle;
+}
+
+.kb .kb-sortnote {
+  margin: -4px 0 12px;
+}
+
+.kb .kb-status {
+  margin-bottom: 12px;
+  padding: 10px;
+  border-radius: 6px;
+  background: var(--wash);
+  color: var(--green);
+  font-size: 12px;
+}
+
+.kb .kb-status .kb-error {
+  color: var(--kb-warn);
+  font-weight: 600;
+}
+
+.kb .kb-status button.kb-plain {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.kb .kb-board {
+  flex: 1;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(164px, 1fr);
+  gap: 9px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 0 0 12px;
+  scroll-snap-type: x proximity;
+}
+
+.kb .kb-col {
+  min-height: 420px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--base);
+  scroll-snap-align: start;
+}
+
+.kb .kb-col.kb-over {
+  border-color: var(--green);
+  background: var(--tint);
+}
+
+.kb .kb-col h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 4px 2px 12px;
+  font-size: 12px;
+  font-weight: 640;
+  color: inherit;
+}
+
+.kb .kb-count {
+  margin-left: auto;
+  font: 500 11px ui-monospace, monospace;
+}
+
+.kb .kb-mark {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  color: var(--quiet);
+}
+
+.kb .kb-col[data-stage="0"] .kb-mark {
+  background: light-dark(#bf5033, #ffa28b);
+  border-color: transparent;
+  border-radius: 2px;
+  transform: rotate(45deg);
+}
+
+.kb .kb-col[data-stage="1"] .kb-mark {
+  background: var(--green);
+  border-color: var(--green);
+}
+
+.kb .kb-col[data-stage="2"] .kb-mark {
+  border-radius: 2px;
+}
+
+.kb .kb-col[data-stage="3"] .kb-mark {
+  border-style: dashed;
+}
+
+.kb .kb-col[data-stage="5"] .kb-mark {
+  color: var(--amber);
+  background: linear-gradient(90deg, currentColor 50%, transparent 50%);
+}
+
+.kb .kb-col[data-stage="6"] .kb-mark {
+  color: var(--violet);
+  background: currentColor;
+}
+
+.kb .kb-none {
+  display: block;
+  color: var(--quiet);
+  font-size: 11.5px;
+}
+
+.kb .kb-card {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  box-shadow: 0 1px 3px var(--shadow);
+  font-size: 12px;
+}
+
+.kb .kb-card:hover {
+  border-color: var(--green);
+}
+
+.kb .kb-card[draggable="true"] {
+  cursor: grab;
+}
+
+.kb .kb-card.kb-proposed {
+  border-style: dashed;
+  border-color: var(--green);
+  background: var(--tint);
+}
+
+.kb .kb-card small {
+  display: block;
+  color: var(--quiet);
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.kb .kb-card small.kb-origin {
+  color: var(--green);
+  font-weight: 600;
+}
+
+.kb .kb-card-title {
+  display: block;
+  color: inherit;
+  font-weight: 620;
+  line-height: 1.4;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.kb .kb-card-title:hover {
+  text-decoration: underline;
+}
+
+.kb .kb-card-title svg {
+  margin-right: 6px;
+  color: var(--green);
+}
+
+.kb .kb-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.kb .kb-vote {
+  padding: 4px 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--quiet);
+  cursor: default;
+}
+
+.kb button.kb-vote {
+  cursor: pointer;
+}
+
+.kb button.kb-vote:hover:not(:disabled),
+.kb .kb-vote.kb-sel {
+  color: var(--green);
+  background: var(--wash);
+}
+
+.kb .kb-vote.kb-sel {
+  border-color: var(--green);
+}
+
+.kb .kb-vote svg {
+  width: 13px;
+  stroke-width: 2.25;
+}
+
+.kb .kb-move {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 5px 8px;
+  font-size: 11.5px;
+  color: var(--quiet);
+}
+
+.kb .kb-card .kb-jump {
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--quiet);
+}
+
+.kb .kb-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--paper);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.kb .kb-badge svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Confirmed urgency is solid and red; an AI flag is dashed and amber. Both
+   keep their contrast in the dark theme. */
+.kb .kb-badge.kb-confirmed {
+  background: light-dark(#fde6df, #542b25);
+  border-color: light-dark(#edb5a9, #92564a);
+  color: light-dark(#902e1c, #ffcec2);
+  font-weight: 650;
+}
+
+.kb .kb-badge.kb-flag {
+  border-style: dashed;
+  border-color: light-dark(#c38c4b, #a47a49);
+  background: light-dark(#fff5e4, #402e19);
+  color: light-dark(#80450a, #ffd49b);
+}
+
+.kb .kb-no-match {
+  padding: 32px 12px;
+  text-align: center;
+  color: var(--quiet);
+}
+
+.kb .kb-preview {
+  margin-bottom: 12px;
+  border-radius: 8px;
+}
+
+@container (max-width: 680px) {
+  .kb {
+    padding: 13px;
+  }
+}
+
+@container (max-width: 525px) {
+  .kb .kb-intro h1 {
+    font-size: 21px;
+  }
+
+  .kb .kb-col {
+    min-height: 365px;
+  }
+
+  .kb .kb-board {
+    grid-auto-columns: minmax(190px, 78%);
+  }
+
+  .kb .kb-toolbar .kb-search {
+    flex-basis: 100%;
+  }
+}
+
+@media (pointer: coarse) {
+  .kb :is(.kb-btn, .kb-move),
+  .kb button.kb-vote,
+  .kb .kb-toolbar :is(button.kb-control, .kb-profilebox > button) {
+    min-height: 42px;
+  }
+
+  .kb .kb-search input {
+    font-size: 16px;
+  }
+}
+
+/* The staff frame styles every control by id (app/staff.css). These few board
+   controls are smaller than its default, so they are named at the same weight. */
+#stride-review-ui .kb .kb-search input[type="search"] {
+  border: 0;
+  border-radius: 0;
+  padding: 8px 0;
+  background: transparent;
+}
+
+#stride-review-ui .kb button.kb-vote {
+  padding: 4px 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--quiet);
+}
+
+#stride-review-ui .kb button.kb-vote.kb-sel,
+#stride-review-ui .kb button.kb-vote:hover:not(:disabled) {
+  color: var(--green);
+  background: var(--wash);
+}
+
+#stride-review-ui .kb select.kb-move {
+  width: 100%;
+  padding: 5px 8px;
+  font-size: 11.5px;
+  color: var(--quiet);
+}
+
+#stride-review-ui .kb .kb-toolbar button.kb-control.kb-primary:not(:disabled) {
+  background: light-dark(#116348, #93dfbb);
+  color: light-dark(#fff, #102d21);
+  border-color: transparent;
+}

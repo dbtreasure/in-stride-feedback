@@ -3,10 +3,10 @@ import type { GroupCounts } from "@/lib/groups/view";
 import { sourceTitle, summaryTitle } from "@/lib/reports/title";
 
 /**
- * The Kanban's lanes, in board order. A work item nobody has placed is in
- * Needs decision. Backlog and To do are the two kinds of planned work.
- * In progress and Completed are never chosen on the board: they follow
- * delivery status (the linked Linear issue's, from ticket 12).
+ * Where a work item stands, in board order. A work item nobody has placed is
+ * in Needs decision. Declined is stored as `not_now` and Done as `completed`.
+ * In progress and Done are never chosen on the board: they follow delivery
+ * status (the linked Linear issue's).
  */
 export const BOARD_LANES = [
   "needs_decision",
@@ -18,7 +18,7 @@ export const BOARD_LANES = [
 ] as const;
 export type BoardLane = (typeof BOARD_LANES)[number];
 
-/** The lanes a product owner can put a work item in. */
+/** The lanes a staff member can put a work item in. */
 export const OWNER_LANES = ["needs_decision", "not_now", "backlog", "to_do"] as const;
 export type OwnerLane = (typeof OWNER_LANES)[number];
 
@@ -28,22 +28,21 @@ export type DeliveryLane = (typeof DELIVERY_LANES)[number];
 
 export const LANE_LABEL: Record<BoardLane, string> = {
   needs_decision: "Needs decision",
-  not_now: "Not now",
+  not_now: "Declined",
   backlog: "Backlog",
   to_do: "To do",
   in_progress: "In progress",
-  completed: "Completed",
+  completed: "Done",
 };
 
 /**
- * What the product owner's decision does, said on its button: Backlog and To
- * do stage the group or the report as planned work; the other two lanes only
- * save where it sits inside In Stride.
+ * The board's columns, in order. Urgent is not a stored lane: it holds the
+ * work that still needs a decision and is flagged by AI or confirmed urgent.
  */
-export function decisionLabel(kind: "group" | "report", lane: OwnerLane): string {
-  if (lane === "backlog" || lane === "to_do") return `Stage ${kind} for ${LANE_LABEL[lane]}`;
-  return `Save in ${LANE_LABEL[lane]} · Internal only`;
-}
+export const BOARD_COLUMNS = ["urgent", ...BOARD_LANES] as const;
+export type BoardColumn = (typeof BOARD_COLUMNS)[number];
+
+export const COLUMN_LABEL: Record<BoardColumn, string> = { urgent: "Urgent", ...LANE_LABEL };
 
 export function isOwnerLane(value: unknown): value is OwnerLane {
   return OWNER_LANES.some((lane) => lane === value);
@@ -107,10 +106,19 @@ export type WorkItem = {
   reports: WorkItemReport[];
   /** Reports, distinct firms and those firms' revenue. Internal upvotes are no part of them. */
   counts: GroupCounts;
-  /** Internal upvotes across the item's triage cards. Staff support, not customer demand. */
+  /**
+   * Staff support, not customer demand: the distinct staff members who voted
+   * for the item or any of its reports, each counted once.
+   */
   internalUpvotes: number;
-  /** True when any of the item's reports is escalated. Only the fact: no reason, no priority. */
+  /** True when any of the item's reports is escalated: urgency a staff member confirmed. */
   urgent: boolean;
+  /** True when AI flagged the item as potentially urgent and no staff member has settled the flag. */
+  aiFlagged?: boolean;
+  /** Whether the viewer is among the item's staff supporters. Left out when that is not known. */
+  hasVoted?: boolean;
+  /** When the item's newest report arrived, as an ISO time. */
+  newestAt?: string;
   /** The lane this viewer sees the item in. */
   lane: BoardLane;
   /**
@@ -208,19 +216,13 @@ export function upvotesLabel(tally: number): string {
   return plural(tally, "internal upvote");
 }
 
-/** What the card says about where the item came from or how it was placed. */
-export function originLabel(item: WorkItem): string {
-  if (item.draft) return "Draft · Only you see this";
-  if (item.lane === "not_now") return "Saved internally";
-  return item.kind === "group" ? "Feedback group" : "Single report";
-}
-
 /** Whether a work item matches what was typed in the board's search. */
 export function matchesQuery(item: WorkItem, query: string): boolean {
   const wanted = query.trim().toLowerCase().replace(/^#/, "");
   if (!wanted) return true;
   const haystack = [
     item.title,
+    item.fullTitle,
     // The linked issue as Linear holds it: its identifier and its own title.
     item.linear?.identifier ?? "",
     item.linear?.title ?? "",
@@ -231,23 +233,63 @@ export function matchesQuery(item: WorkItem, query: string): boolean {
   return haystack.includes(wanted);
 }
 
-/** The line under the board's heading. */
-export function boardSummary(items: readonly WorkItem[], viewer: BoardViewer): string {
-  if (viewer === "triager") {
-    const reports = items.reduce((sum, item) => sum + item.counts.reports, 0);
-    const groups = items.filter((item) => item.kind === "group").length;
-    return `${plural(reports, "report")} · ${plural(groups, "approved group")}`;
+/** The line beside the board's heading: "6 items · 12 reports". */
+export function boardSummary(items: readonly WorkItem[]): string {
+  const reports = items.reduce((sum, item) => sum + item.counts.reports, 0);
+  return `${plural(items.length, "item")} · ${plural(reports, "report")}`;
+}
+
+/** 2 for confirmed urgent, 1 for an AI flag nobody has settled, 0 otherwise. */
+export function urgency(item: Pick<WorkItem, "urgent" | "aiFlagged">): 0 | 1 | 2 {
+  return item.urgent ? 2 : item.aiFlagged ? 1 : 0;
+}
+
+/**
+ * The column a work item is drawn in. Flagged or urgent work that still needs
+ * a decision is in Urgent; once it is placed, the placement is the decision
+ * and the item sits in that lane, still carrying its badge.
+ */
+export function columnOf(item: Pick<WorkItem, "urgent" | "aiFlagged" | "lane">): BoardColumn {
+  return item.lane === "needs_decision" && urgency(item) > 0 ? "urgent" : item.lane;
+}
+
+/** Where a card's title leads: the report, or the group's reports, in the Inbox. */
+export function detailHref(item: Pick<WorkItem, "kind" | "groupId" | "reports">): string {
+  if (item.kind === "group" && item.groupId !== null) {
+    return `/inbox?group=${encodeURIComponent(item.groupId)}`;
   }
-  const waiting = items.filter((item) => item.lane === "needs_decision").length;
-  const held = items.filter((item) => item.lane === "not_now").length;
-  const drafts = items.filter((item) => item.draft).length;
-  const linked = items.filter((item) => item.linear).length;
-  return [
-    `${waiting} awaiting a decision`,
-    held > 0 ? `${held} saved internally` : "",
-    drafts > 0 ? plural(drafts, "draft") : "",
-    linked > 0 ? `${linked} linked` : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  return `/inbox/${encodeURIComponent(item.reports[0]?.reference ?? "")}`;
+}
+
+export const BOARD_SORTS = ["newest", "votes", "urgency"] as const;
+export type BoardSort = (typeof BOARD_SORTS)[number];
+
+export const SORT_LABEL: Record<BoardSort, string> = {
+  newest: "Newest",
+  votes: "Most votes",
+  urgency: "Urgency",
+};
+
+export function isBoardSort(value: unknown): value is BoardSort {
+  return BOARD_SORTS.some((sort) => sort === value);
+}
+
+/**
+ * The cards of one column in the order shown. It is a way of looking only: it
+ * saves nothing and changes no lane. Ties keep one fixed order: the place a
+ * saved prioritization profile gave, then newest first, then the key.
+ */
+export function sortItems<Item extends WorkItem>(items: readonly Item[], sort: BoardSort): Item[] {
+  const rank = (item: WorkItem) => item.ranking?.position ?? Number.MAX_SAFE_INTEGER;
+  const settled = (a: WorkItem, b: WorkItem) =>
+    rank(a) - rank(b) ||
+    (b.newestAt ?? "").localeCompare(a.newestAt ?? "") ||
+    a.key.localeCompare(b.key);
+  const first = (a: WorkItem, b: WorkItem) =>
+    sort === "votes"
+      ? b.internalUpvotes - a.internalUpvotes
+      : sort === "urgency"
+        ? urgency(b) - urgency(a)
+        : 0;
+  return [...items].sort((a, b) => first(a, b) || settled(a, b));
 }

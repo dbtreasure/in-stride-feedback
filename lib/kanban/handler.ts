@@ -13,8 +13,8 @@ export interface KanbanHandlerDeps {
   logError?: (message: string, error: unknown) => void;
 }
 
-/** Only the product owner places work items. */
-const OWNER_ONLY: readonly PersonaRole[] = ["product_owner"];
+/** Both staff roles place work items. An attorney never does. */
+const OWNER_ONLY: readonly PersonaRole[] = STAFF_ROLES;
 
 const placementBody = z.object({
   item: z.string().min(1).max(80),
@@ -29,17 +29,16 @@ function refuse(status: number, code: string, message: string): Response {
   return json(status, { error: { code, message } });
 }
 
-/** The board is read as the role the visitor acts in: only the product owner is shown drafts. */
+/** The board is read as the role the visitor acts in, which only marks that staff member's own votes. */
 export function viewerFor(persona: Persona): BoardViewer {
   return persona.role === "product_owner" ? "product_owner" : "triager";
 }
 
 /**
- * Builds the routes behind the Kanban. The board is answered to a triager or
- * a product owner, each as their role sees it; placing work items is the
- * product owner's alone. The role is checked before the request is read or
- * the database opened, so an attorney learns nothing here and a triager's
- * write changes nothing.
+ * Builds the routes behind the Kanban. A triager and a product owner see the
+ * same board and can do the same on it. The role is checked before the
+ * request is read or the database opened, so an attorney learns nothing here
+ * and changes nothing.
  */
 export function createKanbanHandlers(deps: KanbanHandlerDeps) {
   const logError = deps.logError ?? ((m, e) => console.error(m, e));
