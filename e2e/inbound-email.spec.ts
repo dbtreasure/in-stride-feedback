@@ -68,11 +68,11 @@ async function capture(page: Page, name: string): Promise<void> {
   await page.setViewportSize({ width: 1280, height: 720 });
 }
 
-/** The Inbox row of a report: the one headed by its reference, not a row that links to it. */
+/** Match the reference column, even when another report cites it in its title. */
 const row = (page: Page, reference: string) =>
-  page
-    .getByTestId("inbox-report")
-    .filter({ has: page.getByTestId("inbox-report-reference").getByText(reference, { exact: true }) });
+  page.getByTestId("inbox-report").filter({
+    has: page.getByTestId("inbox-report-reference").filter({ hasText: reference }),
+  });
 
 test("an emailed report and an unknown sender's report appear in the Inbox as what they are", async ({
   page,
@@ -127,30 +127,23 @@ test("an emailed report and an unknown sender's report appear in the Inbox as wh
   await page.goto("/inbox");
 
   const knownRow = row(page, knownReference);
-  await expect(knownRow.getByTestId("report-source")).toHaveText("Email");
-  await expect(knownRow.getByTestId("report-rating")).toHaveText("No rating");
   await expect(knownRow).toContainText("Bell & Reed");
-  await expect(knownRow.getByTestId("unknown-sender")).toHaveCount(0);
-
   const unknownRow = row(page, unknownReference);
-  await expect(unknownRow.getByTestId("report-source")).toHaveText("Email");
-  await expect(unknownRow.getByTestId("report-rating")).toHaveText("No rating");
-  await expect(unknownRow.getByTestId("unknown-sender")).toContainText("Unknown sender");
   await expect(unknownRow).toContainText("No firm");
   // Each is titled by the start of its own message.
-  await expect(knownRow.locator(".rtitle")).toHaveText(
+  await expect(knownRow.locator(".subject")).toHaveText(
     `${marker} every heading in my Word export came out as…`,
   );
-  await expect(unknownRow.locator(".rtitle")).toHaveText(`${marker} our downloads are blocked`);
+  await expect(unknownRow.locator(".subject")).toHaveText(`${marker} our downloads are blocked`);
   // Nothing in the row credits an attorney with the unknown sender's words.
   await expect(unknownRow).not.toContainText(/attorney/i);
 
   const followUpRow = row(page, followUpReference);
-  await expect(followUpRow.getByTestId("follow-up-of")).toContainText(knownReference);
+  await expect(followUpRow.locator(".subject")).toContainText("it happened again today");
 
   const card = page.getByTestId("triage-card");
   // The unknown sender's card: the warning, the address, no rating, no excerpt, no receipt.
-  await unknownRow.getByRole("link", { name: unknownReference }).click();
+  await unknownRow.locator(".subject").click();
   await expect(page.getByTestId("triage-card-reference")).toHaveText(unknownReference);
   await expect(card.getByTestId("report-source")).toHaveText("Email");
   await expect(card.getByTestId("unknown-sender")).toContainText("matches no known attorney");
@@ -162,18 +155,24 @@ test("an emailed report and an unknown sender's report appear in the Inbox as wh
   await expect(page.getByTestId("triage-card-authorship")).toHaveText("Written by the email sender");
   await expect(page.getByTestId("triage-card").locator(".quote")).not.toContainText(/attorney/i);
   await expect(page.getByTestId("triage-card-what-happened")).not.toContainText(/attorney/i);
-  await expect(page.getByRole("button", { name: /^Conversation/ })).toHaveCount(0);
+  await expect(page.getByTestId("triage-card-transcript")).toHaveCount(0);
   await expect(page.getByTestId("triage-card-excerpt")).toHaveCount(0);
-  await expect(page.getByText("No conversation with this report")).toBeVisible();
   await expect(page.getByTestId("receipt-state")).toHaveText("No receipt");
   await expect(page.getByTestId("triage-card-title")).toHaveText(`${marker} our downloads are blocked`);
   await capture(page, "email-unknown-sender");
 
   // The follow-up's card links to the original, whose card lists the follow-up.
-  await page.goto(`/inbox/${followUpReference}`);
+  await page.getByRole("link", { name: "Back to Inbox" }).click();
+  await followUpRow.locator(".subject").click();
+  await expect(card.getByTestId("triage-card-reference")).toHaveText(followUpReference);
+  await expect(card.getByTestId("report-source")).toHaveText("Email");
+  await expect(card.getByTestId("triage-card-rating")).toHaveText("No rating");
   await expect(card.getByTestId("unknown-sender")).toHaveCount(0);
   await card.getByTestId("follow-up-of").getByRole("link", { name: knownReference }).click();
   await expect(page.getByTestId("triage-card-reference")).toHaveText(knownReference);
+  await expect(card.getByTestId("report-source")).toHaveText("Email");
+  await expect(card.getByTestId("triage-card-rating")).toHaveText("No rating");
+  await expect(card.getByTestId("unknown-sender")).toHaveCount(0);
   await expect(page.getByTestId("triage-card-customer")).toHaveText("Owen Bell");
   await expect(page.getByTestId("triage-card-firm")).toHaveText("Bell & Reed");
   await expect(page.getByTestId("triage-card-authorship")).toHaveText("Written by the attorney, by email");

@@ -54,13 +54,13 @@ test("the missed-files report carries its comment, authorship and context into t
 
   // The triager opens the report from the Inbox.
   await actAs(page, "Triager");
-  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
+  await expect(page).toHaveURL(/\/inbox$/);
   await page
     .getByTestId("inbox-report")
     .filter({ hasText: reference })
-    .getByRole("link", { name: reference })
+    .locator(".subject")
     .click();
-  await expect(page).toHaveURL(new RegExp(`/inbox/${reference}$`));
+  await expect(page).toHaveURL(new RegExp(`/inbox/${reference}[?]back=`));
 
   const card = page.getByTestId("triage-card");
   await expect(card.getByTestId("triage-card-reference")).toHaveText(reference);
@@ -73,10 +73,10 @@ test("the missed-files report carries its comment, authorship and context into t
   );
 
   // The excerpt runs up to the message that earned the prompt, and marks it.
-  // It opens in a view of its own when a staff member asks for it.
+  // The inline disclosure starts closed and can be reopened without navigating.
   const excerpt = page.getByTestId("triage-card-excerpt");
   await expect(excerpt).toBeHidden();
-  await card.getByRole("button", { name: "Conversation 4 messages" }).click();
+  await card.getByText("Conversation · 4 messages").click();
   await expect(excerpt).toBeVisible();
   const messages = excerpt.getByRole("listitem");
   await expect(messages).toHaveCount(4);
@@ -86,9 +86,10 @@ test("the missed-files report carries its comment, authorship and context into t
   await expect(messages.nth(3).getByTestId("triage-card-earned-prompt")).toBeVisible();
   await expect(page.getByTestId("triage-card-earned-prompt")).toHaveCount(1);
   await expect(page.getByText("Corrected. Evidence matrix")).toHaveCount(0);
-  await page.getByRole("button", { name: "Close conversation" }).click();
+  await card.getByText("Conversation · 4 messages").click();
   await expect(excerpt).toBeHidden();
 
+  await card.getByText("Source and account details").click();
   // The reason is the one recorded when Esquire asked, before she answered.
   await expect(card.getByTestId("triage-card-trigger-outcome")).toHaveText(
     "Esquire began a correction",
@@ -99,7 +100,7 @@ test("the missed-files report carries its comment, authorship and context into t
 
   // The product owner reads the same card, and its data.
   await page.getByRole("navigation", { name: "In Stride" }).getByRole("link", { name: "Inbox" }).click();
-  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
+  await expect(page).toHaveURL(/\/inbox$/);
   await actAs(page, "Product owner");
   await page.goto(`/inbox/${reference}`);
   await expect(page.getByTestId("triage-card-comment")).toHaveText(COMMENT);
@@ -120,13 +121,14 @@ test("a report with a rating and no comment reads correctly on its triage card",
   const reference = await page.getByTestId("report-reference").innerText();
 
   await actAs(page, "Triager");
-  await page.getByRole("link", { name: reference }).click();
+  await page.getByTestId("inbox-report").filter({ hasText: reference }).locator(".subject").click();
 
   const card = page.getByTestId("triage-card");
   await expect(card.getByTestId("triage-card-rating")).toHaveText("Fine");
   await expect(card.getByTestId("triage-card-comment")).toHaveText("No comment");
   await expect(card.getByTestId("triage-card-authorship")).toHaveCount(0);
-  await expect(card.getByText("No conversation with this report")).toBeVisible();
+  await expect(card.getByTestId("triage-card-transcript")).toHaveCount(0);
+  await card.getByText("Source and account details").click();
   await expect(card.getByTestId("triage-card-trigger-reason")).toHaveText(
     "Esquire did not ask. The attorney sent this report unprompted.",
   );
@@ -135,8 +137,7 @@ test("a report with a rating and no comment reads correctly on its triage card",
   await page.goto("/inbox/ESQ-00000000");
   await expect(page.getByText("There is no report with the reference ESQ-00000000.")).toBeVisible();
   await expect(page.getByTestId("triage-card")).toHaveCount(0);
-  // The list is still beside it, so the way back is one click.
-  await expect(page.getByTestId("inbox-report").first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Back to Inbox" })).toBeVisible();
   await page.getByRole("navigation", { name: "In Stride" }).getByRole("link", { name: "Inbox" }).click();
-  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
+  await expect(page).toHaveURL(/\/inbox$/);
 });

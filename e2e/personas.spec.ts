@@ -25,12 +25,16 @@ test("each persona lands in its home, and the attorney's report reaches the Inbo
   const reference = await sendRating(page);
 
   await actAs(page, "Triager");
-  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
+  await expect(page).toHaveURL(/\/inbox$/);
   await expect(page.getByRole("heading", { name: "Inbox", level: 1 })).toBeVisible();
   const row = page.getByTestId("inbox-report").filter({ hasText: reference });
   await expect(row).toHaveCount(1);
   await expect(row).toContainText("Northline Legal");
-  // The newest report is open beside the list, under her name, firm and rating.
+  // Opening the Inbox leaves this report unread until deliberately opened.
+  await expect(page.getByTestId("triage-card")).toHaveCount(0);
+  await expect(row).toHaveClass(/unread/);
+  await row.locator(".subject").click();
+  await expect(page.getByTestId("triage-card-status")).toHaveText("Acknowledged by Tomas Reyes");
   const card = page.getByTestId("triage-card");
   await expect(card.getByTestId("triage-card-reference")).toHaveText(reference);
   await expect(card.getByTestId("triage-card-customer")).toHaveText("Maya Chen");
@@ -47,7 +51,8 @@ test("each persona lands in its home, and the attorney's report reaches the Inbo
 
   // Esquire is not a staff workspace: no chat, and no way to send a report.
   await page.goto("/");
-  await expect(page.getByText("Esquire is the attorney’s workspace.")).toBeVisible();
+  await expect(page).toHaveURL(/\/kanban$/);
+  await expect(page.getByRole("heading", { name: "Kanban", level: 1 })).toBeVisible();
   await expect(page.getByLabel("Your question")).toHaveCount(0);
   const asStaff = await page.request.post("/api/reports", {
     data: { submissionKey: crypto.randomUUID(), rating: "fine", conversationId: crypto.randomUUID() },
@@ -65,7 +70,7 @@ test("the attorney is refused In Stride pages and data", async ({ page }) => {
   await enterEsquire(page);
   const reference = await sendRating(page);
 
-  for (const path of ["/inbox", "/kanban"]) {
+  for (const path of ["/inbox", "/inbox?archived=1", "/inbox?groups=1", "/kanban"]) {
     await page.goto(path);
     await expect(page.getByText(REFUSAL)).toBeVisible();
     await expect(page.getByTestId("inbox-report")).toHaveCount(0);
@@ -77,6 +82,14 @@ test("the attorney is refused In Stride pages and data", async ({ page }) => {
   const data = await page.request.get("/api/inbox/reports");
   expect(data.status()).toBe(403);
   expect(await data.text()).not.toContain(reference);
+
+  for (const action of [
+    { type: "read", reference, read: true },
+    { type: "archive", references: [reference], archived: true },
+    { type: "vote", key: `report:${reference}`, voted: true },
+  ]) {
+    expect((await page.request.post("/api/staff", { data: action })).status()).toBe(403);
+  }
 
   // The same request is answered once she switches to a staff persona...
   await actAs(page, "Triager");
@@ -115,7 +128,7 @@ test("without the access code there is no switcher, no persona and no In Stride"
   expect(choose.status()).toBe(401);
   expect(choose.headers()["set-cookie"]).toBeUndefined();
 
-  for (const path of ["/inbox", "/kanban"]) {
+  for (const path of ["/inbox", "/inbox?archived=1", "/inbox?groups=1", "/kanban"]) {
     await page.goto(path);
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByLabel("Access code")).toBeVisible();

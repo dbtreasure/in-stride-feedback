@@ -64,18 +64,25 @@ export async function untilClassified(page: Page, action: () => Promise<void>): 
   await classified;
 }
 
-/** Switches demo persona with the top bar, the way a visitor does. */
+/** The attorney uses the top bar. Staff use the sidebar's persona menu. */
 export async function actAs(
   page: Page,
   persona: "Attorney" | "Triager" | "Product owner",
 ): Promise<void> {
-  await page
-    .getByRole("group", { name: "Demo persona" })
-    .getByRole("button", { name: persona })
-    .click();
-  await expect(
-    page.getByRole("group", { name: "Demo persona" }).getByRole("button", { name: persona }),
-  ).toHaveAttribute("aria-pressed", "true");
+  const sidebar = page.getByLabel("Demo persona", { exact: true }).and(page.locator("select"));
+  const topBar = page.getByRole("group", { name: "Demo persona" });
+  const id = { Attorney: "attorney", Triager: "triager", "Product owner": "product_owner" }[persona];
+  if (await sidebar.count()) {
+    if (!(await sidebar.isVisible())) await page.getByRole("button", { name: "Menu", exact: true }).click();
+    await sidebar.selectOption(id);
+  } else {
+    await topBar.getByRole("button", { name: persona }).click();
+  }
+  if (persona === "Attorney") {
+    await expect(topBar.getByRole("button", { name: persona })).toHaveAttribute("aria-pressed", "true");
+  } else {
+    await expect(sidebar).toHaveValue(id);
+  }
 }
 
 /** A scripted answer for the fake tagging model; see lib/ai/fake-tagger.ts. */

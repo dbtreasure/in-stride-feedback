@@ -15,9 +15,11 @@ async function sendFormReport(page: Page, rating: "Not good" | "Fine"): Promise<
 
 async function openCardAsTriager(page: Page, reference: string) {
   await actAs(page, "Triager");
-  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
-  await page.getByRole("link", { name: reference }).click();
-  await expect(page).toHaveURL(new RegExp(`/inbox/${reference}$`));
+  await expect(page).toHaveURL(/\/inbox$/);
+  await expect(page.getByTestId("triage-card")).toHaveCount(0);
+  await page.getByTestId("inbox-report").filter({ hasText: reference }).locator(".subject").click();
+  await expect(page).toHaveURL((url) => url.pathname === `/inbox/${reference}`);
+  await expect(page.getByTestId("triage-card-status")).toHaveText("Acknowledged by Tomas Reyes");
   return page.getByTestId("tagging");
 }
 
@@ -61,9 +63,10 @@ test("a triager approves and corrects the tags AI proposed", async ({ page }) =>
   await expect(tagging.getByTestId("tagging-job")).toHaveCount(1);
   await expect(page.getByRole("region", { name: "Background work" })).toHaveCount(0);
   await expect(page.getByText("AI tag suggestions")).toHaveCount(0);
-  await expect(page.getByTestId("triage-card").getByText("Done", { exact: true })).toHaveCount(0);
+  await expect(tagging.getByText("Done", { exact: true })).toHaveCount(0);
   // With suggestions waiting, the panel does not also say "No tags yet".
-  await expect(tagging.getByTestId("tagging-no-tags")).toHaveCount(0);
+  await expect(tagging).not.toContainText("No tags yet");
+  await expect(tagging.getByTestId("tagging-tags")).toHaveCount(0);
   await expect(tagging).not.toContainText("Not tags until you approve them");
   const proposals = tagging.getByTestId("tagging-proposals").getByRole("listitem");
   await expect(proposals).toHaveCount(2);
@@ -77,9 +80,9 @@ test("a triager approves and corrects the tags AI proposed", async ({ page }) =>
 
   // Approve one and dismiss the other: untick it, then confirm once.
   await tagging.getByRole("checkbox", { name: "Slow" }).uncheck();
-  await tagging.getByRole("button", { name: "Confirm labels" }).click();
+  await tagging.getByRole("button", { name: "Confirm tags" }).click();
   const tags = tagging.getByTestId("tagging-tags").getByRole("listitem");
-  await expect(tagging.getByRole("heading", { name: "Labels confirmed" })).toBeVisible();
+  await expect(tagging.getByRole("heading", { name: "Tags", exact: true })).toBeVisible();
   await expect(tags).toHaveCount(1);
   await expect(tags.nth(0)).toContainText("Word export");
   await expect(tags.nth(0)).toContainText("Proposed by AI, approved by Tomas Reyes");
@@ -196,6 +199,6 @@ test("a report stays triageable while its job is held, retrying and failed, and 
   // Her hand-added tags stood throughout, and the proposal is hers to approve.
   await expect(tags).toHaveText([/Incomplete work/, /Slow/]);
   await expect(tagging.getByRole("checkbox", { name: "Praise" })).toBeChecked();
-  await tagging.getByRole("button", { name: "Confirm labels" }).click();
+  await tagging.getByRole("button", { name: "Confirm tags" }).click();
   await expect(tags).toHaveText([/Incomplete work/, /Slow/, /Praise.*Proposed by AI, approved by Tomas Reyes/]);
 });

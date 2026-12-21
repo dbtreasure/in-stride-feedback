@@ -58,10 +58,11 @@ test("a late comment is reassessed on the same report and the approved tag stays
   const staff = await staffContext.newPage();
   await enterEsquire(staff);
   await actAs(staff, "Triager");
-  await expect(staff).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
-  await staff.getByTestId("inbox-report").filter({ hasText: reference }).getByRole("link").click();
-  // The Inbox already shows the newest report beside the list, so choosing
-  // its row keeps the same report in place: nothing typed on it is lost.
+  await expect(staff).toHaveURL(/\/inbox$/);
+  const row = staff.getByTestId("inbox-report").filter({ hasText: reference });
+  await expect(row).toHaveClass(/unread/);
+  await row.locator(".subject").click();
+  await expect(staff.getByTestId("triage-card-status")).toHaveText("Acknowledged by Tomas Reyes");
   await expect(staff.getByTestId("triage-card-reference")).toHaveText(reference);
   const card = staff.getByTestId("triage-card");
   const tagging = staff.getByTestId("tagging");
@@ -84,13 +85,12 @@ test("a late comment is reassessed on the same report and the approved tag stays
   await expect(prompt.getByText("Thanks, we added your comment.")).toBeVisible();
 
   // The Inbox still lists one report for it.
-  await staff.goto("/inbox");
-  const row = staff.getByTestId("inbox-report").filter({ hasText: reference });
+  await staff.getByRole("link", { name: "Back to Inbox" }).click();
   await expect(row).toHaveCount(1);
 
   // Its card shows the comment and who wrote it, and the reassessed proposals.
-  await row.getByRole("link").click();
-  await expect(staff).toHaveURL(new RegExp(`/inbox/${reference}$`));
+  await row.locator(".subject").click();
+  await expect(staff).toHaveURL((url) => url.pathname === `/inbox/${reference}`);
   await expect(card.getByTestId("triage-card-comment")).toHaveText(COMMENT);
   await expect(card.getByTestId("triage-card-authorship")).toBeVisible();
   await expect(tagging.getByTestId("tagging-job-state")).toHaveAttribute("data-state", "done");

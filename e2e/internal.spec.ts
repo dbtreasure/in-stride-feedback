@@ -29,7 +29,7 @@ async function inboxData(page: Page): Promise<string> {
   return JSON.stringify((await inboxRows(page)).map((row) => ({ ...row, escalated: null })));
 }
 
-const urgentCue = (page: Page) => page.getByTestId("inbox-urgent");
+const urgentCue = (page: Page) => page.locator(".rows .pill.confirmed");
 
 async function inboxReferences(page: Page): Promise<string[]> {
   return page.getByTestId("inbox-report-reference").allInnerTexts();
@@ -52,78 +52,71 @@ test("staff upvote, discuss and escalate a report; customer counts stay put and 
 
   // The triager notes the Inbox as it stands, then opens the card.
   await actAs(page, "Triager");
-  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
+  await expect(page).toHaveURL(/\/inbox$/);
   const dataBefore = await inboxData(page);
   const rowsBefore = await inboxReferences(page);
   expect(rowsBefore.length).toBeGreaterThanOrEqual(2);
   expect(rowsBefore.indexOf(reference)).toBeGreaterThan(0);
-  await page.getByRole("link", { name: reference }).click();
+  await page.getByTestId("inbox-report").filter({ hasText: reference }).locator(".subject").click();
 
   const internal = page.getByTestId("internal");
-  const tally = internal.getByTestId("internal-upvote-tally");
-  await expect(tally).toHaveText("0 internal upvotes");
-  await expect(internal.getByText("No internal comments yet")).toBeVisible();
+  const tally = internal.getByRole("button", { name: /^Upvote / });
+  await expect(tally).toHaveText("0");
+  await expect(internal.getByTestId("internal-thread")).toHaveCount(0);
+  await expect(page.getByTestId("triage-card-status")).toHaveText("Acknowledged by Tomas Reyes");
 
-  // One upvote each: a second click takes it back rather than adding another.
-  await internal.getByRole("button", { name: "Upvote", exact: true }).click();
-  await expect(tally).toHaveText("1 internal upvote");
-  await expect(internal.getByRole("button", { name: "Upvoted" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-  await internal.getByRole("button", { name: "Upvoted" }).click();
-  await expect(tally).toHaveText("0 internal upvotes");
-  await internal.getByRole("button", { name: "Upvote", exact: true }).click();
-  await expect(tally).toHaveText("1 internal upvote");
+  // Staff support is a toggle, independent of the customer data.
+  for (const pressed of [true, false, true]) {
+    await tally.click();
+    await expect(tally).toHaveText(pressed ? "1" : "0");
+    await expect(tally).toHaveAttribute("aria-pressed", String(pressed));
+  }
+  await internal.getByRole("button", { name: "supporter", exact: true }).click();
   await expect(internal.getByTestId("internal-upvote-voters")).toContainText("Tomas Reyes");
 
-  await internal.getByLabel("Add an internal comment").fill(NOTE);
-  await internal.getByRole("button", { name: "Add private comment" }).click();
+  await internal.getByLabel("Private note").fill(NOTE);
+  await internal.getByRole("button", { name: "Add note" }).click();
   const thread = internal.getByTestId("internal-thread").getByRole("listitem");
   await expect(thread).toHaveCount(1);
   await expect(thread.first()).toContainText("Tomas Reyes");
   await expect(thread.first()).toContainText(NOTE);
 
-  // The request is a button beside the upvote; only then is the reason asked for.
-  await expect(internal.getByLabel("Why does this need urgent review?")).toHaveCount(0);
-  await internal.getByRole("button", { name: "Request urgent product review" }).click();
-  await expect(internal.getByLabel("Why does this need urgent review?")).toBeFocused();
-  await internal.getByLabel("Why does this need urgent review?").fill(REASON);
-  await internal.getByRole("button", { name: "Send to product owner" }).click();
+  await internal.getByRole("button", { name: "Request urgent review" }).click();
   const escalation = internal.getByTestId("internal-escalation");
   await expect(escalation).toContainText("Requested by Tomas Reyes");
-  await expect(internal.getByTestId("internal-escalation-reason")).toHaveText(REASON);
-  await expect(internal.getByRole("button", { name: "Request urgent product review" })).toHaveCount(0);
+  await escalation.locator("summary").click();
+  await expect(internal.getByTestId("internal-escalation-reason")).toHaveText("Marked urgent by staff");
+  await expect(internal.getByRole("button", { name: "Clear urgency" })).toBeVisible();
 
   // The attorney's own words on the card are untouched.
   await expect(page.getByTestId("triage-card-comment")).toHaveText("No comment");
 
   // Customer demand has not moved: same reports, same order, same data.
   await page.getByRole("navigation", { name: "In Stride" }).getByRole("link", { name: "Inbox" }).click();
-  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
+  await expect(page).toHaveURL(/\/inbox$/);
   expect(await inboxReferences(page)).toEqual(rowsBefore);
   expect(await inboxData(page)).toBe(dataBefore);
 
   // The product owner reads the thread and the reason, and replies in it.
   await actAs(page, "Product owner");
   await page.goto(`/inbox/${reference}`);
-  await expect(tally).toHaveText("1 internal upvote");
-  await expect(internal.getByTestId("internal-escalation-reason")).toHaveText(REASON);
-  await expect(internal.getByRole("button", { name: "Request urgent product review" })).toHaveCount(0);
+  await expect(tally).toHaveText("1");
+  await expect(internal.getByTestId("internal-escalation-reason")).toHaveText("Marked urgent by staff");
+  await expect(internal.getByRole("button", { name: "Request urgent review" })).toHaveCount(0);
   await expect(thread.first()).toContainText(NOTE);
-  await internal.getByLabel("Reply in this thread").fill(REPLY);
-  await internal.getByRole("button", { name: "Add private comment" }).click();
+  await internal.getByLabel("Private note").fill(REPLY);
+  await internal.getByRole("button", { name: "Add note" }).click();
   await expect(thread).toHaveCount(2);
   await expect(thread.nth(1)).toContainText("Ingrid Solberg");
   await expect(thread.nth(1)).toContainText(REPLY);
-  await internal.getByRole("button", { name: "Upvote", exact: true }).click();
-  await expect(tally).toHaveText("2 internal upvotes");
+  await tally.click();
+  await expect(tally).toHaveText("2");
 
   // It is all saved: a reload shows the same card.
   await page.reload();
-  await expect(tally).toHaveText("2 internal upvotes");
+  await expect(tally).toHaveText("2");
   await expect(thread).toHaveCount(2);
-  await expect(internal.getByRole("button", { name: "Upvoted" })).toBeVisible();
+  await expect(tally).toHaveAttribute("aria-pressed", "true");
   expect(await inboxData(page)).toBe(dataBefore);
 
   // Back as the attorney: no page, no data, and no way to add to any of it.
@@ -135,6 +128,8 @@ test("staff upvote, discuss and escalate a report; customer counts stay put and 
 
   const base = `/api/inbox/reports/${reference}`;
   const refused = [
+    await page.request.post("/api/staff", { data: { type: "note", key: `report:${reference}`, body: "Private" } }),
+    await page.request.post("/api/staff", { data: { type: "urgency", key: `report:${reference}`, urgent: false } }),
     await page.request.get(base),
     await page.request.post(`${base}/internal-comments`, { data: { body: "Hello from the attorney" } }),
     await page.request.put(`${base}/upvote`),
@@ -156,7 +151,7 @@ test("staff upvote, discuss and escalate a report; customer counts stay put and 
   // Her attempts changed nothing for staff.
   await actAs(page, "Triager");
   await page.goto(`/inbox/${reference}`);
-  await expect(tally).toHaveText("2 internal upvotes");
+  await expect(tally).toHaveText("2");
   await expect(thread).toHaveCount(2);
 });
 
@@ -176,33 +171,32 @@ test("the product owner sees which report was escalated from the Inbox list, and
   const escalated = references[1] as string;
 
   await actAs(page, "Triager");
-  await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
+  await expect(page).toHaveURL(/\/inbox$/);
   const orderBefore = await inboxReferences(page);
   const dataBefore = await inboxData(page);
   const alreadyFlagged = await urgentCue(page).count();
   const row = page.getByTestId("inbox-report").filter({ hasText: escalated });
   await expect(row).toHaveCount(1);
-  await expect(row.getByTestId("inbox-urgent")).toHaveCount(0);
+  await expect(row.locator(".pill.confirmed")).toHaveCount(0);
 
-  await page.getByRole("link", { name: escalated }).click();
-  const internal = page.getByTestId("internal");
-  // The request is a button beside the upvote; only then is the reason asked for.
-  await expect(internal.getByLabel("Why does this need urgent review?")).toHaveCount(0);
-  await internal.getByRole("button", { name: "Request urgent product review" }).click();
-  await expect(internal.getByLabel("Why does this need urgent review?")).toBeFocused();
-  await internal.getByLabel("Why does this need urgent review?").fill(REASON);
-  await internal.getByRole("button", { name: "Send to product owner" }).click();
-  await expect(internal.getByTestId("internal-escalation-reason")).toHaveText(REASON);
+  // Reasons supplied through the staff API are private to an opened report.
+  const action = await page.request.post("/api/staff", {
+    data: { type: "urgency", key: `report:${escalated}`, urgent: true, reason: REASON },
+  });
+  expect(action.ok()).toBe(true);
+  await page.goto(`/inbox/${escalated}`);
+  await page.getByTestId("internal-escalation").locator("summary").click();
+  await expect(page.getByTestId("internal-escalation-reason")).toHaveText(REASON);
 
   // The product owner opens the Inbox and opens no report.
   await actAs(page, "Product owner");
   await page.goto("/inbox");
-  await expect(row.getByTestId("inbox-urgent")).toHaveText("Urgent review");
-  await expect(row.getByTestId("inbox-urgent")).toHaveAccessibleName("Urgent review requested");
+  await expect(row.locator(".pill.confirmed")).toHaveText("Urgent");
+  await expect(row.locator(".pill.confirmed")).toBeVisible();
   await expect(urgentCue(page)).toHaveCount(alreadyFlagged + 1);
   for (const quiet of [references[0], references[2]] as string[]) {
     await expect(
-      page.getByTestId("inbox-report").filter({ hasText: quiet }).getByTestId("inbox-urgent"),
+      page.getByTestId("inbox-report").filter({ hasText: quiet }).locator(".pill.confirmed"),
     ).toHaveCount(0);
   }
   await row.scrollIntoViewIfNeeded();
@@ -226,7 +220,7 @@ test("the product owner sees which report was escalated from the Inbox list, and
   // The triager sees the same cue. The attorney sees no Inbox at all.
   await actAs(page, "Triager");
   await page.goto("/inbox");
-  await expect(row.getByTestId("inbox-urgent")).toBeVisible();
+  await expect(row.locator(".pill.confirmed")).toBeVisible();
   await actAs(page, "Attorney");
   await page.goto("/inbox");
   await expect(page.getByText(REFUSAL)).toBeVisible();

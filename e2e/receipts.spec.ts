@@ -40,6 +40,14 @@ async function sendFormReport(page: Page, rating: "Not good" | "Fine"): Promise<
   return page.getByTestId("report-reference").innerText();
 }
 
+async function openReport(page: Page, reference: string) {
+  await actAs(page, "Triager");
+  await expect(page.getByTestId("triage-card")).toHaveCount(0);
+  await page.getByTestId("inbox-report").filter({ hasText: reference }).locator(".subject").click();
+  await expect(page.getByTestId("triage-card-reference")).toHaveText(reference);
+  await expect(page.getByTestId("triage-card-status")).toHaveText("Acknowledged by Tomas Reyes");
+}
+
 /** Reloads the card until the receipt shows the state; a job may still be running. */
 async function expectReceiptState(page: Page, state: string): Promise<void> {
   await expect(async () => {
@@ -83,8 +91,7 @@ test("a report's one receipt is accepted, then delivered only by the provider's 
   });
   expect(commented.status()).toBe(201);
 
-  await actAs(page, "Triager");
-  await page.goto(`/inbox/${reference}`);
+  await openReport(page, reference);
   await expectReceiptState(page, "Accepted by provider");
   const receipt = page.getByTestId("receipt");
   await expect(receipt).toContainText("It has not confirmed delivery");
@@ -155,8 +162,7 @@ test("a receipt the provider will not take stays queued, and a bounce is shown a
   await scriptEmail(page, { fail: true });
   const reference = await sendFormReport(page, "Fine");
 
-  await actAs(page, "Triager");
-  await page.goto(`/inbox/${reference}`);
+  await openReport(page, reference);
   const receipt = page.getByTestId("receipt");
   await expect(async () => {
     await page.reload();
@@ -171,7 +177,7 @@ test("a receipt the provider will not take stays queued, and a bounce is shown a
   await expect(page.getByTestId("triage-card-rating")).toHaveText("Fine");
 
   // The provider is back. The wait is skipped by making the job due; using
-  // the card is what starts the next attempt.
+  // the Inbox starts due jobs, including the next attempt.
   await scriptEmail(page, {});
   const moved = await queryDatabase(
     `update jobs set run_at = now() - interval '1 second'
@@ -181,6 +187,9 @@ test("a receipt the provider will not take stays queued, and a bounce is shown a
     [reference],
   );
   expect(moved).toHaveLength(1);
+  await page.getByRole("link", { name: "Back to Inbox" }).click();
+  await page.getByTestId("inbox-report").filter({ hasText: reference }).locator(".subject").click();
+  await expect(page.getByTestId("triage-card-reference")).toHaveText(reference);
   await expectReceiptState(page, "Accepted by provider");
   await expect(page.getByTestId("receipt-error")).toHaveCount(0);
 
@@ -201,8 +210,7 @@ test("the receipt section reads quietly in each state at desktop and narrow widt
 }) => {
   await enterEsquire(page);
   const reference = await sendFormReport(page, "Fine");
-  await actAs(page, "Triager");
-  await page.goto(`/inbox/${reference}`);
+  await openReport(page, reference);
   await expectReceiptState(page, "Accepted by provider");
   const receipt = page.getByTestId("receipt");
   const state = page.getByTestId("receipt-state");

@@ -16,7 +16,7 @@ test.afterEach(async ({ page }) => {
 });
 
 /** The attorney is prompted, rates and comments, so the report is a long one. */
-async function sendPromptedReport(page: Page): Promise<void> {
+async function sendPromptedReport(page: Page): Promise<string> {
   await scriptClassifier(page, [{ outcome: "complete_work", title: "Evidence matrix" }]);
   await untilClassified(page, () =>
     page.getByRole("button", { name: "Scenario: complete five-file review" }).click(),
@@ -27,6 +27,7 @@ async function sendPromptedReport(page: Page): Promise<void> {
   await prompt.getByLabel("What didn't work for you?").fill("Two of the five files were skipped.");
   await prompt.getByRole("button", { name: "Send comment" }).click();
   await expect(prompt.getByText("Thanks, we added your comment.")).toBeVisible();
+  return prompt.getByTestId("report-reference").innerText();
 }
 
 /** The document's height beyond the window, and how far the document is scrolled. */
@@ -57,9 +58,12 @@ async function expectTheAppStaysPut(page: Page, screen: string): Promise<void> {
     beyond: 0,
     scrolled: 0,
   });
-  // The persona switcher at the top of every screen is still where it was.
-  const bar = await page.getByRole("group", { name: "Demo persona" }).boundingBox();
-  expect(bar && bar.y >= 0, `${screen}: the top bar is still in view`).toBe(true);
+  // The staff navigation collapses into the menu on a phone. Esquire keeps its own top bar.
+  const landmark = screen === "Esquire"
+    ? page.getByRole("group", { name: "Demo persona" })
+    : page.getByRole("navigation", { name: "In Stride" }).or(page.getByRole("button", { name: "Menu", exact: true }));
+  await expect(landmark, `${screen}: navigation stays in view`).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 }
 
 for (const size of SIZES) {
@@ -68,7 +72,13 @@ for (const size of SIZES) {
   }) => {
     await enterEsquire(page);
     await scriptTagger(page);
-    await sendPromptedReport(page);
+    const reference = await sendPromptedReport(page);
+    // A second standalone report lets us exercise the real grouping dialog.
+    const saved = await page.request.post("/api/reports", {
+      data: { submissionKey: crypto.randomUUID(), conversationId: crypto.randomUUID(), rating: "fine" },
+    });
+    expect(saved.ok()).toBeTruthy();
+    const second = (await saved.json()).report.reference as string;
     await page.setViewportSize(size);
 
     // Esquire, with a conversation long enough to scroll.
@@ -76,9 +86,16 @@ for (const size of SIZES) {
 
     // The Inbox report, read through to the receipt and beyond.
     await actAs(page, "Triager");
-    await expect(page).toHaveURL(/\/inbox\/ESQ-[0-9A-Z]{8}$/);
-    await expect(page.getByTestId("triage-card")).toBeVisible();
+    await expect(page).toHaveURL(/\/inbox$/);
+    await expect(page.getByTestId("triage-card")).toHaveCount(0);
+    const row = (ref: string) => page.getByTestId("inbox-report").filter({ hasText: ref });
+    await row(reference).locator(".subject").click();
+    await expect(page.getByTestId("triage-card-reference")).toHaveText(reference);
+    await page.getByText(/^Conversation ·/).click();
+    await expect(page.getByTestId("triage-card-excerpt")).toBeVisible();
     await expectTheAppStaysPut(page, "Inbox report");
+    const menu = page.getByRole("button", { name: "Menu", exact: true });
+    if (await menu.isVisible()) await menu.click();
     const nav = page.getByRole("navigation", { name: "In Stride" });
     await expect(nav.getByRole("link", { name: "Kanban" })).toBeInViewport();
 
@@ -87,9 +104,15 @@ for (const size of SIZES) {
     await expect(page.getByTestId("triage-card")).toBeVisible();
     await expectTheAppStaysPut(page, "Inbox report after a reload");
 
-    await page.goto("/inbox/groups");
-    await expect(nav).toBeVisible();
+    await page.getByRole("link", { name: "Back to Inbox" }).click();
+    await expectTheAppStaysPut(page, "Inbox table");
+    for (const ref of [reference, second]) await row(ref).getByRole("checkbox").check();
+    await page.getByRole("button", { name: "Group reports" }).click();
+    const dialog = page.getByRole("dialog", { name: "Review grouping" });
+    await dialog.locator("button.expand").first().click();
+    await expect(dialog.locator(".evidence:visible")).toHaveCount(1);
     await expectTheAppStaysPut(page, "Group review");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
 
     await page.goto("/kanban");
     await expect(page.getByTestId("kanban")).toBeVisible();
