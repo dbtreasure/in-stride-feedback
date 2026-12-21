@@ -623,7 +623,7 @@ test("a manual move staged over a saved Reach plan and then discarded leaves the
   const stageToDo = async () => {
     await item(page, missed).click();
     await page.getByTestId("report-dialog").getByLabel("Destination").selectOption({ label: "To do" });
-    await page.getByTestId("report-dialog").getByRole("button", { name: "Apply decision" }).click();
+    await page.getByTestId("report-dialog").getByRole("button", { name: "Stage report for To do" }).click();
     await expect(page.getByTestId("report-dialog")).toHaveCount(0);
     await expect(item(page, missed)).toHaveAttribute("data-draft", "true");
   };
