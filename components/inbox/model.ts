@@ -39,6 +39,20 @@ export function received(iso: string, now: number) {
   return `${Math.floor(minutes / 1440)}d ago`;
 }
 
+// A new group needs a compatible pair. An unlinked report can join any issue.
+function groupable(candidates: Candidate[]) {
+  if (candidates.length < 2) return [];
+  const seen = new Set<string>();
+  const shared = new Set<string>();
+  for (const { report } of candidates) {
+    if (!report.linear) return candidates;
+    const issue = report.linear.identifier;
+    if (seen.has(issue)) shared.add(issue);
+    seen.add(issue);
+  }
+  return candidates.filter(({ report }) => shared.has(report.linear!.identifier));
+}
+
 export function inboxModel(data: StaffData, view: InboxView) {
   const reports = new Map(data.reports.map((r) => [r.reference, r]));
   const groups = new Map(data.groups.map((g) => [g.id, g]));
@@ -60,13 +74,15 @@ export function inboxModel(data: StaffData, view: InboxView) {
     for (const row of group.rows) {
       const report = reports.get(row.reference);
       if (!report || report.archived || report.groupId || row.state === "member") continue;
+      if (destination?.linear && report.linear && destination.linear.identifier !== report.linear.identifier) continue;
       candidates.push({
         report, reason: row.reason, duplicateOf: row.duplicateOf, held: row.state === "held", destination,
       });
     }
     if (group.status === "approved") matches.push(...candidates);
-    else if (candidates.length >= 2) {
-      suggestions.push({ kind: "suggested", title: group.title, id: group.id, candidates });
+    else {
+      const eligible = groupable(candidates);
+      if (eligible.length) suggestions.push({ kind: "suggested", title: group.title, id: group.id, candidates: eligible });
     }
   }
   const live = data.reports.filter((r) => !r.archived);
@@ -118,5 +134,21 @@ export function inboxModel(data: StaffData, view: InboxView) {
       : sort === "Urgency" ? urgency(b.item) - urgency(a.item) : 0;
     return rank || b.latest.localeCompare(a.latest);
   });
-  return { groups, members, live, suggestions, matches, queues, filters, rows };
+  // Attention cards switch to the entire queue. Review suggestions acts only
+  // on the current rows, so a search miss can never become a staff exclusion.
+  const visibleReviews: Review[] = [];
+  if (!archived && (filter === "Suggested group" || filter === "Existing work")) {
+    const shown = new Set(rows.map(({ item }) => item.key));
+    const visible = ({ report }: Candidate) => shown.has(report.key);
+    if (filter === "Existing work") {
+      const candidates = matches.filter(visible);
+      if (candidates.length) visibleReviews.push({ kind: "existing", title: "", candidates });
+    } else {
+      for (const review of suggestions) {
+        const candidates = groupable(review.candidates.filter(visible));
+        if (candidates.length) visibleReviews.push({ ...review, candidates });
+      }
+    }
+  }
+  return { groups, members, live, suggestions, matches, queues, filters, rows, visibleReviews };
 }

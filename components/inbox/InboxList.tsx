@@ -28,7 +28,8 @@ function Inbox({ initial, now }: Props) {
   const [error, setError] = useState("");
   const [busy, start] = useTransition();
   const { archived, groupsOnly, search, filter, sort, folded } = view;
-  const { live, groups, members, queues, filters, rows, suggestions, matches } = inboxModel(initial, view);
+  const { live, groups, members, queues, filters, rows, suggestions, matches, visibleReviews } =
+    inboxModel(initial, view);
   const groupId = query.get("group");
   const [review, setReview] = useState<Review[] | null>(() => {
     const id = query.get("review");
@@ -202,11 +203,6 @@ function Inbox({ initial, now }: Props) {
     );
   }
 
-  const reviewable =
-    !archived &&
-    ((filter === "Suggested group" && suggestions.length > 0) ||
-      (filter === "Existing work" && matches.length > 0));
-
   return (
     <>
       <div className="under inbox-table">
@@ -328,8 +324,8 @@ function Inbox({ initial, now }: Props) {
             <span>
               {rows.length} shown · {groupsOnly ? "Groups" : filter}
             </span>
-            {reviewable && (
-              <button className="plain" onClick={() => showQueue(filter)}>
+            {visibleReviews.length > 0 && (
+              <button className="plain" onClick={() => setReview(visibleReviews)}>
                 Review suggestions
               </button>
             )}
