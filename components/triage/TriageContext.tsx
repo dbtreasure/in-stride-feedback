@@ -20,8 +20,7 @@ const PREVIEWS = {
     action: "Replay session",
     title: "PostHog session",
     lines: [
-      "PostHog is not connected in this demo, so there is no session replay to open.",
-      "Once connected, this opens the recording of the session the report was sent from.",
+      "No PostHog recording is linked to this report.",
     ],
   },
   trace: {
@@ -38,7 +37,7 @@ const PREVIEWS = {
     action: "User activity",
     title: "PostHog user activity",
     lines: [
-      "PostHog is not connected in this demo, so no product activity is shown for this customer.",
+      "No PostHog user profile is linked to this customer.",
     ],
   },
   crm: {
@@ -70,15 +69,14 @@ export function TriageContext({
   const account = accountLabel(context.firmMonthlyRecurringRevenueCents);
   const attributed = card.customerName !== null || card.firmName !== null;
   const messages = card.excerpt.length;
-  const replayUrl = recordingUrl(context.recordingId);
-  const analyticsEnabled = Boolean(process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim());
+  const replayUrl = context.source === "email" ? null : recordingUrl(context.recordingId);
 
   const outbound = (key: PreviewKey) => (
     <button
       type="button"
       className="short"
       aria-expanded={opened === key}
-      title={`Demo preview: ${PREVIEWS[key].brand} is not connected`}
+      title={`Preview ${PREVIEWS[key].brand} · ${PREVIEWS[key].action}`}
       data-preview={key}
       onClick={() => setOpened(opened === key ? null : key)}
     >
@@ -96,7 +94,9 @@ export function TriageContext({
             ×
           </button>
         </div>
-        {PREVIEWS[key].lines.map((line) => (
+        {key === "replay" && context.source === "email" ? (
+          <p>This report arrived by email, so there’s no browser session to replay.</p>
+        ) : PREVIEWS[key].lines.map((line) => (
           <p key={line}>{line}</p>
         ))}
       </div>
@@ -128,12 +128,7 @@ export function TriageContext({
           </ol>
         </details>
       )}
-      {context.source !== "email" && replayUrl && (
-        <a href={replayUrl} className="plain" target="_blank" rel="noopener noreferrer">
-          <BrandMark brand="PostHog" /> Replay session ↗
-        </a>
-      )}
-      <details>
+      <details open>
         <summary>Source and account details</summary>
         <div className="report-evidence">
           <h3>Why we asked</h3>
@@ -143,13 +138,16 @@ export function TriageContext({
               {context.source === "email" ? "Esquire did not ask. This report arrived by email." : why.reason}
             </span>
           </p>
-          {context.source !== "email" && !replayUrl && (
-            analyticsEnabled ? (
-              <small>No PostHog recording was captured for this report.</small>
-            ) : <div className="bar">{outbound("replay")}</div>
-          )}
+          <div className="bar">
+            {replayUrl ? (
+              <a href={replayUrl} className="short replay-link" target="_blank" rel="noopener noreferrer">
+                <BrandMark brand="PostHog" />
+                <b>PostHog</b> Replay session <em aria-hidden="true">↗</em>
+              </a>
+            ) : outbound("replay")}
+            {card.trigger && outbound("trace")}
+          </div>
           {preview("replay")}
-          {card.trigger && <div className="bar">{outbound("trace")}</div>}
           {preview("trace")}
           <h3>Who they are</h3>
           {attributed ? (
@@ -163,7 +161,7 @@ export function TriageContext({
           {attributed && (
             <>
               <div className="bar">
-                {!analyticsEnabled && outbound("person")}
+                {outbound("person")}
                 {outbound("crm")}
               </div>
               {preview("person")}

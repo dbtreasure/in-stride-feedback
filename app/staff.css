@@ -15,7 +15,7 @@
 #stride-review-ui * {
   box-sizing: border-box;
 }
-#stride-review-ui :is(button, select, input, textarea) {
+#stride-review-ui :is(button, select, input, textarea, .replay-link) {
   color: inherit;
   background: var(--paper);
   font: inherit;
@@ -29,6 +29,10 @@
 #stride-review-ui :is(button, select) {
   cursor: pointer;
 }
+#stride-review-ui .replay-link {
+  text-decoration: none;
+}
+#stride-review-ui .replay-link,
 #stride-review-ui button {
   display: inline-flex;
   align-items: center;
@@ -37,6 +41,7 @@
   text-align: left;
   font-weight: 500;
 }
+#stride-review-ui .replay-link:hover,
 #stride-review-ui button:hover,
 #stride-review-ui .sel {
   background: var(--mid);

@@ -146,6 +146,9 @@ test("an emailed report and an unknown sender's report appear in the Inbox as wh
   await unknownRow.locator(".subject").click();
   await expect(page.getByTestId("triage-card-reference")).toHaveText(unknownReference);
   await expect(card.getByTestId("report-source")).toHaveText("Email");
+  await card.getByRole("button", { name: "PostHog Replay session" }).click();
+  await expect(card.getByTestId("triage-demo-preview")).toContainText("no browser session to replay");
+  await card.getByRole("button", { name: "Close preview" }).click();
   await expect(card.getByTestId("unknown-sender")).toContainText("matches no known attorney");
   await expect(page.getByTestId("email-from")).toHaveText(STRANGER);
   await expect(page.getByTestId("triage-card-customer")).toHaveText("Not attributed");

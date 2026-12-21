@@ -259,7 +259,7 @@ test("report detail shows original feedback, editable tags, evidence and staff a
   await tagging.getByRole("button", { name: "Remove tag Praise", exact: true }).click();
   await expect(chips).toHaveText([/Incomplete work/]);
 
-  await card.getByText("Source and account details").click();
+  await expect(card.locator("details").filter({ hasText: "Source and account details" }).getByRole("button", { name: "PostHog Replay session" })).toBeVisible();
   // Context: three short sections from what was recorded.
   await expect(section("What happened").getByTestId("triage-card-what-happened")).toHaveText(
     /^Maya Chen asked Esquire: “.+” Esquire answered with “Evidence matrix” and then asked for feedback\.$/,
@@ -277,9 +277,9 @@ test("report detail shows original feedback, editable tags, evidence and staff a
     if (!request.url().startsWith(new URL(page.url()).origin)) outside.push(request.url());
   });
   const previews: [string, string, string, string][] = [
-    ["What happened", "PostHog Replay session", "PostHog session · Demo", "PostHog is not connected"],
+    ["What happened", "PostHog Replay session", "PostHog session · Demo", "No PostHog recording is linked"],
     ["Why we asked", "Logfire View trigger trace", "Logfire event trace · Demo", "Logfire is not connected"],
-    ["Who they are", "PostHog User activity", "PostHog user activity · Demo", "PostHog is not connected"],
+    ["Who they are", "PostHog User activity", "PostHog user activity · Demo", "No PostHog user profile is linked"],
     ["Who they are", "HubSpot Contact", "HubSpot contact · Demo", "HubSpot is not connected"],
   ];
   for (const [, action, title, says] of previews) {

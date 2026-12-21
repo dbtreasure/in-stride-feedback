@@ -89,7 +89,7 @@ test("the missed-files report carries its comment, authorship and context into t
   await card.getByText("Conversation · 4 messages").click();
   await expect(excerpt).toBeHidden();
 
-  await card.getByText("Source and account details").click();
+  await expect(card.locator("details").filter({ hasText: "Source and account details" }).getByRole("button", { name: "PostHog Replay session" })).toBeVisible();
   // The reason is the one recorded when Esquire asked, before she answered.
   await expect(card.getByTestId("triage-card-trigger-outcome")).toHaveText(
     "Esquire began a correction",
@@ -128,7 +128,7 @@ test("a report with a rating and no comment reads correctly on its triage card",
   await expect(card.getByTestId("triage-card-comment")).toHaveText("No comment");
   await expect(card.getByTestId("triage-card-authorship")).toHaveCount(0);
   await expect(card.getByTestId("triage-card-transcript")).toHaveCount(0);
-  await card.getByText("Source and account details").click();
+  await expect(card.locator("details").filter({ hasText: "Source and account details" }).getByRole("button", { name: "PostHog Replay session" })).toBeVisible();
   await expect(card.getByTestId("triage-card-trigger-reason")).toHaveText(
     "Esquire did not ask. The attorney sent this report unprompted.",
   );
