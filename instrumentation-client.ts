@@ -1,6 +1,13 @@
 // Optional PostHog analytics. Does nothing unless NEXT_PUBLIC_POSTHOG_KEY is
 // set, and the library is only downloaded in that case.
+import { captureBookmark } from "@/lib/access/bookmark-client";
 import { scrubEvent, setAnalyticsCapture } from "@/lib/analytics/events";
+
+// First, and with or without analytics: a demo bookmark's access code is
+// taken out of the address before anything below can read the URL. Analytics
+// and session replay start only further down this file, so they never see it
+// (proved by lib/analytics/instrumentation.test.ts).
+captureBookmark();
 
 const key = process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim();
 const host =
