@@ -60,6 +60,10 @@ test("a late comment is reassessed on the same report and the approved tag stays
   await actAs(staff, "Triager");
   await expect(staff).toHaveURL(/\/inbox$/);
   await staff.getByTestId("inbox-report").filter({ hasText: reference }).getByRole("link").click();
+  // The Inbox already shows the newest report beside the list. Following its
+  // link opens the same report at its own address, in a pane of its own, so
+  // wait for that before typing: text typed into the first pane would go with it.
+  await expect(staff).toHaveURL(new RegExp(`/inbox/${reference}$`));
   const card = staff.getByTestId("triage-card");
   const tagging = staff.getByTestId("tagging");
   const tags = tagging.getByTestId("tagging-tags").getByRole("listitem");
