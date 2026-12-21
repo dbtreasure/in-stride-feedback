@@ -11,6 +11,7 @@ import {
   reports,
   tasks,
   workItemPlacements,
+  workItemRankings,
   type PlacementLane,
   type WorkItemPlacement,
 } from "@/lib/db/schema";
@@ -63,9 +64,13 @@ function standing(placement: WorkItemPlacement | undefined, viewer: BoardViewer)
  * draft.
  */
 export async function listWorkItems(db: Db, viewer: BoardViewer): Promise<WorkItem[]> {
-  const [groups, alone, placements] = await Promise.all([
+  const [groups, alone, rankings, placements] = await Promise.all([
     listApprovedGroups(db),
     listStandAloneReports(db),
+    db
+      .select({ ranking: workItemRankings, reference: reports.reference })
+      .from(workItemRankings)
+      .leftJoin(reports, eq(reports.id, workItemRankings.reportId)),
     db
       .select({ placement: workItemPlacements, reference: reports.reference })
       .from(workItemPlacements)
@@ -101,6 +106,12 @@ export async function listWorkItems(db: Db, viewer: BoardViewer): Promise<WorkIt
       placement,
     ]),
   );
+  const rankingOf = new Map(
+    rankings.map(({ ranking, reference }) => [
+      ranking.groupId !== null ? groupKey(ranking.groupId) : reportKey(reference ?? ""),
+      { profile: ranking.profile, position: ranking.position },
+    ]),
+  );
 
   const item = (
     key: string,
@@ -124,6 +135,7 @@ export async function listWorkItems(db: Db, viewer: BoardViewer): Promise<WorkIt
     internalUpvotes: own.reduce((sum, reference) => sum + (tallies.get(reference) ?? 0), 0),
     urgent: own.some((reference) => escalated.has(reference)),
     ...standing(placementOf.get(key), viewer),
+    ranking: rankingOf.get(key) ?? null,
   });
 
   return [
@@ -150,7 +162,7 @@ export async function listWorkItems(db: Db, viewer: BoardViewer): Promise<WorkIt
 }
 
 /** The placement's owner column for a work item key, or null when the key names no work item. */
-async function ownerOf(
+export async function ownerOf(
   tx: Tx,
   key: string,
 ): Promise<{ groupId: string; reportId: null } | { groupId: null; reportId: string } | null> {
@@ -172,7 +184,7 @@ async function ownerOf(
   return alone && alone.groupId === null ? { groupId: null, reportId: alone.id } : null;
 }
 
-async function placementFor(
+export async function placementFor(
   tx: Tx,
   owner: { groupId: string | null; reportId: string | null },
 ): Promise<WorkItemPlacement | undefined> {
@@ -215,6 +227,14 @@ export async function placeWorkItem(
     if (existing?.savedLane != null && DELIVERY_OWNED.includes(existing.savedLane)) {
       return { status: "locked" };
     }
+    // Placed by hand from here on: the place a prioritization profile gave it no longer holds.
+    await tx
+      .delete(workItemRankings)
+      .where(
+        owner.groupId !== null
+          ? eq(workItemRankings.groupId, owner.groupId)
+          : eq(workItemRankings.reportId, owner.reportId),
+      );
 
     if (input.lane === "needs_decision") {
       if (existing) await tx.delete(workItemPlacements).where(eq(workItemPlacements.id, existing.id));

@@ -17,7 +17,18 @@ import {
   type OwnerLane,
   type WorkItem,
 } from "@/lib/kanban/view";
+import {
+  PROFILE_LABEL,
+  pendingChanges,
+  previewProfile,
+  scopeLabel,
+  withPreview,
+  type Profile,
+  type ShownItem,
+} from "@/lib/prioritization/profiles";
 import { BoardActionsContext, type BoardActions } from "./actions";
+import { Profiles } from "./Profiles";
+import { ReviewChanges, UrgentCue } from "./ReviewChanges";
 
 /** The lanes drawn as columns. Completed work is listed under the board. */
 const COLUMNS = ["needs_decision", "not_now", "backlog", "to_do", "in_progress"] as const;
@@ -49,11 +60,7 @@ function Figures({ item }: { item: WorkItem }) {
         <br />
         <span data-testid="work-item-revenue">{revenueLabel(item.counts)}</span>
       </small>
-      {item.urgent && (
-        <span className="kb-pill" data-testid="work-item-urgent" title="Urgent review requested">
-          Urgent review
-        </span>
-      )}
+      {item.urgent && <UrgentCue testId="work-item-urgent" />}
       <small data-testid="work-item-upvotes">{upvotesLabel(item.internalUpvotes)}</small>
     </>
   );
@@ -90,6 +97,10 @@ export function Board({
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<Column | null>(null);
   const completedId = useId();
+  // The prioritization profile being previewed. Kept here only: a preview saves nothing.
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [reviewing, setReviewing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const filter = useMemo(() => ({ group, query }), [group, query]);
   const hrefFor = (reference: string | null) => boardHref(filter, reference);
@@ -148,9 +159,53 @@ export function Board({
 
   const actions = useMemo<BoardActions | null>(() => (owner ? { move, busy } : null), [owner, move, busy]);
 
-  const visible = items.filter(
-    (item) => (group === null || item.groupId === group) && matchesQuery(item, query),
+  const proposals = useMemo(
+    () => (owner && profile !== null ? previewProfile(items, profile) : []),
+    [owner, profile, items],
   );
+  const shown = useMemo(() => withPreview(items, proposals), [items, proposals]);
+  const visible = useMemo(
+    () => shown.filter((item) => (group === null || item.groupId === group) && matchesQuery(item, query)),
+    [shown, group, query],
+  );
+  // What the filter and search show, from the same items the changes are worked out from.
+  const visibleKeys = useMemo(
+    () => (group !== null || query.trim() !== "" ? new Set(visible.map((item) => item.key)) : undefined),
+    [visible, group, query],
+  );
+  const pending = useMemo(
+    () => (owner ? pendingChanges(items, proposals, visibleKeys) : []),
+    [owner, items, proposals, visibleKeys],
+  );
+  const previewed = visible.filter((item) => item.proposal !== null).length;
+  const titleOf = new Map(items.map((item) => [item.key, item.title]));
+
+  async function saveChanges() {
+    const count = pending.length;
+    const saved = await send("POST", "/api/kanban/changes", {
+      profile,
+      expected: proposals.map((proposal) => ({ item: proposal.key, lane: proposal.lane })),
+    });
+    // Saved or refused as out of date, the board is read again.
+    router.refresh();
+    if (!saved) return;
+    setProfile(null);
+    setHeld(null);
+    setReviewing(false);
+    setNotice(
+      `${count} ${count === 1 ? "change" : "changes"} saved in In Stride. Nothing was sent on.`,
+    );
+  }
+
+  async function discardChanges() {
+    if (drafts > 0 && !(await send("DELETE", "/api/kanban/drafts"))) return;
+    setProfile(null);
+    setHeld(null);
+    setReviewing(false);
+    setNotice("Changes discarded. Nothing was saved.");
+    router.refresh();
+  }
+
   const inLane = (lane: BoardLane) => visible.filter((item) => item.lane === lane);
   const completed = inLane("completed");
   const drafts = items.filter((item) => item.draft).length;
@@ -173,7 +228,7 @@ export function Board({
 
   const droppable = (lane: Column) => owner && dragging !== null && isOwnerLane(lane);
 
-  function card(item: WorkItem) {
+  function card(item: ShownItem) {
     const first = item.reports[0];
     if (!first) return null;
     if (owner) {
@@ -183,11 +238,12 @@ export function Board({
           key={item.key}
           href={hrefFor(first.reference)}
           scroll={false}
-          className={`kb-ticket${item.draft ? " kb-proposed" : ""}`}
+          className={`kb-ticket${item.draft || item.proposal ? " kb-proposed" : ""}`}
           data-testid="work-item"
           data-key={item.key}
           data-report={first.reference}
           data-draft={item.draft ? "true" : undefined}
+          data-preview={item.proposal?.profile}
           aria-haspopup="dialog"
           draggable={movable}
           onDragStart={(event) => {
@@ -201,9 +257,21 @@ export function Board({
             setOver(null);
           }}
         >
-          <span className="kb-origin">{originLabel(item)}</span>
+          <span className="kb-origin">
+            {item.proposal ? `Preview · ${PROFILE_LABEL[item.proposal.profile]} · Not saved` : originLabel(item)}
+          </span>
           <strong>{item.title}</strong>
           <Figures item={item} />
+          {item.proposal && (
+            <small className="kb-noissue" data-testid="work-item-reason">
+              {item.proposal.reason}
+            </small>
+          )}
+          {profile !== null && item.fixed !== null && (
+            <small className="kb-fixed" data-testid="work-item-fixed">
+              {item.fixed === "hand" ? "Placed by hand" : "Follows delivery status"} · Profiles leave it here
+            </small>
+          )}
         </Link>
       );
     }
@@ -240,6 +308,7 @@ export function Board({
           <h2>{owner && !filtered ? "Decide what’s next" : (groupTitle ?? "All work")}</h2>
           <p className="kb-dim" data-testid="board-summary" aria-live="polite">
             {boardSummary(visible, viewer)}
+            {previewed > 0 && ` · ${previewed} previewed, not saved`}
           </p>
         </div>
         <div className="kb-scope-actions">
@@ -282,7 +351,67 @@ export function Board({
             </button>
           )}
         </div>
+        {owner && (
+          <div className="kb-line kb-decisions">
+            <Profiles
+              items={items}
+              visibleKeys={visibleKeys}
+              profile={profile}
+              onChoose={(chosen) => {
+                setProfile(chosen);
+                setHeld(null);
+                setNotice(null);
+              }}
+            />
+            <button
+              type="button"
+              className="kb-control kb-primary"
+              data-testid="review-button"
+              disabled={pending.length === 0}
+              onClick={() => {
+                setError(null);
+                setNotice(null);
+                setReviewing(true);
+              }}
+            >
+              Review changes{pending.length > 0 && ` (${pending.length})`}
+            </button>
+            {notice && (
+              <span className="kb-notice" role="status" data-testid="board-notice">
+                {notice}
+              </span>
+            )}
+          </div>
+        )}
       </div>
+
+      {owner && profile !== null && (
+        <div className="kb-preview" data-testid="preview-summary" aria-label={`${PROFILE_LABEL[profile]} preview`}>
+          {proposals[0] ? (
+            <p className="kb-winner" data-testid="preview-first">
+              <span className="kb-origin">First by {profile} · Preview, not saved</span>
+              <strong>{titleOf.get(proposals[0].key)}</strong>
+              <span>{proposals[0].figure}</span>
+            </p>
+          ) : (
+            <p className="kb-winner">Nothing for this profile to order.</p>
+          )}
+          {proposals.length > 1 && (
+            <ol start={2}>
+              {proposals.slice(1).map((proposal) => (
+                <li key={proposal.key}>
+                  <b>{titleOf.get(proposal.key)}</b> · {proposal.figure}
+                </li>
+              ))}
+            </ol>
+          )}
+          {pending.some((change) => change.outsideFilter) && (
+            <p className="kb-scope" data-testid="preview-scope">
+              {scopeLabel(pending)}. Review changes lists them all.
+            </p>
+          )}
+        </div>
+      )}
 
       <div className="kb-lanes" data-testid="board-lanes">
         <div className="kb-source">In Stride · Feedback</div>
@@ -365,22 +494,12 @@ export function Board({
               </button>
             </>
           )}
-          {owner && drafts > 0 && (
-            <button
-              type="button"
-              className="kb-plain"
-              disabled={busy}
-              onClick={async () => {
-                if (await send("DELETE", "/api/kanban/drafts")) {
-                  setHeld(null);
-                  router.refresh();
-                }
-              }}
-            >
-              Discard drafts
+          {owner && (drafts > 0 || profile !== null) && (
+            <button type="button" className="kb-plain" disabled={busy} onClick={() => void discardChanges()}>
+              {drafts > 0 ? "Discard drafts" : "Stop previewing"}
             </button>
           )}
-          {!error && !(owner && (held || drafts > 0)) &&
+          {!error && !(owner && (held || drafts > 0 || profile !== null)) &&
             (owner ? "Drag a card, or open it to choose a destination." : "Open a report to review its evidence.")}
         </small>
       </footer>
@@ -406,6 +525,17 @@ export function Board({
           })}
       </div>
       {children}
+      {owner && (
+        <ReviewChanges
+          open={reviewing}
+          changes={pending}
+          busy={busy}
+          error={reviewing ? error : null}
+          onSave={() => void saveChanges()}
+          onDiscard={() => void discardChanges()}
+          onClose={() => setReviewing(false)}
+        />
+      )}
     </BoardActionsContext.Provider>
   );
 }
