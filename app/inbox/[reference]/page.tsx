@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Refused } from "@/components/in-stride/Refused";
+import { InternalSection } from "@/components/triage/InternalSection";
 import { TriageCard } from "@/components/triage/TriageCard";
 import { ROLE_LABEL, STAFF_ROLES, hasRole } from "@/lib/access/persona";
 import { currentVisitor } from "@/lib/access/server";
@@ -9,6 +10,7 @@ import { getDb } from "@/lib/db/client";
 import type { TriageCardView } from "@/lib/triage/card-view";
 import { getTriageCard } from "@/lib/triage/store";
 import "../triage.css";
+import "../internal.css";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Report — In Stride (demo)" };
@@ -69,7 +71,15 @@ export default async function TriageCardPage({
         {loaded.status === "missing" && (
           <p className="empty">There is no report with the reference {reference}.</p>
         )}
-        {loaded.status === "found" && <TriageCard card={loaded.card} />}
+        {loaded.status === "found" && (
+          <TriageCard card={loaded.card}>
+            <InternalSection
+              reference={loaded.card.reference}
+              initial={loaded.card.internal}
+              viewer={{ personaId: visitor.persona.id, role: visitor.persona.role }}
+            />
+          </TriageCard>
+        )}
       </main>
     </div>
   );
