@@ -10,6 +10,8 @@ import type { FakeTaggerStep } from "@/lib/ai/fake-tagger";
 import { getProviderMode } from "@/lib/ai/provider-mode";
 import { TRIGGER_OUTCOMES } from "@/lib/db/schema";
 import type { FakeEmailStep } from "@/lib/email/fake-sender";
+import type { FakeLinearStep } from "@/lib/linear/fake-linear";
+import { isLinearStateType, type LinearStateType } from "@/lib/linear/port";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -39,8 +41,10 @@ export async function POST(request: Request): Promise<Response> {
     body as Record<string, unknown>;
   const wantsEmail = email !== undefined || emailFallback !== undefined || sentEmails === true;
   const grouper = grouperScript(body as Record<string, unknown>);
+  const linear = linearScript(body as Record<string, unknown>);
   const wanted =
     grouper !== null ||
+    linear !== null ||
     wantsEmail ||
     receivedEmail !== undefined ||
     classifier !== undefined ||
@@ -50,6 +54,7 @@ export async function POST(request: Request): Promise<Response> {
   if (
     !wanted ||
     grouper === "invalid" ||
+    linear === "invalid" ||
     (classifier !== undefined && !isClassifierScript(classifier)) ||
     (tagger !== undefined && !(Array.isArray(tagger) && tagger.every(isTaggerStep))) ||
     (taggerFallback !== undefined && !isTaggerStep(taggerFallback)) ||
@@ -97,6 +102,20 @@ export async function POST(request: Request): Promise<Response> {
     }
     // What the fake provider accepted: nothing was sent anywhere.
     if (sentEmails === true) answer.sentEmails = fakeEmailControl.sent();
+  }
+  if (linear !== null) {
+    // Scripts and reads the fake only: no call is made to Linear.
+    const { fakeLinearControl } = await import("@/lib/linear/fake-linear");
+    if (linear.reset) fakeLinearControl.reset();
+    if (linear.script) fakeLinearControl.setScript(linear.script.steps, linear.script.fallback);
+    if (linear.unavailable !== null) fakeLinearControl.setUnavailable(linear.unavailable);
+    if (linear.state) answer.linearState = fakeLinearControl.setState(linear.state.issue, linear.state.state);
+    // What the fake holds and everything it was sent, refused payloads included.
+    if (linear.read) {
+      answer.linearIssues = fakeLinearControl.issues();
+      answer.linearReceived = fakeLinearControl.received();
+      answer.linearCalls = fakeLinearControl.calls();
+    }
   }
   if (isReceivedEmail(receivedEmail)) {
     // Placed in the fake provider only: no email is received from anywhere.
@@ -154,8 +173,60 @@ function grouperScript(
   };
 }
 
+type LinearScript = {
+  reset: boolean;
+  script: { steps: FakeLinearStep[]; fallback: FakeLinearStep } | null;
+  unavailable: boolean | null;
+  state: { issue: string; state: LinearStateType } | null;
+  read: boolean;
+};
+
+/**
+ * What the request asks of the fake Linear: null when nothing, "invalid" when
+ * it is malformed. `linear` and `linearFallback` together replace its script.
+ */
+function linearScript(body: Record<string, unknown>): LinearScript | "invalid" | null {
+  const { linear, linearFallback, linearUnavailable, linearState, linearIssues, resetLinear } = body;
+  const scripted = linear !== undefined || linearFallback !== undefined;
+  if (
+    !scripted &&
+    linearUnavailable === undefined &&
+    linearState === undefined &&
+    linearIssues !== true &&
+    resetLinear !== true
+  ) {
+    return null;
+  }
+  const isStep = (step: unknown) => typeof step === "object" && step !== null && !Array.isArray(step);
+  const state =
+    typeof linearState === "object" && linearState !== null
+      ? (linearState as { issue?: unknown; state?: unknown })
+      : null;
+  if (
+    (linear !== undefined && !(Array.isArray(linear) && linear.every(isStep))) ||
+    (linearFallback !== undefined && !isStep(linearFallback)) ||
+    (linearUnavailable !== undefined && typeof linearUnavailable !== "boolean") ||
+    (linearState !== undefined &&
+      !(state && typeof state.issue === "string" && isLinearStateType(state.state)))
+  ) {
+    return "invalid";
+  }
+  return {
+    reset: resetLinear === true,
+    script: scripted
+      ? { steps: (linear ?? []) as FakeLinearStep[], fallback: (linearFallback ?? {}) as FakeLinearStep }
+      : null,
+    unavailable: typeof linearUnavailable === "boolean" ? linearUnavailable : null,
+    state:
+      state && typeof state.issue === "string" && isLinearStateType(state.state)
+        ? { issue: state.issue, state: state.state }
+        : null,
+    read: linearIssues === true,
+  };
+}
+
 const USAGE =
-  "Send any of { classifier: [...], tagger: [...], taggerFallback: {...}, releaseTagger: true, email: [...], emailFallback: {...}, sentEmails: true, receivedEmail: { emailId, from, to: [...], subject, text }, grouper: [...], grouperRules: [...], grouperFallback: {...}, releaseGrouper: true }.";
+  "Send any of { linear: [...], linearFallback: {...}, linearUnavailable: true|false, linearState: { issue, state }, linearIssues: true, resetLinear: true, classifier: [...], tagger: [...], taggerFallback: {...}, releaseTagger: true, email: [...], emailFallback: {...}, sentEmails: true, receivedEmail: { emailId, from, to: [...], subject, text }, grouper: [...], grouperRules: [...], grouperFallback: {...}, releaseGrouper: true }.";
 
 function isClassifierScript(steps: unknown): boolean {
   return (

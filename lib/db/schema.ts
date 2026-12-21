@@ -768,3 +768,97 @@ export const workItemPlacements = pgTable(
 );
 
 export type WorkItemPlacement = typeof workItemPlacements.$inferSelect;
+
+// ---------------------------------------------------------------------------
+// The Linear handoff: one draft per work item, and the Linear issue it became
+// (ticket 12).
+// ---------------------------------------------------------------------------
+
+/**
+ * Where a draft stands.
+ * - `draft`: never sent.
+ * - `rejected`: Linear definitely refused the last attempt, so no issue
+ *   exists. The draft is intact and can be edited and tried again.
+ * - `unconfirmed`: the last attempt may have reached Linear (a timeout, a
+ *   dropped connection): whether an issue exists is not known. Nothing is
+ *   claimed; the next attempt asks Linear for the draft's id first.
+ * - `linked`: Linear returned the issue.
+ */
+export const LINEAR_DRAFT_STATUSES = ["draft", "rejected", "unconfirmed", "linked"] as const;
+export type LinearDraftStatus = (typeof LINEAR_DRAFT_STATUSES)[number];
+export const linearDraftStatus = pgEnum("linear_draft_status", LINEAR_DRAFT_STATUSES);
+
+/**
+ * The draft of the Linear issue for one work item: a feedback group or a
+ * report that stands alone (exactly one owner).
+ *
+ * `id` is fixed when the draft is made, before anything is sent, and is sent
+ * to Linear as the issue's own id. After a failed attempt the app looks the
+ * issue up by this id before trying again, so a retry never makes a second
+ * issue. The issue columns are filled only from what Linear returned.
+ *
+ * Until it is linked, `title`, `description` and `priority` are the product
+ * owner's wording. Once linked they are what Linear holds, read from its
+ * answer, never what the draft said. If the issue turned out to exist
+ * already (an unconfirmed attempt that had succeeded) and the owner had since
+ * edited the draft, those edits were not sent: they are kept in the
+ * `unapplied` columns so nothing is lost and nothing false is claimed.
+ */
+export const linearDrafts = pgTable(
+  "linear_drafts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    groupId: uuid("group_id")
+      .unique()
+      .references(() => feedbackGroups.id, { onDelete: "cascade" }),
+    reportId: uuid("report_id")
+      .unique()
+      .references(() => reports.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    description: text("description").notNull(),
+    /** Linear's scale: 0 none, 1 urgent, 2 high, 3 medium, 4 low. */
+    priority: integer("priority").notNull().default(0),
+    status: linearDraftStatus("status").notNull().default("draft"),
+    /** The owner's later edits that Linear does not hold. All null unless such edits exist. */
+    unappliedTitle: text("unapplied_title"),
+    unappliedDescription: text("unapplied_description"),
+    unappliedPriority: integer("unapplied_priority"),
+    /** How many times creating the issue was started. */
+    attempts: integer("attempts").notNull().default(0),
+    /** What the last attempt came to, in words safe to show. */
+    lastError: text("last_error"),
+    /** The issue's identifier in Linear, such as CORE-141. */
+    issueIdentifier: text("issue_identifier"),
+    issueUrl: text("issue_url"),
+    /** The issue's status in Linear when last read: its name and its type. */
+    issueStateName: text("issue_state_name"),
+    issueStateType: text("issue_state_type"),
+    linkedAt: timestamp("linked_at", { withTimezone: true }),
+    /** When the issue's status was last read from Linear. */
+    statusCheckedAt: timestamp("status_checked_at", { withTimezone: true }),
+    /** The product owner who made the draft. */
+    createdBy: text("created_by")
+      .notNull()
+      .references(() => personas.id),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check("linear_drafts_one_owner", sql`(${table.groupId} is null) <> (${table.reportId} is null)`),
+    check("linear_drafts_priority_range", sql`${table.priority} between 0 and 4`),
+    check(
+      "linear_drafts_unapplied_only_when_linked",
+      sql`${table.status} = 'linked' or (${table.unappliedTitle} is null and ${table.unappliedDescription} is null and ${table.unappliedPriority} is null)`,
+    ),
+    check(
+      "linear_drafts_linked_has_issue",
+      sql`(${table.status} = 'linked') = (${table.issueIdentifier} is not null) and (${table.issueIdentifier} is null) = (${table.issueUrl} is null) and (${table.issueIdentifier} is null) = (${table.linkedAt} is null)`,
+    ),
+  ],
+);
+
+export type LinearDraft = typeof linearDrafts.$inferSelect;

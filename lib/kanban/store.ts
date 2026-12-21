@@ -17,6 +17,7 @@ import {
 import { listApprovedGroups, listStandAloneReports } from "@/lib/groups/store";
 import type { GroupCounts } from "@/lib/groups/view";
 import type { Tx } from "@/lib/jobs/runner";
+import { isLinked, linearLinks } from "@/lib/linear/links";
 import type { TriageCardView } from "@/lib/triage/card-view";
 import { escalatedReferences, internalUpvoteTallies } from "@/lib/triage/internal";
 import { getTriageCard } from "@/lib/triage/store";
@@ -75,7 +76,7 @@ export async function listWorkItems(db: Db, viewer: BoardViewer): Promise<WorkIt
     ...groups.flatMap((group) => group.references),
     ...alone.map((report) => report.reference),
   ];
-  const [details, tallies, escalated] = await Promise.all([
+  const [details, tallies, escalated, links] = await Promise.all([
     references.length === 0
       ? []
       : db
@@ -93,6 +94,7 @@ export async function listWorkItems(db: Db, viewer: BoardViewer): Promise<WorkIt
           .where(inArray(reports.reference, references)),
     internalUpvoteTallies(db, references),
     escalatedReferences(db, references),
+    linearLinks(db, viewer),
   ]);
   const detailOf = new Map(details.map((detail) => [detail.reference, detail]));
   const placementOf = new Map(
@@ -124,6 +126,9 @@ export async function listWorkItems(db: Db, viewer: BoardViewer): Promise<WorkIt
     internalUpvotes: own.reduce((sum, reference) => sum + (tallies.get(reference) ?? 0), 0),
     urgent: own.some((reference) => escalated.has(reference)),
     ...standing(placementOf.get(key), viewer),
+    // Once linked, Linear owns the lane: the board cannot move the item.
+    ...(links.has(key) ? { locked: true } : {}),
+    linear: links.get(key) ?? null,
   });
 
   return [
@@ -212,7 +217,10 @@ export async function placeWorkItem(
     const owner = await ownerOf(tx, input.key);
     if (owner === null) return { status: "not_found" };
     const existing = await placementFor(tx, owner);
-    if (existing?.savedLane != null && DELIVERY_OWNED.includes(existing.savedLane)) {
+    if (
+      (existing?.savedLane != null && DELIVERY_OWNED.includes(existing.savedLane)) ||
+      (await isLinked(tx, owner))
+    ) {
       return { status: "locked" };
     }
 

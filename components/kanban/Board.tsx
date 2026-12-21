@@ -17,7 +17,10 @@ import {
   type OwnerLane,
   type WorkItem,
 } from "@/lib/kanban/view";
+import { PRIORITY_LABEL, isLinearPriority } from "@/lib/linear/port";
 import { BoardActionsContext, type BoardActions } from "./actions";
+import { HandoffEntry } from "./HandoffEntry";
+import { LinearMark } from "./LinearMark";
 
 /** The lanes drawn as columns. Completed work is listed under the board. */
 const COLUMNS = ["needs_decision", "not_now", "backlog", "to_do", "in_progress"] as const;
@@ -176,6 +179,32 @@ export function Board({
   function card(item: WorkItem) {
     const first = item.reports[0];
     if (!first) return null;
+    if (owner && item.linear) {
+      // Linked: the identifier opens Linear; the card body still opens the report.
+      const priority = isLinearPriority(item.linear.priority) ? item.linear.priority : 0;
+      return (
+        <div key={item.key} className="kb-issue-wrap">
+          <LinearMark link={item.linear} />
+          <Link
+            href={hrefFor(first.reference)}
+            scroll={false}
+            className="kb-ticket kb-linked"
+            data-testid="work-item"
+            data-key={item.key}
+            data-report={first.reference}
+            aria-haspopup="dialog"
+            draggable={false}
+          >
+            {/* The issue's own title, as Linear holds it. */}
+            <strong>{item.linear.title}</strong>
+            <small data-testid="work-item-demand">
+              {PRIORITY_LABEL[priority]}
+              {priority === 0 ? "" : " priority"} · {demandLabel(item.counts)}
+            </small>
+          </Link>
+        </div>
+      );
+    }
     if (owner) {
       const movable = !item.locked;
       return (
@@ -211,6 +240,7 @@ export function Board({
       <section key={item.key} className="kb-unit" data-testid="work-item" data-key={item.key}>
         <div className="kb-unit-head">
           <span className="kb-origin">{item.kind === "group" ? "Approved group" : "Single report"}</span>
+          {item.linear && <LinearMark link={item.linear} />}
           <strong>{item.title}</strong>
           <Figures item={item} />
         </div>
@@ -281,6 +311,8 @@ export function Board({
               Clear filters
             </button>
           )}
+          {/* TEMPORARY (ticket 12): replaced by ticket 11's ReviewChanges at merge. */}
+          {owner && <HandoffEntry items={items} visibleKeys={visible.map((item) => item.key)} />}
         </div>
       </div>
 
@@ -389,7 +421,8 @@ export function Board({
         {showCompleted &&
           completed.map((item) => {
             const first = item.reports[0];
-            return first ? (
+            if (!first) return null;
+            const done = (
               <Link
                 key={item.key}
                 href={hrefFor(first.reference)}
@@ -402,7 +435,15 @@ export function Board({
               >
                 ✓ {item.title}
               </Link>
-            ) : null;
+            );
+            return item.linear ? (
+              <div key={item.key} className="kb-line kb-finished-row">
+                <LinearMark link={item.linear} />
+                {done}
+              </div>
+            ) : (
+              done
+            );
           })}
       </div>
       {children}
