@@ -9,10 +9,10 @@ import { findPersona } from "@/lib/access/persona";
 import { fakeTagger, fakeTaggerControl } from "@/lib/ai/fake-tagger";
 import type { Tagger, TaggerInput } from "@/lib/ai/tagger";
 import { connect, type DbHandle } from "@/lib/db/client";
-import { jobs, reports, tagProposals, tags, type Report } from "@/lib/db/schema";
+import { jobs, linearDrafts, linearReportLinks, reports, tagProposals, tags, type Report } from "@/lib/db/schema";
 import { seedDemoData } from "@/lib/demo/seed.mjs";
-import { PROPOSE_TAGS_JOB } from "@/lib/jobs/kinds";
-import { enqueueJob, retryJob, runDueJobs, type JobHandlers } from "@/lib/jobs/runner";
+import { LINEAR_REPORT_COMMENT_JOB, PROPOSE_GROUP_JOB, PROPOSE_TAGS_JOB, SEND_RECEIPT_JOB } from "@/lib/jobs/kinds";
+import { enqueueJob, getJob, retryJob, runDueJobs, type JobHandlers } from "@/lib/jobs/runner";
 import { setComment, saveRating } from "@/lib/reports/store";
 import { applyStaffAction } from "@/lib/staff/actions";
 import { staffSnapshot } from "@/lib/staff/server";
@@ -575,6 +575,87 @@ describe("tagging routes (real Postgres, seeded demo data)", () => {
     expect(
       await codeOf(await routes.addTag(request(report, { tagId: "slow" })[0], nowhere)),
     ).toEqual([404, "not_found"]);
+  });
+
+  const retryAs = (personaId: PersonaId, report: Report, jobId: string) =>
+    routesAs(personaId).retryJob(request(report, {})[0], {
+      params: Promise.resolve({ reference: report.reference, jobId }),
+    });
+
+  it("lets staff retry a failed group suggestion once, only from its own report", async () => {
+    const report = await newReport();
+    const [failed] = await handle.db.update(jobs).set({ state: "failed", attempts: 5 })
+      .where(and(eq(jobs.reportId, report.id), eq(jobs.kind, PROPOSE_GROUP_JOB))).returning();
+    const jobId = failed!.id;
+    started = 0;
+    expect((await retryAs("attorney", report, jobId)).status).toBe(403);
+    expect((await retryAs("triager", await newReport(), jobId)).status).toBe(404);
+    expect((await retryAs("product_owner", report, jobId)).status).toBe(200);
+    expect((await retryAs("triager", report, jobId)).status).toBe(409);
+    expect(await getJob(handle.db, jobId)).toMatchObject({ state: "pending", attempts: 0 });
+    expect(started).toBe(1);
+  });
+
+  it("refuses superseded assessments even when a stray payload field differs", async () => {
+    const report = await newReport();
+    const superseded = await handle.db.update(jobs).set({
+      state: "failed", attempts: 5, payload: { linkId: randomUUID() },
+    }).where(and(eq(jobs.reportId, report.id), inArray(jobs.kind, [PROPOSE_TAGS_JOB, PROPOSE_GROUP_JOB])))
+      .returning();
+    await setComment(handle.db, { reference: report.reference, comment: "New evidence", source: "written" });
+    expect(superseded).toHaveLength(2);
+    for (const job of superseded) {
+      expect((await retryAs("triager", report, job.id)).status).toBe(404);
+      expect(await getJob(handle.db, job.id)).toMatchObject({ state: "failed" });
+    }
+  });
+
+  it("requeues only an unsent receipt within its safe retry window", async () => {
+    const report = await newReport();
+    const [failed] = await handle.db.update(jobs).set({
+      state: "failed", attempts: 5, payload: { firstSendAt: new Date().toISOString() },
+    }).where(and(eq(jobs.reportId, report.id), eq(jobs.kind, SEND_RECEIPT_JOB))).returning();
+    const jobId = failed!.id;
+    expect((await retryAs("triager", report, jobId)).status).toBe(200);
+    expect(await getJob(handle.db, jobId)).toMatchObject({ state: "pending", payload: failed!.payload });
+
+    await handle.db.update(jobs).set({
+      state: "failed", attempts: 5, payload: { firstSendAt: "2020-01-01T00:00:00.000Z" },
+    }).where(eq(jobs.id, jobId));
+    expect((await retryAs("triager", report, jobId)).status).toBe(409);
+    expect(await getJob(handle.db, jobId)).toMatchObject({ state: "failed", attempts: 5 });
+  });
+
+  it("retries the failed Linear comment for its report until the link is marked commented", async () => {
+    const report = await newReport();
+    const [issue] = await handle.db.insert(linearDrafts).values({
+      reportId: (await newReport()).id, title: "Export", description: "Test", createdBy: "product_owner",
+      status: "linked", linkedAt: new Date(), issueIdentifier: "APP-5", issueUrl: "https://linear.example/APP-5",
+    }).returning();
+    const [link] = await handle.db.insert(linearReportLinks).values({
+      reportId: report.id, draftId: issue!.id, needsComment: true,
+    }).returning();
+    const job = await enqueueJob(handle.db, {
+      kind: LINEAR_REPORT_COMMENT_JOB, reportId: report.id, payload: { linkId: link!.id },
+    });
+    const fail = () => handle.db.update(jobs).set({ state: "failed", attempts: 5 }).where(eq(jobs.id, job.id));
+    await fail();
+    expect((await retryAs("triager", report, job.id)).status).toBe(200);
+    expect(await getJob(handle.db, job.id)).toMatchObject({ state: "pending", payload: job.payload });
+    await fail();
+    await handle.db.update(linearReportLinks).set({ commentedAt: new Date() }).where(eq(linearReportLinks.id, link!.id));
+    expect((await retryAs("triager", report, job.id)).status).toBe(409);
+    expect(await getJob(handle.db, job.id)).toMatchObject({ state: "failed" });
+  });
+
+  it("leaves a malformed Linear job alone without blocking retries for other work", async () => {
+    const report = await newReport();
+    const malformed = await enqueueJob(handle.db, {
+      kind: LINEAR_REPORT_COMMENT_JOB, reportId: report.id, payload: { linkId: "bad-id" },
+    });
+    await handle.db.update(jobs).set({ state: "failed", attempts: 5 }).where(eq(jobs.reportId, report.id));
+    expect((await retryAs("triager", report, malformed.id)).status).toBe(409);
+    expect((await retryAs("triager", report, (await tagging(report)).job!.id)).status).toBe(200);
   });
 
   it("lets a triager retry a failed job, and only a failed job of that report", async () => {

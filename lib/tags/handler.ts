@@ -1,6 +1,6 @@
 import { STAFF_ROLES, refusalFor, type Visitor } from "@/lib/access/persona";
 import type { Db } from "@/lib/db/client";
-import { retryJob } from "@/lib/jobs/runner";
+import { retryReportJob } from "@/lib/jobs/report";
 import { normalizeTagLabel } from "./label";
 import {
   addReportTag,
@@ -26,9 +26,6 @@ export interface TaggingHandlerDeps {
 
 type ReportContext = { params: Promise<{ reference: string }> };
 type JobContext = { params: Promise<{ reference: string; jobId: string }> };
-
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function json(status: number, body: unknown): Response {
   return Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -173,14 +170,12 @@ export function createTaggingHandlers(deps: TaggingHandlerDeps) {
     async retryJob(request: Request, context: JobContext): Promise<Response> {
       const { reference, jobId } = await context.params;
       return asStaff(request, reference, async (db) => {
-        const tagging = await getCardTagging(db, reference);
-        if (!tagging) return NO_REPORT();
-        // Only the job this card shows can be retried from it.
-        if (!UUID_PATTERN.test(jobId) || tagging.job?.id !== jobId) {
-          return refuse(404, "not_found", "This report has no such job.");
+        const result = await retryReportJob(db, reference, jobId);
+        if (result === "not_found") return refuse(404, "not_found", "This report has no such job.");
+        if (result === "unavailable") {
+          return refuse(409, "retry_unavailable", "This job can no longer be retried safely.");
         }
-        const retried = await retryJob(db, jobId);
-        return retried
+        return result === "retried"
           ? null
           : refuse(409, "not_failed", "Only a failed job can be retried.");
       });

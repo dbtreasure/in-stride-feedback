@@ -3,6 +3,7 @@ import { EmailSection } from "@/components/inbound/EmailSection";
 import { getDb } from "@/lib/db/client";
 import type { PersonaRole } from "@/lib/db/schema";
 import { getChangeToken, getReportContext } from "@/lib/inbox/rows";
+import { reportRetries } from "@/lib/jobs/report";
 import { getCardReceipt } from "@/lib/receipts/store";
 import { loadStaff } from "@/lib/staff/server";
 import { getCardTagging } from "@/lib/tags/store";
@@ -22,7 +23,7 @@ async function load(reference: string, role: PersonaRole) {
     const db = getDb();
     // Read first so the watcher can catch changes made during the remaining reads.
     const token = await getChangeToken(db, reference).catch(() => null);
-    const [card, context, tagging, receipt, staff] = await Promise.all([
+    const [card, context, tagging, receipt, retries, staff] = await Promise.all([
       getTriageCard(db, reference),
       getReportContext(db, reference),
       getCardTagging(db, reference).catch((error: unknown) => {
@@ -32,6 +33,10 @@ async function load(reference: string, role: PersonaRole) {
       getCardReceipt(db, reference).catch((error: unknown) => {
         console.error("[triage] could not load the card's receipt", error);
         return null;
+      }),
+      reportRetries(db, reference).catch((error: unknown) => {
+        console.error("[triage] could not load failed jobs", error);
+        return [];
       }),
       loadStaff(role),
     ]);
@@ -43,7 +48,7 @@ async function load(reference: string, role: PersonaRole) {
           candidate.rows.some((row) => row.reference === reference && row.state !== "member") &&
           (candidate.status === "approved" || candidate.rows.filter((row) => row.state !== "member").length >= 2))
       : undefined;
-    return { card, context, tagging, receipt, report, group, proposal, token };
+    return { card, context, tagging, receipt, retries, report, group, proposal, token };
   } catch (error) {
     console.error("[triage] could not load the report", error);
     return null;
@@ -75,7 +80,7 @@ export async function ReportPane({
     );
   }
 
-  const { card, context, tagging, receipt, report, group, proposal, token } = loaded;
+  const { card, context, tagging, receipt, retries, report, group, proposal, token } = loaded;
   const authorship = authorshipLabel(card.commentAuthorship, card);
   return (
     <TriageCard
@@ -88,6 +93,7 @@ export async function ReportPane({
       internal={card.internal}
       watcher={token && <ReportWatcher reference={reference} token={token} />}
       receipt={<ReceiptSection receipt={receipt} />}
+      retries={retries}
     >
       <section className="zone" aria-label="Feedback">
         <EmailSection card={card} />

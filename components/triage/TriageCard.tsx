@@ -23,6 +23,7 @@ export function TriageCard({
   internal,
   watcher,
   receipt,
+  retries,
   children,
 }: {
   report: StaffReport;
@@ -33,6 +34,7 @@ export function TriageCard({
   internal: InternalView;
   watcher: ReactNode;
   receipt: ReactNode;
+  retries: { id: string; label: string }[];
   children: ReactNode;
 }) {
   const router = useRouter();
@@ -67,6 +69,24 @@ export function TriageCard({
     },
     [router, origin.list]
   );
+
+  function retry(jobId: string) {
+    setError(null);
+    startTransition(async () => {
+      try {
+        const response = await fetch(`/api/inbox/reports/${reference}/jobs/${jobId}/retry`, {
+          method: "POST",
+        });
+        if (!response.ok) {
+          const body = await response.json();
+          setError(body.error?.message ?? "Could not retry this job. Try again.");
+        }
+        router.refresh();
+      } catch {
+        setError("The server could not be reached. Please try again.");
+      }
+    });
+  }
 
   // This component is keyed by reference. A server refresh, including one after
   // “Mark unread”, must never count as another open. Prefetches run no effects.
@@ -235,6 +255,16 @@ export function TriageCard({
             )}
           </section>
           {receipt}
+          {retries.length > 0 && (
+            <section className="zone" aria-label="Failed jobs">
+              <h3>Failed jobs</h3>
+              {retries.map(({ id, label }) => (
+                <button type="button" key={id} disabled={busy} onClick={() => retry(id)}>
+                  {label}
+                </button>
+              ))}
+            </section>
+          )}
         </div>
       </div>
     </article>

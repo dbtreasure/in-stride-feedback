@@ -202,3 +202,56 @@ test("a report stays triageable while its job is held, retrying and failed, and 
   await tagging.getByRole("button", { name: "Confirm tags" }).click();
   await expect(tags).toHaveText([/Incomplete work/, /Slow/, /Praise.*Proposed by AI, approved by Tomas Reyes/]);
 });
+
+test("staff retry grouping and a safe receipt from the report, with no retry for an expired send", async ({ page }) => {
+  await enterEsquire(page);
+  const providers = async (fail: boolean) => {
+    const response = await page.request.post("/api/test/providers", {
+      data: { grouper: [], grouperFallback: { fail }, email: [], emailFallback: { fail } },
+    });
+    expect(response.ok()).toBe(true);
+  };
+  await providers(true);
+  try {
+    const reference = await sendFormReport(page, "Fine");
+    await openCardAsTriager(page, reference);
+    await expect(page.getByTestId("receipt-detail")).toContainText("Attempt 1");
+    const groupJobState = async () => {
+      const response = await page.request.get(`/api/inbox/reports/${reference}/grouping`);
+      return (await response.json()).grouping.job.state;
+    };
+    await expect.poll(groupJobState).toBe("retrying");
+    const grouping = page.getByRole("button", { name: "Retry group suggestion" });
+    const receipt = page.getByRole("button", { name: "Retry receipt" });
+    await expect(grouping).toHaveCount(0);
+    await expect(receipt).toHaveCount(0);
+
+    // Skip the remaining backoff waits and simulate an ambiguous send from yesterday.
+    await queryDatabase(
+      `update jobs set state = 'failed', attempts = 5, updated_at = now(),
+        payload = case when kind = 'send_receipt' then jsonb_build_object('firstSendAt', now() - interval '25 hours') else payload end
+       where kind in ('propose_group', 'send_receipt') and state = 'retrying'
+         and report_id = (select id from reports where reference = $1)`, [reference],
+    );
+    await page.reload();
+    await expect(grouping).toBeVisible();
+    await expect(page.getByTestId("receipt-state")).toHaveText("Failed");
+    await expect(receipt).toHaveCount(0);
+    await providers(false);
+    await grouping.click();
+    await expect.poll(groupJobState).toBe("done");
+    await expect(grouping).toHaveCount(0);
+
+    // Within the provider window, the same job can safely be retried.
+    await queryDatabase(
+      `update jobs set payload = jsonb_build_object('firstSendAt', now()), updated_at = now()
+       where kind = 'send_receipt' and report_id = (select id from reports where reference = $1)`, [reference],
+    );
+    await page.reload();
+    await receipt.click();
+    await expect(receipt).toHaveCount(0);
+    await expect(page.getByTestId("receipt-state")).toHaveText("Accepted by provider", { timeout: 15_000 });
+  } finally {
+    await providers(false);
+  }
+});

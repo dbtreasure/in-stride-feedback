@@ -184,7 +184,7 @@ export async function runDueJobs(
  * failed; a job that is pending, running, retrying or done is left alone.
  */
 export async function retryJob(
-  db: Db,
+  db: Db | Tx,
   id: string,
   options: { now?: Date; reportId?: string } = {},
 ): Promise<Job | null> {
