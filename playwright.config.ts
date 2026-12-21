@@ -43,7 +43,12 @@ export default defineConfig({
       OPENAI_API_KEY: "",
       // Controllable stand-ins for outside providers; refused on deployments.
       PROVIDER_MODE: "fake",
+      // Seed recording IDs through the reports API. A fake project makes the
+      // replay URL available while the empty SDK key keeps analytics offline.
       NEXT_PUBLIC_POSTHOG_KEY: "",
+      NEXT_PUBLIC_POSTHOG_PROJECT_ID: "phc_e2e",
+      NEXT_PUBLIC_POSTHOG_HOST: "https://us.i.posthog.com",
+      NEXT_PUBLIC_POSTHOG_SESSION_REPLAY: "false",
       // Reserved addresses that cannot receive mail, never a real inbox. The
       // email provider is the fake: nothing is sent to either.
       TEST_INBOX_EMAIL: E2E_TEST_INBOX,
