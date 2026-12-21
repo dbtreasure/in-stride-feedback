@@ -24,6 +24,7 @@ const item = (over: Partial<WorkItem> = {}): WorkItem => ({
   draft: false,
   savedLane: "needs_decision",
   locked: false,
+  ranking: null,
   ...over,
 });
 
