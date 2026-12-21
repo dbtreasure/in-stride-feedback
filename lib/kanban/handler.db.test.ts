@@ -1,5 +1,5 @@
-// The Kanban routes against the real local Postgres: what each role is shown
-// and what the product owner saves. Removes only the reports it made.
+// The Kanban routes against the real local Postgres: what staff are shown and
+// save, either role alike, and what an attorney is refused. Removes only the reports it made.
 import { randomUUID } from "node:crypto";
 import { inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -24,8 +24,8 @@ afterAll(async () => {
   await handle.close();
 });
 
-/** A report that stands alone; its work item key. */
-async function workItem(): Promise<string> {
+/** A report as it arrives, or one a triager decided stands alone; its work item key. */
+async function workItem(decided = true): Promise<string> {
   const { report } = await saveRating(handle.db, {
     submissionKey: randomUUID(),
     rating: "not_good",
@@ -34,11 +34,13 @@ async function workItem(): Promise<string> {
     attorneyId: demoAttorneys({})[3]?.id,
   });
   made.push(report.id);
-  await placeReport(handle.db, {
-    reference: report.reference,
-    placement: { kind: "stand_alone" },
-    personaId: "triager",
-  });
+  if (decided) {
+    await placeReport(handle.db, {
+      reference: report.reference,
+      placement: { kind: "stand_alone" },
+      personaId: "triager",
+    });
+  }
   return `report:${report.reference}`;
 }
 
@@ -62,33 +64,40 @@ function as(persona: "attorney" | "triager" | "product_owner") {
 }
 
 describe("Kanban routes (real Postgres)", () => {
-  it("save the product owner's hold, and refuse the same request from a triager with nothing changed", async () => {
+  it("save Declined for either staff role, on a report nobody has triaged too, and refuse the attorney with nothing changed", async () => {
     const key = await workItem();
+    const fresh = await workItem(false);
 
-    const refused = await as("triager").place(key, "not_now");
-    expect(refused.status).toBe(403);
+    const attorney = await as("attorney").place(key, "not_now");
+    expect(attorney.status).toBe(403);
     expect((await as("product_owner").board()).get(key)?.lane).toBe("needs_decision");
 
-    const saved = await as("product_owner").place(key, "not_now");
+    const saved = await as("triager").place(key, "not_now");
     expect(saved.status).toBe(200);
-    expect((await as("product_owner").items(saved)).get(key)).toMatchObject({ lane: "not_now", draft: false });
-    expect((await as("triager").board()).get(key)).toMatchObject({ lane: "not_now", draft: false });
+    expect((await as("triager").items(saved)).get(key)).toMatchObject({ lane: "not_now", draft: false });
+    expect((await as("product_owner").board()).get(key)).toMatchObject({ lane: "not_now", draft: false });
+
+    // A report straight from the attorney is already a card either role can place.
+    expect((await as("triager").board()).get(fresh)).toMatchObject({ kind: "report", lane: "needs_decision" });
+    expect((await as("product_owner").place(fresh, "not_now")).status).toBe(200);
+    expect((await as("triager").board()).get(fresh)).toMatchObject({ lane: "not_now", draft: false });
   });
 
-  it("show a placement the owner has not confirmed to the owner and hide it from the triager", async () => {
+  it("show a placement nobody has confirmed as a draft to both staff roles, and let either discard it", async () => {
     const key = await workItem();
     const staged = await as("product_owner").place(key, "backlog");
     expect(staged.status).toBe(200);
     expect((await as("product_owner").items(staged)).get(key)).toMatchObject({ lane: "backlog", draft: true });
+    expect((await as("triager").board()).get(key)).toMatchObject({
+      lane: "backlog",
+      draft: true,
+      savedLane: "needs_decision",
+    });
 
-    const triagers = await as("triager").board();
-    expect(triagers.get(key)).toMatchObject({ lane: "needs_decision", draft: false });
-    expect(JSON.stringify([...triagers.values()].filter((item) => item.key === key))).not.toContain("backlog");
-
-    // The triager cannot discard it either; the owner can.
-    expect((await as("triager").discard()).status).toBe(403);
+    // The attorney cannot discard it; a staff member of either role can.
+    expect((await as("attorney").discard()).status).toBe(403);
     expect((await as("product_owner").board()).get(key)?.draft).toBe(true);
-    expect((await as("product_owner").discard()).status).toBe(200);
+    expect((await as("triager").discard()).status).toBe(200);
     expect((await as("product_owner").board()).get(key)).toMatchObject({ lane: "needs_decision", draft: false });
   });
 

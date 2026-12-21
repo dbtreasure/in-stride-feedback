@@ -91,7 +91,7 @@ async function board(viewer: "product_owner" | "triager"): Promise<Map<string, W
 }
 
 describe("work items on the Kanban (real Postgres)", () => {
-  it("are approved feedback groups and reports that stand alone, each counted by distinct firm with revenue once per firm", async () => {
+  it("are approved feedback groups, one card each, and every other report as a card of its own, each counted by distinct firm with revenue once per firm", async () => {
     // Bell & Reed twice ($500 once), Hale Law ($500), Greybridge ($18,000).
     const members = [
       await report("Headings came through as body text.", attorneyAt(1)),
@@ -104,7 +104,7 @@ describe("work items on the Kanban (real Postgres)", () => {
     await standAlone(alone);
     const undecided = await report("Nobody has triaged this one.", attorneyAt(3));
 
-    // Internal upvotes on two of the group's reports and on the lone report.
+    // Staff votes on two of the group's reports: the triager on both, the owner on one.
     await addInternalUpvote(handle.db, { reference: members[0]!.reference, personaId: TRIAGER });
     await addInternalUpvote(handle.db, { reference: members[0]!.reference, personaId: OWNER });
     await addInternalUpvote(handle.db, { reference: members[3]!.reference, personaId: TRIAGER });
@@ -115,7 +115,8 @@ describe("work items on the Kanban (real Postgres)", () => {
       groupId: id,
       title: `Word lost headings${marker}`,
       counts: { reports: 4, firms: 3, monthlyRecurringRevenueCents: 19_000_00 },
-      internalUpvotes: 3,
+      // Two staff members support it; the triager's two votes count once.
+      internalUpvotes: 2,
       urgent: false,
       lane: "needs_decision",
       draft: false,
@@ -133,12 +134,23 @@ describe("work items on the Kanban (real Postgres)", () => {
       draft: false,
       reports: [{ reference: alone.reference, firmName: "Northline Legal" }],
     });
-    // A report nobody has decided on is no work item, alone or otherwise.
-    expect(items.has(`report:${undecided.reference}`)).toBe(false);
+    // A report nobody has decided on is a card of its own from the moment it arrives.
+    expect(items.get(`report:${undecided.reference}`)).toMatchObject({
+      kind: "report",
+      groupId: null,
+      title: "Nobody has triaged this one",
+      counts: { reports: 1, firms: 1, monthlyRecurringRevenueCents: 500_00 },
+      lane: "needs_decision",
+      draft: false,
+      reports: [{ reference: undecided.reference, firmName: "Hale Law" }],
+    });
+    // A report in an approved group is on the board once, inside its group's card.
     for (const member of members) expect(items.has(`report:${member.reference}`)).toBe(false);
+    const shown = [...items.values()].flatMap((item) => item.reports.map((row) => row.reference));
+    expect(shown.length).toBe(new Set(shown).size);
   });
 
-  it("keeps internal upvotes out of every demand figure", async () => {
+  it("keeps staff votes out of every demand figure, and marks the viewer's own vote", async () => {
     const alone = await report("The export stalls.", attorneyAt(10));
     await standAlone(alone);
     const key = `report:${alone.reference}`;
@@ -150,6 +162,15 @@ describe("work items on the Kanban (real Postgres)", () => {
 
     const after = (await board("product_owner")).get(key);
     expect(after?.internalUpvotes).toBe(2);
+    expect(after?.hasVoted).toBe(true);
+    // One staff member's vote taken alone: counted once, and marked for that viewer only.
+    const single = await report("Only the triager supports this.", attorneyAt(10));
+    await addInternalUpvote(handle.db, { reference: single.reference, personaId: TRIAGER });
+    expect((await board("triager")).get(`report:${single.reference}`)).toMatchObject({ internalUpvotes: 1, hasVoted: true });
+    expect((await board("product_owner")).get(`report:${single.reference}`)).toMatchObject({
+      internalUpvotes: 1,
+      hasVoted: false,
+    });
     expect(after?.counts).toEqual(before?.counts);
     expect(after?.counts).toEqual({ reports: 1, firms: 1, monthlyRecurringRevenueCents: 18_000_00 });
     expect(after?.lane).toBe(before?.lane);
@@ -205,9 +226,10 @@ describe("work items on the Kanban (real Postgres)", () => {
     expect((await getBoardReport(handle.db, "triager", quiet.reference))?.card.internal.escalation).toBeNull();
   });
 
-  it("opens from the board only a report that belongs to a work item", async () => {
+  it("finds the card of any report, triaged or not, and none for a reference no report has", async () => {
     const undecided = await report("Not triaged.", attorneyAt(1));
-    expect(await getBoardReport(handle.db, "product_owner", undecided.reference)).toBeNull();
+    const opened = await getBoardReport(handle.db, "product_owner", undecided.reference);
+    expect(opened?.item.key).toBe(`report:${undecided.reference}`);
     expect(await getBoardReport(handle.db, "product_owner", "ESQ-00000000")).toBeNull();
   });
 });
@@ -221,7 +243,7 @@ describe("placing work items (real Postgres)", () => {
   const place = (key: string, lane: "needs_decision" | "not_now" | "backlog" | "to_do") =>
     placeWorkItem(handle.db, { key, lane, personaId: OWNER });
 
-  it("saves a hold in Not now at once, for the triager to see too", async () => {
+  it("saves Declined at once, for every staff member", async () => {
     const key = await loneItem("Hold me.");
     expect(await place(key, "not_now")).toEqual({ status: "ok" });
     expect((await board("product_owner")).get(key)).toMatchObject({ lane: "not_now", draft: false });
@@ -232,27 +254,26 @@ describe("placing work items (real Postgres)", () => {
     expect((await board("triager")).get(key)).toMatchObject({ lane: "needs_decision", draft: false });
   });
 
-  it("shows a placement the owner has not confirmed to the owner only", async () => {
+  it("shows a placement nobody has confirmed as a draft to both staff roles, over the saved lane", async () => {
     const key = await loneItem("Plan me.");
     expect(await place(key, "to_do")).toEqual({ status: "ok" });
 
-    expect((await board("product_owner")).get(key)).toMatchObject({
-      lane: "to_do",
-      draft: true,
-      savedLane: "needs_decision",
-    });
-    const seen = (await board("triager")).get(key);
-    expect(seen).toMatchObject({ lane: "needs_decision", draft: false, savedLane: "needs_decision" });
-    expect(JSON.stringify(seen)).not.toContain("to_do");
+    for (const viewer of ["product_owner", "triager"] as const) {
+      expect((await board(viewer)).get(key)).toMatchObject({
+        lane: "to_do",
+        draft: true,
+        savedLane: "needs_decision",
+      });
+    }
 
-    // Once confirmed, it is a saved decision and the triager sees it.
+    // Once confirmed, it is a saved decision.
     expect(await confirmDraftPlacements(handle.db, [key])).toBe(1);
     expect((await board("triager")).get(key)).toMatchObject({ lane: "to_do", draft: false });
     expect((await board("product_owner")).get(key)).toMatchObject({ lane: "to_do", draft: false });
     expect(await confirmDraftPlacements(handle.db, [key])).toBe(0);
   });
 
-  it("keeps the saved hold in front of the triager while the owner drafts a move out of it, and restores it when drafts are discarded", async () => {
+  it("keeps the saved lane under a draft move out of Declined, and restores it when drafts are discarded", async () => {
     const held = await loneItem("Held, then drafted.");
     const fresh = await loneItem("Drafted only.");
     await place(held, "not_now");
@@ -260,7 +281,7 @@ describe("placing work items (real Postgres)", () => {
     await place(fresh, "backlog");
 
     expect((await board("product_owner")).get(held)).toMatchObject({ lane: "backlog", draft: true, savedLane: "not_now" });
-    expect((await board("triager")).get(held)).toMatchObject({ lane: "not_now", draft: false });
+    expect((await board("triager")).get(held)).toMatchObject({ lane: "backlog", draft: true, savedLane: "not_now" });
 
     expect(await discardDraftPlacements(handle.db)).toBeGreaterThanOrEqual(2);
     const after = await board("product_owner");
@@ -285,7 +306,7 @@ describe("placing work items (real Postgres)", () => {
     expect((await board("product_owner")).get(key)).toMatchObject({ lane: "completed", draft: false, locked: true });
   });
 
-  it("places only work items: not a grouped report, an undecided report, a proposed group or a made-up key", async () => {
+  it("places any card, an untriaged report and a triager's placement included, but not a grouped report or a made-up key", async () => {
     const member = await report("In a group.", attorneyAt(1));
     const id = await group("Placed group", [member]);
     const undecided = await report("Undecided.", attorneyAt(1));
@@ -293,9 +314,18 @@ describe("placing work items (real Postgres)", () => {
     expect(await place(`group:${id}`, "not_now")).toEqual({ status: "ok" });
     expect((await board("triager")).get(`group:${id}`)?.lane).toBe("not_now");
 
+    // A report nobody has triaged is actionable at once, by either staff role.
+    expect(
+      await placeWorkItem(handle.db, { key: `report:${undecided.reference}`, lane: "not_now", personaId: TRIAGER }),
+    ).toEqual({ status: "ok" });
+    expect((await board("product_owner")).get(`report:${undecided.reference}`)).toMatchObject({
+      lane: "not_now",
+      draft: false,
+    });
+
     for (const key of [
       `report:${member.reference}`,
-      `report:${undecided.reference}`,
+      "report:ESQ-00000000",
       `group:${randomUUID()}`,
       "group:nonsense",
       "nonsense",
