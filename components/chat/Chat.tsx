@@ -14,6 +14,7 @@ import { track } from "@/lib/analytics/events";
 import { keepFocus } from "@/components/feedback/CommentBox";
 import { PromptCard } from "@/components/feedback/PromptCard";
 import { ChatHeader } from "./ChatHeader";
+import { EvidenceMatrix } from "./EvidenceMatrix";
 import {
   ChatRequestError,
   fetchFeedbackPrompt,
@@ -32,6 +33,8 @@ interface UiMessage extends ChatMessage {
   stopped?: boolean;
   /** The feedback prompt this Esquire reply earned, if any. */
   prompt?: PromptView;
+  /** The scripted turn this Esquire reply played, if it was one. */
+  scripted?: ScenarioStep;
 }
 
 /** A scripted turn to play instead of asking the live assistant. */
@@ -53,12 +56,13 @@ const EXAMPLES = [
 ];
 
 /**
- * A scenario's label as its lead-in ("Scenario: ") and its name. The header
- * shows the name; the lead-in stays in the button's accessible name.
+ * The evidence matrix to draw for a reply: only a scripted reply that
+ * arrived whole has one. Anything else is shown as the text it is.
  */
-function splitScenarioLabel(label: string): [string, string] {
-  const at = label.indexOf(": ");
-  return at < 0 ? ["", label] : [label.slice(0, at + 2), label.slice(at + 2)];
+function matrixOf(message: UiMessage) {
+  if (!message.scripted || message.stopped) return undefined;
+  const turn = SCENARIOS[message.scripted.id].turns[message.scripted.step];
+  return turn?.matrix && turn.esquire === message.content ? turn.matrix : undefined;
 }
 
 function newId(): string {
@@ -161,7 +165,10 @@ export function Chat({
         },
       );
       const replyId = newId();
-      setMessages([...history, { id: replyId, role: "assistant", content: reply }]);
+      setMessages([
+        ...history,
+        { id: replyId, role: "assistant", content: reply, scripted },
+      ]);
       setPhase({ name: "idle" });
       if (scripted) setScenario({ id: scripted.id, step: scripted.step + 1 });
       // Ask, without holding anything up, whether this reply earned a
@@ -331,23 +338,22 @@ export function Chat({
             they rest once a conversation is under way; the one being played
             stays marked. */}
         <ul className="scenarios" aria-label="Rehearsal scenarios">
-          {Object.values(SCENARIOS).map(({ id, label }) => {
-            const [prefix, name] = splitScenarioLabel(label);
-            return (
-              <li key={id}>
-                <button
-                  type="button"
-                  className="button"
-                  aria-pressed={scenario?.id === id}
-                  onClick={() => play({ id, step: 0 })}
-                  disabled={busy || !empty}
-                >
-                  {prefix && <span className="visually-hidden">{prefix}</span>}
-                  <span className="scenario-name">{name}</span>
-                </button>
-              </li>
-            );
-          })}
+          {Object.values(SCENARIOS).map(({ id, label, shortLabel }) => (
+            <li key={id}>
+              {/* The short name is what shows; the accessible name starts
+                  with it and goes on to the scenario's full label. */}
+              <button
+                type="button"
+                className="button"
+                aria-pressed={scenario?.id === id}
+                onClick={() => play({ id, step: 0 })}
+                disabled={busy || !empty}
+              >
+                {shortLabel}
+                <span className="visually-hidden">. {label}</span>
+              </button>
+            </li>
+          ))}
         </ul>
       </ChatHeader>
 
@@ -381,28 +387,37 @@ export function Chat({
         )}
 
         <ol className="messages" role="log" aria-live="polite" aria-relevant="additions">
-          {messages.map((message) => (
-            <li key={message.id} className={`message message-${message.role}`}>
-              {message.role === "user" ? (
-                <span className="visually-hidden">You</span>
-              ) : (
-                <b className="author">Esquire</b>
-              )}
-              <div className="bubble">{message.content}</div>
-              {message.stopped && <small className="meta">Stopped early</small>}
-              {message.prompt && (
-                <PromptCard
-                  prompt={message.prompt}
-                  conversationId={conversationId}
-                  cardRef={message.prompt.id === openPromptId ? openPromptRef : undefined}
-                  onSettled={() => {
-                    const settled = message.prompt?.id;
-                    if (settled) setSettledPrompts((current) => [...current, settled]);
-                  }}
-                />
-              )}
-            </li>
-          ))}
+          {messages.map((message) => {
+            const matrix = matrixOf(message);
+            return (
+              <li key={message.id} className={`message message-${message.role}`}>
+                {message.role === "user" ? (
+                  <span className="visually-hidden">You</span>
+                ) : (
+                  <b className="author">Esquire</b>
+                )}
+                {matrix ? (
+                  <div className="bubble bubble-matrix">
+                    <EvidenceMatrix matrix={matrix} />
+                  </div>
+                ) : (
+                  <div className="bubble">{message.content}</div>
+                )}
+                {message.stopped && <small className="meta">Stopped early</small>}
+                {message.prompt && (
+                  <PromptCard
+                    prompt={message.prompt}
+                    conversationId={conversationId}
+                    cardRef={message.prompt.id === openPromptId ? openPromptRef : undefined}
+                    onSettled={() => {
+                      const settled = message.prompt?.id;
+                      if (settled) setSettledPrompts((current) => [...current, settled]);
+                    }}
+                  />
+                )}
+              </li>
+            );
+          })}
         </ol>
 
         {/* The in-progress reply sits outside the live log so screen readers
