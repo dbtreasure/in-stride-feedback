@@ -594,3 +594,123 @@ test("a preview on a filtered board says what it changes outside the filter, lis
     ranking: null,
   });
 });
+
+test("a manual move staged over a saved Reach plan and then discarded leaves the plan as it was", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  await resetBoard();
+  await enterEsquire(page);
+  const { headings, blocked, missed } = await arrange(page);
+  await actAs(page, "Product owner");
+  await page.goto("/kanban");
+  const profiles = page.getByTestId("profiles-button");
+  const menu = page.getByTestId("profiles-menu");
+  const rankings = () =>
+    queryDatabase(
+      `select coalesce(g.title, r.reference) as item, k.profile, k.position, p.saved_lane, p.draft_lane
+         from work_item_rankings k
+         left join feedback_groups g on g.id = k.group_id
+         left join reports r on r.id = k.report_id
+         join work_item_placements p on p.group_id = k.group_id or p.report_id = k.report_id
+        order by k.position`,
+    );
+
+  /** Moves the skipped-files report to To do by hand, from its report opened over the board. */
+  const stageToDo = async () => {
+    await item(page, missed).click();
+    await page.getByTestId("report-dialog").getByLabel("Destination").selectOption({ label: "To do" });
+    await page.getByTestId("report-dialog").getByRole("button", { name: "Apply decision" }).click();
+    await expect(page.getByTestId("report-dialog")).toHaveCount(0);
+    await expect(item(page, missed)).toHaveAttribute("data-draft", "true");
+  };
+
+  // The owner saves a Reach plan.
+  await profiles.click();
+  await menu.getByRole("button", { name: /Customer reach/ }).click();
+  await page.getByTestId("review-button").click();
+  await review(page).getByRole("button", { name: /^Save \d+ changes internally$/ }).click();
+  await expect(page.getByTestId("board-notice")).toContainText("saved in In Stride");
+  const plan = await rankings();
+  expect(plan.slice(0, 3)).toEqual([
+    { item: HEADINGS, profile: "reach", position: 1, saved_lane: "to_do", draft_lane: null },
+    { item: BLOCKED, profile: "reach", position: 2, saved_lane: "backlog", draft_lane: null },
+    { item: MISSED.reference, profile: "reach", position: 3, saved_lane: "backlog", draft_lane: null },
+  ]);
+
+  // A triager watches the same board.
+  const other = await browser.newContext();
+  const triager = await other.newPage();
+  await enterEsquire(triager);
+  await actAs(triager, "Triager");
+  await triager.goto("/kanban");
+  const savedBoard = async () => {
+    await triager.reload();
+    expect(await keysIn(triager, "To do")).toEqual([headings]);
+    expect((await keysIn(triager, "Backlog")).slice(0, 2)).toEqual([blocked, missed]);
+    await expect(triager.locator("[data-draft], [data-preview]")).toHaveCount(0);
+    await expect(triager.getByTestId("kanban")).not.toContainText("Draft");
+    for (const entry of (await apiBoard(triager)).filter((candidate) => [headings, blocked, missed].includes(candidate.key))) {
+      expect(entry.draft).toBe(false);
+      expect(entry.ranking).toMatchObject({ profile: "reach" });
+    }
+  };
+  await savedBoard();
+
+  // The owner stages moving the skipped-files report to To do by hand: a draft over the saved lane.
+  await stageToDo();
+  expect((await keysIn(page, "To do")).slice(0, 2)).toEqual([missed, headings]);
+  await expect(page.getByTestId("review-button")).toHaveText("Review changes (1)");
+  // Its ranking is still stored, and while the draft stands a preview leaves it alone.
+  expect((await rankings()).map((row) => [row.item, row.position, row.saved_lane, row.draft_lane])).toContainEqual([
+    MISSED.reference,
+    3,
+    "backlog",
+    "to_do",
+  ]);
+  await profiles.click();
+  await menu.getByRole("button", { name: /Revenue represented/ }).click();
+  await expect(item(page, missed).getByTestId("work-item-fixed")).toHaveText("Placed by hand · Profiles leave it here");
+  await expect(item(page, missed).getByTestId("work-item-reason")).toHaveCount(0);
+  await profiles.click();
+  await menu.getByRole("button", { name: /Revenue represented/ }).click();
+  await expect(page.locator("[data-preview]")).toHaveCount(0);
+  // During the draft the triager sees the saved plan and nothing of the draft.
+  await savedBoard();
+
+  // The owner discards the draft and reloads.
+  await page.getByRole("button", { name: "Discard drafts" }).click();
+  await expect(page.locator("[data-draft]")).toHaveCount(0);
+  await page.reload();
+  expect(await keysIn(page, "To do")).toEqual([headings]);
+  expect((await keysIn(page, "Backlog")).slice(0, 2)).toEqual([blocked, missed]);
+  await expect(page.getByTestId("review-button")).toBeDisabled();
+  // The stored plan is exactly the one saved: lanes, profile and positions.
+  expect(await rankings()).toEqual(plan);
+  await savedBoard();
+
+  // The report is eligible for a Revenue preview again, with its own reason.
+  await profiles.click();
+  await menu.getByRole("button", { name: /Revenue represented/ }).click();
+  await expect(item(page, missed)).toHaveAttribute("data-preview", "revenue");
+  await expect(item(page, missed).getByTestId("work-item-reason")).toContainText("by revenue: 1 firm represents $0");
+  await expect(item(page, missed).getByTestId("work-item-fixed")).toHaveCount(0);
+  expect(await keysIn(page, "To do")).toEqual([blocked]);
+  await page.getByRole("button", { name: "Stop previewing" }).click();
+
+  // A manual move that is confirmed still sticks: saved by hand, unranked, skipped by later previews.
+  await stageToDo();
+  await page.getByTestId("review-button").click();
+  await review(page).getByRole("button", { name: "Save 1 change internally" }).click();
+  await expect(page.getByTestId("board-notice")).toHaveText("1 change saved in In Stride. Nothing was sent on.");
+  await page.reload();
+  expect((await rankings()).map((row) => row.item)).not.toContain(MISSED.reference);
+  await profiles.click();
+  await menu.getByRole("button", { name: /Revenue represented/ }).click();
+  await expect(item(page, missed).getByTestId("work-item-fixed")).toHaveText("Placed by hand · Profiles leave it here");
+  expect((await keysIn(page, "To do")).slice(0, 2)).toEqual([missed, blocked]);
+  await triager.reload();
+  expect((await keysIn(triager, "To do")).slice(0, 2)).toEqual([missed, headings]);
+  await other.close();
+});

@@ -205,6 +205,20 @@ export async function placementFor(
   return row;
 }
 
+/** Ends the place a prioritization profile gave a work item: it is the owner's own placement now. */
+async function forgetRanking(
+  tx: Tx,
+  owner: { groupId: string; reportId: null } | { groupId: null; reportId: string },
+): Promise<void> {
+  await tx
+    .delete(workItemRankings)
+    .where(
+      owner.groupId !== null
+        ? eq(workItemRankings.groupId, owner.groupId)
+        : eq(workItemRankings.reportId, owner.reportId),
+    );
+}
+
 export type PlaceWorkItemResult =
   | { status: "ok" }
   /** The key names no work item: no approved group, no report that stands alone. */
@@ -235,14 +249,10 @@ export async function placeWorkItem(
     ) {
       return { status: "locked" };
     }
-    // Placed by hand from here on: the place a prioritization profile gave it no longer holds.
-    await tx
-      .delete(workItemRankings)
-      .where(
-        owner.groupId !== null
-          ? eq(workItemRankings.groupId, owner.groupId)
-          : eq(workItemRankings.reportId, owner.reportId),
-      );
+    // A move saved at once (a hold, or a return to Needs decision) is the owner's own from
+    // here on, so the place a prioritization profile gave the item ends. A draft changes
+    // nothing that is saved: the ranking stays until the draft is confirmed.
+    if (input.lane === "needs_decision" || input.lane === "not_now") await forgetRanking(tx, owner);
 
     if (input.lane === "needs_decision") {
       if (existing) await tx.delete(workItemPlacements).where(eq(workItemPlacements.id, existing.id));
@@ -278,7 +288,9 @@ export async function confirmDraftPlacements(db: Db, keys: readonly string[]): P
     for (const key of new Set(keys)) {
       const owner = await ownerOf(tx, key);
       const existing = owner ? await placementFor(tx, owner) : undefined;
-      if (!existing || existing.draftLane === null) continue;
+      if (!owner || !existing || existing.draftLane === null) continue;
+      // A confirmed move by hand replaces whatever place a prioritization profile gave the item.
+      await forgetRanking(tx, owner);
       await tx
         .update(workItemPlacements)
         .set({ savedLane: existing.draftLane, draftLane: null, updatedAt: sql`now()` })

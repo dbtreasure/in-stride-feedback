@@ -778,9 +778,12 @@ export type RankingProfile = (typeof RANKING_PROFILES)[number];
 /**
  * The place a prioritization profile gave a work item when the product owner
  * applied it: which profile, and the item's position in that profile's
- * ordering (1 is first). A work item has a row only while its lane is the one
- * the profile gave it. Placing the item by hand removes the row, and that is
- * how a later preview knows to leave the item where the owner put it.
+ * ordering (1 is first). A work item has a row only while its confirmed lane
+ * is the one the profile gave it. A draft placement leaves the row alone, so
+ * discarding the draft restores everything; confirming a placement made by
+ * hand, holding the item or returning it to Needs decision removes the row,
+ * and that is how a later preview knows to leave the item where the owner put
+ * it.
  */
 export const workItemRankings = pgTable(
   "work_item_rankings",

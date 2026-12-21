@@ -139,6 +139,23 @@ describe("what a preview leaves alone", () => {
     }
   });
 
+  it("a ranked item with a hand draft over it is the owner's while the draft stands, and listed first", () => {
+    const board = seeded({
+      [HEADINGS]: { lane: "to_do", savedLane: "to_do", ranking: { profile: "reach", position: 1 } },
+      [BLOCKED]: { lane: "backlog", savedLane: "backlog", ranking: { profile: "reach", position: 2 } },
+      [SKIPPED]: { lane: "to_do", savedLane: "backlog", draft: true, ranking: { profile: "reach", position: 3 } },
+    });
+    expect(fixedBy(board[2] as WorkItem)).toBe("hand");
+    expect(places(board, "revenue").map(([key]) => key)).toEqual([BLOCKED, HEADINGS]);
+    expect(inBoardOrder(board).map((item) => item.key)).toEqual([SKIPPED, HEADINGS, BLOCKED]);
+    expect(withPreview(board, []).map((item) => item.key)).toEqual([SKIPPED, HEADINGS, BLOCKED]);
+    // Without the draft it is ranked and eligible again.
+    const back = seeded({
+      [SKIPPED]: { lane: "backlog", savedLane: "backlog", ranking: { profile: "reach", position: 3 } },
+    });
+    expect(fixedBy(back[2] as WorkItem)).toBeNull();
+  });
+
   it("an item held in Not now by hand is not proposed anywhere", () => {
     const board = seeded({ [BLOCKED]: { lane: "not_now", savedLane: "not_now" } });
     expect(places(board, "revenue")).toEqual([

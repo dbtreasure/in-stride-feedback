@@ -37,6 +37,8 @@ export type Fixed = "delivery" | "hand";
 
 export function fixedBy(item: WorkItem): Fixed | null {
   if (item.locked) return "delivery";
+  // A draft is always the owner's own move, even over a lane a profile gave the item.
+  if (item.draft) return "hand";
   if (item.lane !== "needs_decision" && item.ranking === null) return "hand";
   return null;
 }
@@ -149,7 +151,7 @@ function byPosition<T>(items: readonly T[], positionOf: (item: T) => number | nu
  * order they came, then those an applied profile placed, by position.
  */
 export function inBoardOrder(items: readonly WorkItem[]): WorkItem[] {
-  return byPosition(items, (item) => item.ranking?.position ?? null);
+  return byPosition(items, (item) => (item.draft ? null : (item.ranking?.position ?? null)));
 }
 
 /** A work item as the board shows it under a preview. */
@@ -174,7 +176,9 @@ export function withPreview(
     const proposal = proposalOf.get(item.key) ?? null;
     return { ...item, lane: proposal?.lane ?? item.lane, proposal, fixed: fixedBy(item) };
   });
-  return byPosition(shown, (item) => item.proposal?.position ?? item.ranking?.position ?? null);
+  return byPosition(shown, (item) =>
+    item.draft ? null : (item.proposal?.position ?? item.ranking?.position ?? null),
+  );
 }
 
 /** One change the product owner has staged and not yet saved. */

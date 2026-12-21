@@ -11,7 +11,7 @@ import { feedbackGroups, reports, workItemPlacements, workItemRankings } from "@
 import { demoAttorneys } from "@/lib/demo/data.mjs";
 import { WORD_REPORTS } from "@/lib/demo/word-reports.mjs";
 import { placeReport } from "@/lib/groups/store";
-import { discardDraftPlacements, listWorkItems, placeWorkItem, setDeliveryLane } from "@/lib/kanban/store";
+import { confirmDraftPlacements, discardDraftPlacements, listWorkItems, placeWorkItem, setDeliveryLane } from "@/lib/kanban/store";
 import type { WorkItem } from "@/lib/kanban/view";
 import { saveRating } from "@/lib/reports/store";
 import { addInternalUpvote, escalate } from "@/lib/triage/internal";
@@ -222,12 +222,79 @@ describe("prioritization profiles on the board (real Postgres)", () => {
     expect(previewProfile(items, "revenue").map((proposal) => proposal.key)).toEqual([blocked, headings, skipped]);
   });
 
-  it("discarding drafts leaves saved profile placements in place", async () => {
+  it("a manual move that is staged and then discarded leaves the saved lane, the ranking and the next preview as they were", async () => {
+    await apply("reach");
+    const before = await stored();
+    const saved = await board(TRIAGER);
+
+    // The owner stages moving the third-ranked item to To do by hand.
+    expect(await placeWorkItem(handle.db, { key: skipped, lane: "to_do", personaId: OWNER })).toEqual({ status: "ok" });
+    // The ranking row is still there; the owner sees a hand draft that previews leave alone.
+    expect((await stored()).rankings).toEqual(before.rankings);
+    let items = await board();
+    expect(find(items, skipped)).toMatchObject({ lane: "to_do", draft: true, savedLane: "backlog" });
+    expect(previewProfile(items, "revenue").map((proposal) => proposal.key)).toEqual([blocked, headings]);
+    // The triager sees the saved board and nothing of the draft.
+    expect(await board(TRIAGER)).toEqual(saved);
+
+    expect(await discardDraftPlacements(handle.db)).toBe(1);
+    expect((await stored()).rankings).toEqual(before.rankings);
+    items = await board();
+    expect(find(items, skipped)).toMatchObject({
+      lane: "backlog",
+      savedLane: "backlog",
+      draft: false,
+      ranking: { profile: "reach", position: 3 },
+    });
+    expect(find(items, headings)).toMatchObject({ lane: "to_do", ranking: { profile: "reach", position: 1 } });
+    expect(await board(TRIAGER)).toEqual(saved);
+    // It is eligible for Revenue again, exactly as before the draft.
+    expect(previewProfile(items, "revenue").map((proposal) => [proposal.key, proposal.lane])).toEqual([
+      [blocked, "to_do"],
+      [headings, "backlog"],
+      [skipped, "backlog"],
+    ]);
+  });
+
+  it("a manual move that is confirmed sticks: the ranking goes and later previews skip the item", async () => {
     await apply("reach");
     await placeWorkItem(handle.db, { key: skipped, lane: "to_do", personaId: OWNER });
+    expect(await confirmDraftPlacements(handle.db, [skipped])).toBe(1);
+    let items = await board(TRIAGER);
+    expect(find(items, skipped)).toMatchObject({ lane: "to_do", savedLane: "to_do", draft: false, ranking: null });
+    expect((await stored()).rankings.map((row) => row.position).sort()).toEqual([1, 2]);
+    expect(previewProfile(await board(), "revenue").map((proposal) => proposal.key)).toEqual([blocked, headings]);
+    expect(await apply("revenue")).toEqual({ status: "ok", saved: 2 });
+    items = await board(TRIAGER);
+    expect(find(items, skipped)).toMatchObject({ lane: "to_do", ranking: null });
+
+    // Confirmed through Review changes with a profile, the same holds.
+    await handle.db.delete(workItemRankings);
+    await handle.db.delete(workItemPlacements);
+    await apply("reach");
+    await placeWorkItem(handle.db, { key: blocked, lane: "to_do", personaId: OWNER });
+    // The draft, and the third item's new position behind it.
+    expect(await apply("revenue")).toEqual({ status: "ok", saved: 2 });
+    items = await board(TRIAGER);
+    expect(find(items, blocked)).toMatchObject({ lane: "to_do", draft: false, ranking: null });
+    expect(find(items, headings)).toMatchObject({ lane: "to_do", ranking: { profile: "revenue", position: 1 } });
+    expect(find(items, skipped)).toMatchObject({ lane: "backlog", ranking: { profile: "revenue", position: 2 } });
+  });
+
+  it("a hold in Not now, or a return to Needs decision, is saved at once and ends the ranking", async () => {
+    await apply("reach");
+    await placeWorkItem(handle.db, { key: blocked, lane: "not_now", personaId: OWNER });
+    await placeWorkItem(handle.db, { key: skipped, lane: "needs_decision", personaId: OWNER });
+    const items = await board(TRIAGER);
+    expect(find(items, blocked)).toMatchObject({ lane: "not_now", ranking: null });
+    expect(find(items, skipped)).toMatchObject({ lane: "needs_decision", ranking: null });
+    expect((await stored()).rankings.map((row) => row.position)).toEqual([1]);
+  });
+
+  it("discarding a draft on an item no profile ever placed puts it back in Needs decision", async () => {
+    await placeWorkItem(handle.db, { key: skipped, lane: "to_do", personaId: OWNER });
     expect(await discardDraftPlacements(handle.db)).toBe(1);
-    const items = await board();
-    expect(find(items, headings)).toMatchObject({ lane: "to_do", ranking: { profile: "reach", position: 1 } });
-    expect(find(items, skipped)).toMatchObject({ lane: "backlog", draft: false });
+    expect(find(await board(), skipped)).toMatchObject({ lane: "needs_decision", draft: false, ranking: null });
+    expect(await stored()).toEqual({ placements: [], rankings: [] });
   });
 });
