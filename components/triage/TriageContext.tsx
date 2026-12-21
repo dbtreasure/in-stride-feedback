@@ -1,5 +1,6 @@
 "use client";
 
+import { recordingUrl } from "@/lib/analytics/replay";
 import { useRef, useState } from "react";
 import type { ReportContext } from "@/lib/inbox/rows";
 import { accountLabel, requestBehindPrompt, whatHappened } from "@/lib/inbox/view";
@@ -12,11 +13,7 @@ import {
 } from "@/lib/triage/card-view";
 import { BrandMark, type Brand } from "./BrandMark";
 
-/**
- * The four outside tools the walkthrough links a report to. None is connected
- * in this demo, so each opens a preview that says so and shows nothing about
- * the customer: no call is made and no data is made up.
- */
+// Fallbacks for external tools without a linked record.
 const PREVIEWS = {
   replay: {
     brand: "PostHog",
@@ -75,6 +72,8 @@ export function TriageContext({
   const account = accountLabel(context.firmMonthlyRecurringRevenueCents);
   const attributed = card.customerName !== null || card.firmName !== null;
   const messages = card.excerpt.length;
+  const replayUrl = recordingUrl(context.recordingId);
+  const analyticsEnabled = Boolean(process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim());
 
   const outbound = (key: PreviewKey) => (
     <button
@@ -139,7 +138,16 @@ export function TriageContext({
           ) : (
             <span className="dim">No conversation with this report</span>
           )}
-          {context.source !== "email" && outbound("replay")}
+          {context.source !== "email" && (
+            replayUrl ? (
+              <a href={replayUrl} className="out" target="_blank" rel="noopener noreferrer">
+                <BrandMark brand="PostHog" />
+                <b>PostHog</b> Replay session <em aria-hidden="true">↗</em>
+              </a>
+            ) : analyticsEnabled ? (
+              <span className="dim">No PostHog recording was captured for this report.</span>
+            ) : outbound("replay")
+          )}
         </div>
         {preview("replay")}
       </section>
@@ -177,7 +185,7 @@ export function TriageContext({
         {attributed && (
           <>
             <div className="bar">
-              {outbound("person")}
+              {!analyticsEnabled && outbound("person")}
               {outbound("crm")}
             </div>
             {preview("person")}

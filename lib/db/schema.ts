@@ -222,6 +222,8 @@ export const reports = pgTable(
      * the same key, so it finds the existing report instead of creating one.
      */
     submissionKey: text("submission_key").notNull().unique(),
+    /** Staff-only pointer to the masked recording, if recording was active at submission. */
+    recordingId: uuid("recording_id"),
     source: reportSource("source").notNull(),
     /**
      * The Esquire conversation the report was made in. Chosen by the browser

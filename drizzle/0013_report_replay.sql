@@ -1,0 +1,1 @@
+ALTER TABLE "reports" ADD COLUMN "recording_id" uuid;

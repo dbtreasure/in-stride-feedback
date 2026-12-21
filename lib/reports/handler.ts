@@ -1,3 +1,4 @@
+import { recordingId } from "@/lib/analytics/replay";
 import type { AccessDecision } from "@/lib/access/gate";
 import type { Persona } from "@/lib/access/persona";
 import type { Db } from "@/lib/db/client";
@@ -168,6 +169,7 @@ export function createReportHandlers(deps: ReportHandlerDeps) {
       const { report, created } = await saveRating(db, {
         submissionKey,
         rating,
+        recordingId: recordingId((body as Record<string, unknown>).recordingId),
         source: promptId ? "prompt" : "form",
         conversationId,
         promptId,

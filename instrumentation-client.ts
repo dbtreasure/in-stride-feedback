@@ -1,5 +1,6 @@
 // Optional PostHog analytics. Does nothing unless NEXT_PUBLIC_POSTHOG_KEY is
 // set, and the library is only downloaded in that case.
+import { setRecordingReader } from "@/lib/analytics/replay";
 import { captureBookmark } from "@/lib/access/bookmark-client";
 import { scrubEvent, setAnalyticsCapture } from "@/lib/analytics/events";
 
@@ -38,6 +39,7 @@ if (key) {
         // every piece of text and every input is masked in the browser before
         // anything is sent. Network payloads are never recorded.
         disable_session_recording: !replay,
+        enable_recording_console_log: false,
         session_recording: {
           maskAllInputs: true,
           maskTextSelector: "*",
@@ -47,6 +49,11 @@ if (key) {
 
         before_send: scrubEvent,
       });
+      if (replay) {
+        setRecordingReader(() =>
+          posthog.sessionRecordingStarted() ? posthog.get_session_id() : undefined,
+        );
+      }
       setAnalyticsCapture((name, properties) =>
         posthog.capture(name, properties),
       );

@@ -85,6 +85,7 @@ export async function listInboxRows(db: Db): Promise<InboxRow[]> {
 
 /** What a triage card's lead and context lines need beyond the card itself. */
 export type ReportContext = {
+  recordingId?: string;
   source: ReportSource;
   /** The title of the task the report is about. Null when it is about none. */
   taskTitle: string | null;
@@ -98,6 +99,7 @@ export async function getReportContext(db: Db, reference: string): Promise<Repor
   const [row] = await db
     .select({
       source: reports.source,
+      recordingId: reports.recordingId,
       taskTitle: tasks.title,
       firmMonthlyRecurringRevenueCents: firms.monthlyRecurringRevenueCents,
       tagCount: sql<number>`(select count(*)::int from ${reportTags} where ${reportTags.reportId} = ${reports.id})`,
@@ -110,6 +112,7 @@ export async function getReportContext(db: Db, reference: string): Promise<Repor
   if (!row) return null;
   return {
     source: row.source,
+    ...(row.recordingId ? { recordingId: row.recordingId } : {}),
     taskTitle: row.taskTitle,
     firmMonthlyRecurringRevenueCents: row.firmMonthlyRecurringRevenueCents,
     needsTriage: needsTriage(row),

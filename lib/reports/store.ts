@@ -85,6 +85,7 @@ export async function saveRating(
   db: Db,
   input: {
     submissionKey: string;
+    recordingId?: string;
     rating: ReportRating;
     source: ReportSource;
     conversationId?: string;
@@ -156,6 +157,7 @@ export async function saveRating(
           .values({
             reference: newReference(),
             submissionKey: input.submissionKey,
+            recordingId: input.recordingId,
             rating: input.rating,
             source: input.source,
             conversationId: input.conversationId,

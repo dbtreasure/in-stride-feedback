@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connect, type DbHandle } from "@/lib/db/client";
+import { getReportContext } from "@/lib/inbox/rows";
 import { reports } from "@/lib/db/schema";
 import { createReportHandlers, type ReportView } from "./handler";
 
@@ -55,6 +56,21 @@ async function reportOf(response: Response): Promise<ReportView | null> {
 }
 
 describe("feedback form reports (real Postgres)", () => {
+  it("keeps the original recording staff-only across retries and ignores invalid links", async () => {
+    const { POST } = handlers();
+    const recordingId = randomUUID();
+    const submission = { submissionKey: randomUUID(), conversationId: newConversation(), rating: "fine", recordingId };
+    const saved = await reportOf(await POST(post(submission)));
+    expect(saved).not.toHaveProperty("recordingId");
+    await POST(post({ ...submission, recordingId: randomUUID() }));
+    expect((await getReportContext(handle.db, saved!.reference))?.recordingId).toBe(recordingId);
+    const unlinked = await reportOf(await POST(post({
+      ...submission, submissionKey: randomUUID(), conversationId: newConversation(), recordingId: "https://example.org",
+    })));
+    expect(unlinked?.reference).toBeTruthy();
+    expect(await getReportContext(handle.db, unlinked!.reference)).not.toHaveProperty("recordingId");
+  });
+
   it("saves one report for a rating, however often the submission repeats", async () => {
     const { GET, POST } = handlers();
     const conversationId = newConversation();

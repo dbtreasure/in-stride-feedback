@@ -1,3 +1,4 @@
+import { currentRecording } from "@/lib/analytics/replay";
 import type { ReportRating } from "@/lib/db/schema";
 import type {
   CommentedReportView,
@@ -55,7 +56,7 @@ export async function submitRating(input: {
   const report = await call("/api/reports", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(input),
+    body: JSON.stringify({ ...input, recordingId: currentRecording() }),
   });
   if (!report) {
     throw new ReportRequestError(
