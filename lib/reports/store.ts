@@ -17,6 +17,8 @@ import {
   type ReportRating,
   type ReportSource,
 } from "@/lib/db/schema";
+import { PROPOSE_TAGS_JOB } from "@/lib/jobs/kinds";
+import { enqueueJob } from "@/lib/jobs/runner";
 
 // Crockford base32: no I, L, O or U, so references survive being read aloud.
 const REFERENCE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -132,21 +134,28 @@ export async function saveRating(
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
     try {
-      const [inserted] = await db
-        .insert(reports)
-        .values({
-          reference: newReference(),
-          submissionKey: input.submissionKey,
-          rating: input.rating,
-          source: input.source,
-          conversationId: input.conversationId,
-          attorneyId: input.attorneyId,
-          firmId,
-          taskId,
-          promptId: input.promptId,
-        })
-        .onConflictDoNothing({ target: reports.submissionKey })
-        .returning();
+      // The report and its background work are written together or not at
+      // all (docs/adr/0002). A retried submission inserts nothing, so it
+      // writes no second job.
+      const inserted = await db.transaction(async (tx) => {
+        const [report] = await tx
+          .insert(reports)
+          .values({
+            reference: newReference(),
+            submissionKey: input.submissionKey,
+            rating: input.rating,
+            source: input.source,
+            conversationId: input.conversationId,
+            attorneyId: input.attorneyId,
+            firmId,
+            taskId,
+            promptId: input.promptId,
+          })
+          .onConflictDoNothing({ target: reports.submissionKey })
+          .returning();
+        if (report) await enqueueJob(tx, { kind: PROPOSE_TAGS_JOB, reportId: report.id });
+        return report;
+      });
       if (inserted) return { report: inserted, created: true };
       break;
     } catch (error) {

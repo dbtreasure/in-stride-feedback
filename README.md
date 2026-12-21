@@ -68,7 +68,7 @@ npm run test:db
 | `npm run db:up` | Starts the local database and waits until it is healthy. Safe to repeat. |
 | `npm run db:down` | Stops the container. Data stays in the volume. |
 | `npm run db:migrate` | Applies any migrations in `drizzle/` that have not run yet. Safe to repeat. |
-| `npm run db:seed` | Writes the demo data: fictional firms with monthly recurring revenue, attorneys and the three demo personas (`lib/demo/data.mjs`). Safe to repeat; rows keep their ids. Reports cannot be attributed until this has run. |
+| `npm run db:seed` | Writes the demo data: fictional firms with monthly recurring revenue, attorneys and the three demo personas (`lib/demo/data.mjs`), and the list report tags are chosen from (`lib/tags/catalog.mjs`). Safe to repeat; rows keep their ids. Reports cannot be attributed until this has run. |
 | `npm run db:generate` | After editing `lib/db/schema.ts`, writes a new SQL migration into `drizzle/`. Commit it. |
 | `npm run test:db` | Runs the persistence tests against the real database in `DATABASE_URL`, which must be migrated and seeded. They remove only the rows they create. |
 
@@ -143,7 +143,7 @@ Analytics is optional and off unless `NEXT_PUBLIC_POSTHOG_KEY` is set. When on (
 
 `PROVIDER_MODE` chooses the adapters for outside providers. Leave it unset for the real ones.
 
-`PROVIDER_MODE=fake` swaps in controllable stand-ins so the browser checks can run the actual app without a network. It is refused, with no fallback to either adapter, on any Vercel deployment and whenever `DATABASE_URL` is not a database on this machine. In fake mode only, `POST /api/test/providers` scripts what the next provider calls return; everywhere else that route answers 404.
+`PROVIDER_MODE=fake` swaps in controllable stand-ins so the browser checks can run the actual app without a network. It is refused, with no fallback to either adapter, on any Vercel deployment and whenever `DATABASE_URL` is not a database on this machine. In fake mode only, `POST /api/test/providers` scripts what the next provider calls return (the classifier's outcomes; the tagging model's proposals, failures, and answers held until released); everywhere else that route answers 404.
 
 ### Live checks
 
@@ -186,8 +186,27 @@ Observed on 2026-12-20, three runs, same result each time: the complete review w
   task (a unique constraint on `feedback_prompts.task_id`). Complete work,
   the start of a correction, or an explicit complaint can prompt; work that
   looks incomplete does not, and does not use up the task's prompt.
-- `lib/ai/` — the classifier interface, its real adapter (OpenAI, structured
-  output) and a controllable fake. See [Provider mode](#provider-mode).
+- `lib/ai/` — the classifier and tagging-model interfaces, each with a real
+  adapter (OpenAI, structured output) and a controllable fake. See [Provider mode](#provider-mode).
+- `lib/jobs/` — background work as rows in a Postgres `jobs` table
+  ([ADR 0002](docs/adr/0002-postgres-jobs-table-for-background-work.md)). A
+  job is written in the same transaction as the report that causes it and
+  started after the response (`after` from `next/server`). An attempt that
+  fails is retried: five attempts in all, waits doubling from 30 seconds, then
+  failed. There is no scheduler: due jobs are started whenever the Inbox or a
+  triage card is used, and a staff member can retry a failed job from the
+  card. Two runners never start the same job (`FOR UPDATE SKIP LOCKED`); an
+  attempt left claimed for five minutes is taken over. To add a kind of work,
+  name it in `kinds.ts` and list its handler in `registry.ts`.
+- `lib/tags/` — a report's tags. Each new report gets a job that asks AI
+  which tags from a small seeded list (`lib/tags/catalog.mjs`, written by
+  `npm run db:seed`) fit it, with a reason each. Proposals are stored apart
+  from tags (`tag_proposals` and `report_tags`): nothing is a tag until a
+  triager or product owner approves it on the triage card. They can also
+  dismiss a proposal and add or remove tags by hand, whatever the job is
+  doing. A later AI run never changes what a staff member decided. **The real
+  tagging adapter (`lib/ai/openai-tagger.ts`) has not been run against
+  OpenAI; only the fake has been exercised.**
 - `app/api/chat/route.ts` — the Node.js route. Wires the environment and the
   agent into the handler.
 - `lib/chat/handler.ts` — validates the request, checks configuration, runs the

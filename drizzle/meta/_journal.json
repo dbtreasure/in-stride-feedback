@@ -36,6 +36,13 @@
       "when": 1797811809040,
       "tag": "0004_internal_comments_upvotes_escalations",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797812493295,
+      "tag": "0005_jobs_and_tags",
+      "breakpoints": true
     }
   ]
 }

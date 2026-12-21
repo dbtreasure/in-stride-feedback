@@ -1,0 +1,175 @@
+import { expect, test, type Page } from "@playwright/test";
+import { actAs, enterEsquire, queryDatabase, scriptTagger } from "./support/app";
+
+// Tag proposals and the background job behind them, run against the actual
+// app with the fake tagging model (lib/ai/fake-tagger.ts). Nothing here is
+// evidence of how the real model tags a report.
+
+/** The attorney rates through the feedback form; returns the report's reference. */
+async function sendFormReport(page: Page, rating: "Not good" | "Fine"): Promise<string> {
+  await page.getByRole("button", { name: "Feedback", exact: true }).click();
+  await page.getByRole("button", { name: rating }).click();
+  await expect(page.getByText("Thanks, your rating is saved.")).toBeVisible();
+  return page.getByTestId("report-reference").innerText();
+}
+
+async function openCardAsTriager(page: Page, reference: string) {
+  await actAs(page, "Triager");
+  await expect(page).toHaveURL(/\/inbox$/);
+  await page.getByRole("link", { name: reference }).click();
+  await expect(page).toHaveURL(new RegExp(`/inbox/${reference}$`));
+  return page.getByTestId("tagging");
+}
+
+test.afterEach(async ({ page }) => {
+  // Leave the fake proposing nothing, with no call held, for the next check.
+  await scriptTagger(page, { release: true });
+});
+
+test("a triager approves and corrects the tags AI proposed", async ({ page }) => {
+  await enterEsquire(page);
+  await scriptTagger(page, {
+    steps: [
+      {
+        tags: [
+          { tagId: "word_export", reason: "The attorney was exporting to Word." },
+          { tagId: "slow", reason: "The export took a while." },
+        ],
+      },
+    ],
+  });
+  const reference = await sendFormReport(page, "Not good");
+
+  // The attorney can reach none of it.
+  expect((await page.request.get(`/api/inbox/reports/${reference}/tagging`)).status()).toBe(403);
+  expect(
+    (
+      await page.request.post(`/api/inbox/reports/${reference}/tags`, {
+        data: { tagId: "praise" },
+      })
+    ).status(),
+  ).toBe(403);
+
+  const tagging = await openCardAsTriager(page, reference);
+
+  // The job ran after the attorney's response; its proposals are not tags.
+  await expect(tagging.getByTestId("tagging-job-state")).toHaveText("Done");
+  await expect(tagging.getByTestId("tagging-no-tags")).toBeVisible();
+  const proposals = tagging.getByTestId("tagging-proposals").getByRole("listitem");
+  await expect(proposals).toHaveCount(2);
+  await expect(proposals.nth(0)).toContainText("Word export");
+  await expect(proposals.nth(0)).toContainText("The attorney was exporting to Word.");
+  await expect(proposals.nth(1)).toContainText("Slow");
+
+  // Approve one.
+  await tagging.getByRole("button", { name: "Approve Word export" }).click();
+  const tags = tagging.getByTestId("tagging-tags").getByRole("listitem");
+  await expect(tags).toHaveCount(1);
+  await expect(tags.nth(0)).toContainText("Word export");
+  await expect(tags.nth(0)).toContainText("Proposed by AI, approved by Tomas Reyes");
+
+  // Correct the other: dismiss it and add the right tag by hand.
+  await tagging.getByRole("button", { name: "Dismiss Slow" }).click();
+  await expect(tagging.getByTestId("tagging-proposals")).toHaveCount(0);
+  await tagging.getByLabel("Add a tag").selectOption({ label: "Lost formatting" });
+  await tagging.getByRole("button", { name: "Add tag" }).click();
+  await expect(tags).toHaveCount(2);
+  await expect(tags.nth(1)).toContainText("Lost formatting");
+  await expect(tags.nth(1)).toContainText("Added by Tomas Reyes");
+
+  // A tag added by mistake comes off again.
+  await tagging.getByLabel("Add a tag").selectOption({ label: "Praise" });
+  await tagging.getByRole("button", { name: "Add tag" }).click();
+  await expect(tags).toHaveCount(3);
+  await tagging.getByRole("button", { name: "Remove tag Praise" }).click();
+  await expect(tags).toHaveCount(2);
+
+  // It is all saved: a reload and the product owner see the same tags.
+  await page.reload();
+  await expect(tags).toHaveCount(2);
+  await expect(tagging.getByTestId("tagging-proposals")).toHaveCount(0);
+  await actAs(page, "Product owner");
+  await page.goto(`/inbox/${reference}`);
+  await expect(tags).toHaveText([/Word export/, /Lost formatting/]);
+  // The dismissed tag is not on the report, but can still be added by hand.
+  await expect(tagging.getByLabel("Add a tag").getByRole("option", { name: "Slow" })).toHaveCount(1);
+});
+
+test("a report stays triageable while its job is held, retrying and failed, and a triager retries the failed job", async ({
+  page,
+}) => {
+  await enterEsquire(page);
+  // The first call is held until released and then fails; so does every later one.
+  await scriptTagger(page, { steps: [{ hold: true, fail: true }], fallback: { fail: true } });
+  const reference = await sendFormReport(page, "Fine");
+  const tagging = await openCardAsTriager(page, reference);
+  const card = page.getByTestId("triage-card");
+  const state = tagging.getByTestId("tagging-job-state");
+  const tags = tagging.getByTestId("tagging-tags").getByRole("listitem");
+
+  // Pending: the card reads in full and takes a tag by hand.
+  await expect(state).toHaveText("Pending");
+  await expect(card.getByTestId("triage-card-rating")).toHaveText("Fine");
+  await expect(card.getByTestId("triage-card-customer")).toHaveText("Maya Chen");
+  await tagging.getByLabel("Add a tag").selectOption({ label: "Incomplete work" });
+  await tagging.getByRole("button", { name: "Add tag" }).click();
+  await expect(tags).toHaveText([/Incomplete work/]);
+  await expect(state).toHaveText("Pending");
+
+  // The provider answers with a failure: the job waits to retry.
+  await scriptTagger(page, { release: true, fallback: { fail: true } });
+  await expect(state).toHaveText("Retrying");
+  await expect(tagging).toContainText("Attempt 1 of 5 did not succeed.");
+  await expect(tagging.getByTestId("tagging-job-error")).toHaveText(
+    "Last error: Fake tagger: scripted failure.",
+  );
+  await expect(tagging.getByRole("button", { name: "Retry" })).toHaveCount(0);
+
+  // The waits (30 seconds, doubling) are skipped by making the job due, as if
+  // the time had passed. Using the card is what starts each further attempt.
+  for (const attempt of [2, 3, 4]) {
+    const moved = await queryDatabase(
+      `update jobs set run_at = now() - interval '1 second'
+        where state = 'retrying'
+          and report_id = (select id from reports where reference = $1)
+        returning id`,
+      [reference],
+    );
+    expect(moved).toHaveLength(1);
+    await expect(tagging).toContainText(`Attempt ${attempt} of 5 did not succeed.`, {
+      timeout: 15_000,
+    });
+  }
+  await queryDatabase(
+    `update jobs set run_at = now() - interval '1 second'
+      where state = 'retrying' and report_id = (select id from reports where reference = $1)`,
+    [reference],
+  );
+
+  // Failed after the fifth attempt: still readable, still taggable by hand.
+  await expect(state).toHaveText("Failed", { timeout: 15_000 });
+  await expect(tagging).toContainText("All 5 attempts failed. Retry it, or tag the report by hand.");
+  await expect(card.getByTestId("triage-card-rating")).toHaveText("Fine");
+  await tagging.getByLabel("Add a tag").selectOption({ label: "Slow" });
+  await tagging.getByRole("button", { name: "Add tag" }).click();
+  await expect(tags).toHaveText([/Incomplete work/, /Slow/]);
+  await page.reload();
+  await expect(state).toHaveText("Failed");
+  await expect(tags).toHaveCount(2);
+
+  // The provider is back. The triager retries the job, and it succeeds.
+  await scriptTagger(page, {
+    fallback: { tags: [{ tagId: "praise", reason: "The attorney was pleased." }] },
+  });
+  await tagging.getByRole("button", { name: "Retry" }).click();
+  await expect(state).toHaveText("Done", { timeout: 15_000 });
+  await expect(tagging.getByRole("button", { name: "Retry" })).toHaveCount(0);
+  await expect(tagging.getByTestId("tagging-job-error")).toHaveCount(0);
+  const proposals = tagging.getByTestId("tagging-proposals").getByRole("listitem");
+  await expect(proposals).toHaveText([/Praise.*The attorney was pleased\./]);
+
+  // Her hand-added tags stood throughout, and the proposal is hers to approve.
+  await expect(tags).toHaveText([/Incomplete work/, /Slow/]);
+  await tagging.getByRole("button", { name: "Approve Praise" }).click();
+  await expect(tags).toHaveText([/Incomplete work/, /Slow/, /Praise/]);
+});
